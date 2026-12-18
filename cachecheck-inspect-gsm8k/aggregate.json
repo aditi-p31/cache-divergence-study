@@ -1,0 +1,65 @@
+{
+  "counts": {
+    "cold_reuse": 0,
+    "missing_telemetry": 0,
+    "no_repeated_A_hit": 1,
+    "prompt_mismatch": 0,
+    "repeat_disagreement": 0,
+    "repeated_exposure": 99,
+    "replicated_A_only_correct": 1,
+    "replicated_B_only_correct": 2,
+    "replicated_with_truncation": 1,
+    "score_changed_A1_B1": 3,
+    "score_changed_A2_B2": 3,
+    "stable_exposed": 99,
+    "text_changed_A1_B1": 49,
+    "text_changed_A2_B2": 49,
+    "token_mismatch": 0,
+    "truncated": 2,
+    "unresolved_score_change": 0
+  },
+  "delta_A_minus_B_percentage_points": [
+    -1.0,
+    -1.0
+  ],
+  "exit_code": 1,
+  "expected": 100,
+  "min_hit_percent": 90,
+  "observed": 100,
+  "per_run": {
+    "A1": {
+      "accuracy_percent": 78.0,
+      "correct": 78,
+      "hits": 99,
+      "missing_telemetry": 0,
+      "truncated": 1
+    },
+    "A2": {
+      "accuracy_percent": 78.0,
+      "correct": 78,
+      "hits": 99,
+      "missing_telemetry": 0,
+      "truncated": 1
+    },
+    "B1": {
+      "accuracy_percent": 79.0,
+      "correct": 79,
+      "hits": 0,
+      "missing_telemetry": 0,
+      "truncated": 1
+    },
+    "B2": {
+      "accuracy_percent": 79.0,
+      "correct": 79,
+      "hits": 0,
+      "missing_telemetry": 0,
+      "truncated": 1
+    }
+  },
+  "plan_supplied": true,
+  "reasons": [],
+  "required_stable_exposed": 90,
+  "schema_version": 1,
+  "status": "repeatable_score_change",
+  "warnings": []
+}

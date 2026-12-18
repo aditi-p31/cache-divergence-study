@@ -1,0 +1,11 @@
+{
+  "config.json": "51b83fbd4e2d363b60235b9c8d494046a83c1cbf",
+  "generation_config.json": "bf077f03dc569cfb8a90b3ec1ad20365a620bad6",
+  "merges.txt": "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0",
+  "model-00001-of-00002.safetensors": "67347b23fb4165b652eb6611f5e1f2a06dfcddba8e909df1b2b0b1857bee06c2",
+  "model-00002-of-00002.safetensors": "a40d941d0e7e0b966ad8b62bb6d6b7c88cce1299197b599d9d0a4ce59aabfc1d",
+  "model.safetensors.index.json": "38047c6284a25427043f0ab040f623a2a20dd093",
+  "tokenizer.json": "443909a61d429dff23010e5bddd28ff530edda00",
+  "tokenizer_config.json": "07bfe0640cb5a0037f9322287fbfc682806cf672",
+  "vocab.json": "4783fe10ac3adce15ac8f358ef5462739852c569"
+}

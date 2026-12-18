@@ -38,6 +38,7 @@ llm-cachecheck-scores cachecheck/examples/gsm8k-500.csv --expected 500
 - [Test a CI policy](cachecheck/README.md#try-the-comparison-offline) on two synthetic builds. Both have one difference, but a new probe starts diverging.
 - [Replay recorded scores](cachecheck/examples/scored-pairs.md). A separate archived run found 227 text changes and 12 correctness changes in 500 items.
 - [Check a staging server](cachecheck/README.md#aggregate-reports-for-ci) without saving the answers, then [compare builds](cachecheck/README.md#compare-two-builds).
+- [Inspect and vLLM GPU pilot](cachecheck-inspect-gsm8k/) reproduced three grade changes on 100 GSM8K questions. Check the redacted results offline or rerun the frozen protocol.
 - [Measure a task score](cachecheck/EVALUATION.md) with repeated hits and cold controls.
 
 For a checkout-only replay with the Python standard library, run
