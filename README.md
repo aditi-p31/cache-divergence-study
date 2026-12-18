@@ -17,17 +17,22 @@ It covers the effect, what removes it and what that costs, and how to check your
 
 ## Try CacheCheck offline
 
-Install [llm-cachecheck 0.4.0](https://pypi.org/project/llm-cachecheck/0.4.0/)
-in a fresh Python 3.8+ environment. Once installed, the demo runs locally
-without a checkout, model or server.
+Install the version in this checkout from the repository root with Python
+3.8+ in a fresh environment. Published versions are available on
+[PyPI](https://pypi.org/project/llm-cachecheck/).
 
 ```sh
-python3 -m pip install llm-cachecheck==0.4.0
+python3 -m pip install ./cachecheck
 llm-cachecheck-demo
+llm-cachecheck-demo --score-gate
 ```
 
-The demo replays 120 archived responses and reproduces 3 differences in
+The first demo replays 120 archived responses and reproduces 3 differences in
 20 verified probes. A difference in wording can leave a score unchanged.
+The second demo uses two synthetic tasks. One warm answer regresses and one
+recovers. The score stays flat and the policy flags the newly failing task.
+Both demos exit 0 when the expected behavior is reproduced.
+
 On Linux or macOS, try two more offline checks from the repository root.
 
 ```sh
@@ -39,6 +44,7 @@ llm-cachecheck-scores cachecheck/examples/gsm8k-500.csv --expected 500
 - [Replay recorded scores](cachecheck/examples/scored-pairs.md). A separate archived run found 227 text changes and 12 correctness changes in 500 items.
 - [Check a staging server](cachecheck/README.md#aggregate-reports-for-ci) without saving the answers, then [compare builds](cachecheck/README.md#compare-two-builds).
 - [Inspect and vLLM GPU pilot](cachecheck-inspect-gsm8k/) reproduced three grade changes on 100 GSM8K questions. Check the redacted results offline or rerun the frozen protocol.
+- [Compare two scored builds](cachecheck/EVALUATION.md#compare-scored-builds-in-ci) with a minimum correct count per path and an optional JUnit report.
 - [Measure a task score](cachecheck/EVALUATION.md) with repeated hits and cold controls.
 
 For a checkout-only replay with the Python standard library, run

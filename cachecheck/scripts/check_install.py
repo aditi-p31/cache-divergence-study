@@ -1,11 +1,36 @@
 """Smoke-test both local distributions. Run after python -m build cachecheck --outdir dist."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
 import venv
+
+
+# Generate inputs with the installed package, outside the source checkout.
+SCORE_FIXTURE = """\
+import hashlib
+import sys
+from llm_cachecheck import evaluation
+
+before = list(sys.path)
+from llm_cachecheck import score_gate
+assert score_gate.ev is evaluation and sys.path == before
+
+question = "a" * 64
+for path in ("baseline.csv", "candidate.csv"):
+    runs = {}
+    for run in evaluation.RUNS:
+        warm = run.startswith("A")
+        lost = warm and path == "candidate.csv"
+        runs[run] = evaluation.observation(
+            "b" * 64, 100, 90 if warm else 0, ("c" if lost else "d") * 64,
+            "stop", not lost)
+    evaluation.write_csv(path, [evaluation.paired_row(1, question, runs)])
+print(hashlib.sha256(question.encode("ascii")).hexdigest())
+"""
 
 
 def check_install(artifact):
@@ -19,14 +44,14 @@ def check_install(artifact):
         env.pop("PYTHONHOME", None)
         env["PYTHONNOUSERSITE"] = "1"
 
-        def run(program, *args):
+        def run(program, *args, expected=0):
             executable = bin_dir / (program + (".exe" if os.name == "nt" else ""))
             if not executable.is_file():
                 raise SystemExit(f"{artifact.name} did not install {program}")
             result = subprocess.run([str(executable), *args], cwd=root, env=env,
                                     stdout=subprocess.PIPE, text=True)
-            if result.returncode:
-                raise SystemExit(f"{program} exited {result.returncode}\n{result.stdout}")
+            if result.returncode != expected:
+                raise SystemExit(f"{program} exited {result.returncode}, expected {expected}\n{result.stdout}")
             return result.stdout.strip()
 
         # Force an actual source build for the sdist, never reuse a cached wheel.
@@ -36,12 +61,24 @@ def check_install(artifact):
         run("python", "-I", "-c",
             "import llm_cachecheck as c, importlib.metadata as m; "
             "assert m.version('llm-cachecheck') == c.__version__")
-        for suffix in ("", "-eval", "-compare", "-scores", "-collect", "-demo"):
+        for suffix in ("", "-eval", "-compare", "-scores", "-collect", "-demo", "-score-gate"):
             name = "llm-cachecheck" + suffix
             args = [] if suffix == "-demo" else ["--help"]
             if not run(name, *args):
                 raise SystemExit(f"{name} produced no output")
             print("  OK", name, *args)
+        demo = json.loads(run("llm-cachecheck-demo", "--score-gate"))
+        if demo["source"] != "synthetic_score_gate" or demo["report"]["exit_code"] != 1:
+            raise SystemExit("Synthetic policy example failed")
+        print("  OK llm-cachecheck-demo --score-gate")
+        plan = run("python", "-I", "-c", SCORE_FIXTURE)
+        report = json.loads(run("llm-cachecheck-score-gate", "baseline.csv", "candidate.csv",
+                                "--expected", "1", "--plan-sha256", plan, "--min-correct", "1",
+                                expected=1))
+        if (report["status"] != "review_required" or report["counts"]["warm_losses"] != 1
+                or report["reasons"] != ["candidate_warm_below_min_correct"]):
+            raise SystemExit("Installed score gate missed a regression")
+        print("  OK llm-cachecheck-score-gate detected a lost warm answer")
 
 
 def main():

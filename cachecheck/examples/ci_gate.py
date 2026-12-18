@@ -65,5 +65,5 @@ if __name__ == "__main__":
         import llm_cachecheck
         from llm_cachecheck import compare
     except ImportError:
-        parser.error("Install llm-cachecheck==0.4.0 in this Python environment.")
+        parser.error("Install llm-cachecheck from this checkout in the current Python environment.")
     raise SystemExit(run(llm_cachecheck, compare, args.enforce))

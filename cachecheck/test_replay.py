@@ -6,6 +6,34 @@ from unittest.mock import patch
 from examples.replay import HERE, replay
 
 
+class OfflineScoreExample(unittest.TestCase):
+    @patch("urllib.request.urlopen", side_effect=AssertionError("no network"))
+    def test_flat_total_still_flags_the_new_failure(self, request):
+        from contextlib import redirect_stdout
+        import io
+        from examples.replay import main
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertIsNone(main(["--score-gate"]))
+        request.assert_not_called()
+        demo = json.loads(out.getvalue())
+        self.assertEqual(demo["source"], "synthetic_score_gate")
+        report = demo["report"]
+        self.assertEqual((report["exit_code"], report["status"]), (1, "review_required"))
+        self.assertEqual(report["reasons"], [])
+        counts = report["counts"]
+        for k in ("warm_losses", "warm_gains", "new_splits", "resolved_splits",
+                  "candidate_warm_correct", "baseline_warm_correct", "questions_to_review"):
+            self.assertEqual(counts[k], 1)
+        self.assertEqual(counts["candidate_cold_correct"], 2)
+        self.assertEqual(counts["baseline_cold_correct"], 2)
+
+    @patch("examples.replay.score_example", return_value={"exit_code": 0})
+    def test_demo_detects_unexpected_policy_pass(self, example):
+        from examples.replay import main
+        with self.assertRaisesRegex(SystemExit, "expected regression"):
+            main(["--score-gate"])
+
+
 class OfflineReplay(unittest.TestCase):
     def setUp(self):
         self.data = json.loads((HERE / "qwen2.5-3b-q4km_metal_b12138.json").read_text(encoding="utf-8"))

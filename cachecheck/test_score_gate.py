@@ -35,8 +35,8 @@ class ScoreGateTests(unittest.TestCase):
         self.new = rows("01", "11")
         self.plan = h("\n".join(r["question_sha256"] for r in self.old))
 
-    def check(self, code=3):
-        r = gate.compare(self.old, self.new, 2, self.plan)
+    def check(self, code=3, min_correct=None):
+        r = gate.compare(self.old, self.new, 2, self.plan, min_correct=min_correct)
         self.assertEqual(r["exit_code"], code)
         return r
 
@@ -72,6 +72,68 @@ class ScoreGateTests(unittest.TestCase):
     def test_all_wrong_is_not_a_pass(self):
         self.old = self.new = rows("00", "00")
         self.assertEqual(self.check()["reasons"], ["no_correct_responses"])
+
+    def test_empty_baseline_cannot_prove_no_loss(self):
+        self.old = rows("00", "00")
+        self.new = rows("11", "11")
+        for floor in (None, 2):
+            r = self.check(3, floor)
+            self.assertEqual(r["status"], "inconclusive")
+            self.assertEqual(r["reasons"], ["baseline_no_correct_responses"])
+        # A complete loss relative to a useful baseline still requires review.
+        self.old, self.new = self.new, self.old
+        self.assertEqual(self.check(1)["counts"]["questions_with_loss"], 2)
+
+    def test_floor_on_each_candidate_path(self):
+        for pair, arms in [("01", ["warm"]), ("10", ["cold"]),
+                           ("00", ["warm", "cold"]), ("11", [])]:
+            with self.subTest(pair=pair):
+                self.old = self.new = rows("11", pair)
+                self.assertNotIn("min_correct", self.check(0))
+                self.assertEqual(self.check(0, 1)["reasons"], [])
+                r = self.check(1 if arms else 0, 2)
+                self.assertEqual(r["min_correct"], 2)
+                self.assertEqual(r["reasons"],
+                                 ["candidate_" + a + "_below_min_correct" for a in arms])
+                self.assertEqual(r["counts"]["questions_to_review"], 0)
+
+    def test_floor_does_not_hide_offsetting_losses(self):
+        r = self.check(1, 1)
+        self.assertEqual(r["reasons"], [])
+        self.assertEqual(r["counts"]["warm_losses"], 1)
+        r = self.check(1, 2)
+        self.assertEqual(r["reasons"], ["candidate_warm_below_min_correct"])
+        self.assertEqual(r["counts"]["questions_to_review"], 1)
+
+    def test_invalid_floor_rejected_before_comparison(self):
+        for bad in (-1, 0, 3, "1", True, 1.0):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ev.InvalidInput, "invalid_min_correct"):
+                gate.compare(self.old, self.new, 2, self.plan, min_correct=bad)
+
+    def test_floor_requires_complete_evidence(self):
+        self.new.pop()
+        self.assertIn("candidate_coverage_mismatch", self.check(3, 2)["reasons"])
+
+    def test_cli_floor_and_junit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            a, b, xml = [Path(folder) / x for x in ("a.csv", "b.csv", "out.xml")]
+            ev.write_csv(a, self.old)
+            ev.write_csv(b, self.old)
+            args = [str(a), str(b), "--expected", "2", "--plan-sha256", self.plan,
+                    "--min-correct"]
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(gate.main(args + ["2", "--junit", str(xml)]), 1)
+            r = json.loads(out.getvalue())
+            self.assertEqual(r["status"], "review_required")
+            self.assertEqual(r["reasons"], ["candidate_warm_below_min_correct"])
+            root = ET.parse(xml).getroot()
+            self.assertEqual(root.get("failures"), "1")
+            self.assertEqual(json.loads(root.findtext("testcase/system-out")), r)
+            for bad in ("0", "-1", "3", "1.5", "private-input"):
+                with self.subTest(bad=bad), redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(gate.main(args + [bad]), 2)
+                    self.assertEqual(json.loads(out.getvalue())["status"], "invalid_input")
+                    self.assertNotIn("private-input", out.getvalue())
 
     def test_incomplete_or_unstable_data(self):
         for k, v in [("A1_cached_tokens", "0"), ("A1_cached_tokens", ""),

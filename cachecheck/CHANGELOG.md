@@ -1,12 +1,12 @@
 # CacheCheck changes
 
-## Unreleased
+## 0.5.0 (in preparation)
 
-- Compare two fully exposed, scored evaluations with [score_gate.py](examples/score_gate.py). Report per-path losses and gains, new warm/cold disagreements and one optional JUnit result.
-- Try an [offline CI example](examples/ci_gate.py) where two builds have the same number of divergent probes and a new regression.
-
-- Private manifest version 2 compares digests of requested and reported models, the llama.cpp model filename and the serving fingerprint. Recollect both sides of a version 1 comparison with the same source checkout. Public summaries retain schema version 1.
-- Reject ambiguous JSON fields, responses that contain both errors and answers, non-assistant roles and inconsistent token counts. A change in whether a serving identity is reported makes a run inconclusive.
+- Install `llm-cachecheck-score-gate` to compare two fully exposed scored evaluations. It reports lost correct answers, gains and new warm/cold disagreements. Use `--junit` to write one aggregate CI result.
+- Set `--min-correct N` to require N correct candidate answers on each path. A baseline with zero correct responses across both paths now returns exit 3 (inconclusive).
+- Run `llm-cachecheck-demo --score-gate` to see a new failure that an unchanged total would hide. The [diagnostic example](examples/ci_gate.py) shows a similar case for ungraded probes.
+- **Migration required for private manifests.** Version 2 compares digests of the requested model, reported model, llama.cpp filename and serving fingerprint. Capture both builds again with the same 0.5.0 installation. The comparator rejects version 1 manifests. Public summaries retain schema version 1.
+- Reject ambiguous JSON fields, responses containing both errors and answers, non-assistant roles and inconsistent token counts. A change in whether a serving identity is reported makes a run inconclusive.
 
 ## 0.4.0
 

@@ -7,9 +7,15 @@ from pathlib import Path
 import sys
 from xml.etree import ElementTree as ET
 
-# As in llamacpp_eval.py, use the checkout's evaluator for this example.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import evaluation as ev
+if __package__ == "llm_cachecheck":
+    from . import evaluation as ev
+else:
+    # A direct invocation from examples/ uses the adjacent checkout.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        import evaluation as ev
+    finally:
+        sys.path.pop(0)
 
 
 def result(code, status, reasons=(), **extra):
@@ -17,10 +23,13 @@ def result(code, status, reasons=(), **extra):
                 reasons=list(reasons), **extra)
 
 
-def compare(baseline, candidate, expected, plan):
+def compare(baseline, candidate, expected, plan, min_correct=None):
     """Require stable, fully exposed repeats on both builds, including controls."""
     if plan is None:
         raise ev.InvalidInput("missing_plan")
+    if min_correct is not None and (type(min_correct) is not int or type(expected) is not int
+                                    or not 1 <= min_correct <= expected):
+        raise ev.InvalidInput("invalid_min_correct")
     a, b = list(baseline), list(candidate)
     checks = [ev.analyze(rows, expected, min_hit_percent=100, plan_sha256=plan)
               for rows in (a, b)]
@@ -77,10 +86,23 @@ def compare(baseline, candidate, expected, plan):
                    warnings=[label + "_" + msg
                              for label, report in zip(("baseline", "candidate"), checks)
                              for msg in report["warnings"]])
-    if all("all_scores_zero" in c["warnings"] for c in checks):
-        return result(3, "inconclusive", ["no_correct_responses"], **details)
-    if counts["questions_to_review"]:
-        return result(1, "review_required", **details)
+    if min_correct is not None:
+        details["min_correct"] = min_correct
+    # A baseline with no successes cannot reveal lost correct answers.
+    if "all_scores_zero" in checks[0]["warnings"]:
+        reason = ("no_correct_responses" if "all_scores_zero" in checks[1]["warnings"]
+                  else "baseline_no_correct_responses")
+        return result(3, "inconclusive", [reason], **details)
+
+    # An absolute floor is a build policy. Keep it separate from the number
+    # of individual questions with a loss or newly split grade.
+    reasons = []
+    if min_correct is not None:
+        for arm in ("warm", "cold"):
+            if counts["candidate_" + arm + "_correct"] < min_correct:
+                reasons.append("candidate_" + arm + "_below_min_correct")
+    if counts["questions_to_review"] or reasons:
+        return result(1, "review_required", reasons, **details)
     return result(0, "no_new_split_or_loss", **details)
 
 
@@ -109,6 +131,9 @@ def main(argv=None):
     p.add_argument("candidate", type=Path)
     p.add_argument("--expected", type=int, required=True)
     p.add_argument("--plan-sha256", required=True)
+    p.add_argument("--min-correct", type=int, metavar="N",
+                   help="require at least N correct candidate answers on each path "
+                        "(warm and cold separately, 1 to --expected)")
     p.add_argument("--junit", help="new XML file for one aggregate CI check")
     args = None
     try:
@@ -116,7 +141,7 @@ def main(argv=None):
         if args.baseline.samefile(args.candidate):
             raise ev.InvalidInput("same_file")
         report = compare(ev.read_csv(args.baseline), ev.read_csv(args.candidate),
-                         args.expected, args.plan_sha256)
+                         args.expected, args.plan_sha256, min_correct=args.min_correct)
     except ev.InvalidInput as exc:
         report = result(2, "invalid_input", [str(exc)])
     except (OSError, csv.Error, ValueError, OverflowError):

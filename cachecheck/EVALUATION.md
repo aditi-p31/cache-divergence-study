@@ -118,7 +118,7 @@ exercise the integration.
   tests a direct llama.cpp path. It cannot diagnose how another client
   forwards cache flags.
 
-The unreleased checkout also rejects ambiguous JSON keys, non-assistant
+The 0.5.0 collector also rejects ambiguous JSON keys, non-assistant
 messages, simultaneous errors and answers, missing completion counts and
 inconsistent token totals during direct collection. Evidence already
 exported by 0.4.0 does not contain all those response fields. Use the same
@@ -128,15 +128,17 @@ to audit the original replies.
 ## Compare scored builds in CI
 
 A release can lose one correct response and regain another while the total
-stays flat. The checkout includes a [paired build check](examples/score_gate.py).
-It reads two private CSVs and writes aggregate counts. It uses no server,
-model, credentials or third-party Python packages. This example is separate
-from the installed `llm-cachecheck-compare` command for ungraded probes.
+stays flat. The `llm-cachecheck-score-gate` command in 0.5.0 compares
+two private CSVs and emits aggregate JSON. It uses no server, model,
+credentials or third-party Python packages. For ungraded probes, use
+`llm-cachecheck-compare`.
 
-From the `cachecheck` directory, run the regression examples offline with
-`python3 -m unittest test_score_gate`. The balanced example has one correct
-warm response out of two on each build. A new warm loss and a recovery on
-different questions still trigger review.
+Try `llm-cachecheck-demo --score-gate` after installation. The example
+contains one correct warm response out of two on each build. The new warm
+loss and a recovery on different questions still trigger review. The demo
+exits 0 if it reproduces this failure. The real command propagates the
+policy exit code shown below. From the `cachecheck` directory, run
+`python3 -m unittest test_score_gate` for the full set of policy examples.
 
 For a live trial, collect one CSV per build as above. Preserve completed
 collections even if the single-build check found a score change. The plan
@@ -145,24 +147,41 @@ For production, use an independently saved digest of your ordered questions
 and set the planned count before collecting.
 
 ```sh
-python3 examples/score_gate.py private/baseline.csv private/candidate.csv \
+llm-cachecheck-score-gate private/baseline.csv private/candidate.csv \
   --expected 2 --plan-sha256 fda81eab3b7a742dd402fe8f4accf615e50f1aaf401cf57aa1f9984a8b817671 \
-  --junit release-check.xml
+  --min-correct 2 --junit release-check.xml
 ```
+
+Set `--min-correct N` to require at least N correct candidate responses
+on **each path separately**. N must be an integer from 1 through the
+planned count. For example, 90 correct warm responses and 89 correct
+cold responses on 100 questions miss a minimum of 90. This rule can
+trigger review even if the baseline got the same grades. An aggregate
+minimum cannot cancel a loss on a specific question. Omit the option to
+check only for relative regressions and new splits.
+
+A failed minimum appears in `reasons` as
+`candidate_warm_below_min_correct` or `candidate_cold_below_min_correct`,
+or both. The floor alone does not increase `questions_to_review`.
+The equivalent source command is `python3 examples/score_gate.py` with
+the same arguments.
 
 | Exit | CI meaning |
 |---|---|
-| 0 | No newly split question and no loss of a previously correct grade on either path. Check any pre-existing splits and warnings. |
-| 1 | Review a loss or a new warm/cold split. A new split can also come from a gain on one path. |
+| 0 | No new split or loss. Each candidate path meets the minimum if supplied. Review pre-existing splits and warnings. |
+| 1 | Review a loss, a new warm/cold split or a missed minimum. A new split can also come from a gain on one path. |
 | 2 | Correct the arguments, inconsistent grading, files or output destination. Use a fresh path for each JUnit report. |
-| 3 | Inconclusive. Check the frozen plan, coverage, input or cache mismatch, instability, or a run pair with no correct responses. |
+| 3 | Inconclusive. Check the frozen plan, coverage, input or cache mismatch, instability, or a baseline with no correct answers on either path, even if the candidate improves. |
 
 The check requires **100%** stable exposure on both builds, equal prompt
 hashes and token counts, and identical warm reuse counts across all four
 hits per question. A partly primed framework study can fail this stricter
 release rule. Use the original single-run evaluator for such studies.
 Both builds use the same ordered questions. Never drop rows to make the
-comparison pass.
+comparison pass. For example, the [Inspect GPU pilot](../cachecheck-inspect-gsm8k/)
+was a single evaluation with 99 stable exposed items. Its first request
+was cold on both paths. Use `llm-cachecheck-eval` with the original
+preselected threshold for that design.
 
 A split means only one path passed. Switching from warm-only to cold-only
 is a reversal and a warm loss. `questions_to_review` counts each affected
@@ -174,6 +193,6 @@ if the report could not be written.
 Keep trusted records of the weights, templates, answer keys, scoring code,
 server builds, decoding settings and exposure method separately. The CSV
 does not authenticate its producer, prove two distinct runs occurred or
-identify the cause of a change. A passing comparison says nothing about
-absolute quality. It can include two perfect scores or an existing split.
+identify the cause of a change. Without `--min-correct`, a pass makes no claim about absolute quality.
+Even with a minimum, a pass can include a pre-existing split.
 Review aggregate output for sensitivity before publishing.

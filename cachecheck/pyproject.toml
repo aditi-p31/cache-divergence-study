@@ -38,6 +38,7 @@ llm-cachecheck-compare = "llm_cachecheck.compare:main"
 llm-cachecheck-eval = "llm_cachecheck.evaluation:main"
 llm-cachecheck-scores = "llm_cachecheck.scores:main"
 llm-cachecheck-collect = "llm_cachecheck.collect:main"
+llm-cachecheck-score-gate = "llm_cachecheck.score_gate:main"
 
 [tool.hatch.version]
 path = "cachecheck.py"
@@ -56,6 +57,7 @@ bypass-selection = true
 "examples/qwen2.5-3b-q4km_metal_b12138.json" = "llm_cachecheck/qwen2.5-3b-q4km_metal_b12138.json"
 "examples/scored_pairs.py" = "llm_cachecheck/scores.py"
 "examples/llamacpp_eval.py" = "llm_cachecheck/collect.py"
+"examples/score_gate.py" = "llm_cachecheck/score_gate.py"
 
 [tool.hatch.build.targets.sdist]
 include = ["cachecheck.py", "compare.py", "evaluation.py", "test_*.py",

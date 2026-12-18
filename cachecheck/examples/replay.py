@@ -1,5 +1,7 @@
-"""Run the aggregate CLI on the included archived responses, entirely offline."""
+"""Replay archived diagnostics or a synthetic scored comparison offline."""
+import argparse
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -48,7 +50,47 @@ def replay(report):
     return status, summary
 
 
-def main():
+def score_example():
+    """Keep warm accuracy flat while a different question starts failing."""
+    if __package__ == "llm_cachecheck":
+        from . import evaluation, score_gate
+    else:
+        import evaluation
+        from examples import score_gate
+
+    def digest(text):
+        return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+    questions = [digest("question-1"), digest("question-2")]
+    plan = digest("\n".join(questions))
+
+    def build(missed):
+        for pos, question in enumerate(questions, 1):
+            runs = {}
+            for arm in evaluation.RUNS:
+                warm = arm.startswith("A")
+                correct = not warm or pos != missed
+                runs[arm] = evaluation.observation(
+                    digest("prompt-%d" % pos), 80, 64 if warm else 0,
+                    digest("answer-%d-%d" % (pos, correct)), "stop", correct)
+            yield evaluation.paired_row(pos, question, runs)
+
+    return score_gate.compare(build(2), build(1), 2, plan, min_correct=1)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--score-gate", action="store_true",
+                        help="show a lost answer and a recovery with unchanged totals")
+    if parser.parse_args(argv).score_gate:
+        report = score_example()
+        counts = report.get("counts", {})
+        if (report["exit_code"] != 1 or report["reasons"] or
+                any(counts.get(k) != 1 for k in ("warm_losses", "warm_gains", "new_splits",
+                                                  "baseline_warm_correct", "candidate_warm_correct"))):
+            sys.exit("The synthetic comparison did not reproduce the expected regression.")
+        print(json.dumps({"source": "synthetic_score_gate", "report": report}, indent=2))
+        return
     archive = json.loads((HERE / "qwen2.5-3b-q4km_metal_b12138.json").read_text(encoding="utf-8"))
     code, aggregate = replay(archive)
     if code != 1 or aggregate["summary"]["probes_verified"] != 20 or aggregate["summary"]["probes_diverged"] != 3:
