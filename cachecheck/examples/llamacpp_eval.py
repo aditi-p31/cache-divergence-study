@@ -36,7 +36,7 @@ def read_questions(path, expected):
     seen = set()
     with path.open(encoding="utf-8") as stream:
         for line in stream:
-            record = json.loads(line)
+            record = cachecheck.strict_json(line)
             question = record["question"]
             gold = number(record["answer"].rsplit("####", 1)[-1])
             if (not isinstance(question, str) or not question.strip()
@@ -51,8 +51,9 @@ def read_questions(path, expected):
 
 def collect(items, request, worked=False):
     """Two fresh primes, two warm reads and two cold controls per question."""
-    slots = request("/props", None).get("total_slots")
-    if type(slots) is not int or slots != 1:
+    props = request("/props", None)
+    slots = props.get("total_slots")
+    if props.get("error") is not None or type(slots) is not int or slots != 1:
         raise ValueError("expected one llama.cpp slot")
     identities = set()
     rows = []
@@ -68,22 +69,19 @@ def collect(items, request, worked=False):
         identities.add(identity)
         if len(identities) != 1:
             raise ValueError("server changed")
-        choices = response.get("choices")
-        if not isinstance(choices, list) or len(choices) != 1:
-            raise ValueError("expected one completion")
-        choice = choices[0]
+        choice = cachecheck.text_choice(response)
         if choice.get("finish_reason") not in ("stop", "length", "max_tokens"):
             raise ValueError("unexpected finish reason")
-        msg = choice.get("message")
-        if not isinstance(msg, dict) or any(msg.get(k) for k in
-                ("reasoning_content", "reasoning", "refusal", "tool_calls", "function_call")):
+        msg = choice["message"]
+        if msg.get("reasoning_content") or msg.get("reasoning"):
             raise ValueError("expected a plain response")
         # An unscored one-token prime can contain only whitespace.
-        if limit > 1 and (not isinstance(msg.get("content"), str) or not msg["content"].strip()):
+        if not isinstance(msg.get("content"), str) or (limit > 1 and not msg["content"].strip()):
             raise ValueError("empty scoreable response")
         usage = response["usage"]
-        if "completion_tokens" in usage and not (
-                type(usage["completion_tokens"]) is int and 0 < usage["completion_tokens"] <= limit):
+        if (not isinstance(usage, dict) or not cachecheck.token_count(usage.get("prompt_tokens"))
+                or not cachecheck.token_count(usage.get("completion_tokens"))
+                or usage["completion_tokens"] > limit):
             raise ValueError("invalid completion count")
         return response
 
@@ -146,7 +144,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("Collection interrupted. Discard any incomplete evidence file.", file=sys.stderr)
         return 2
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, cachecheck.RequestError):
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError, cachecheck.RequestError):
         print("Could not collect complete pairs. Check the input, single slot, model identity, "
               "explicit hit and miss counts, and evidence path.", file=sys.stderr)
         return 2

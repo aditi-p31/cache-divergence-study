@@ -2,47 +2,37 @@
 
 **Does prompt caching change a model’s answers or an evaluation score?**
 Measure one server, compare builds or check repeated task scores.
-Python 3.8+, standard library only. [Changes in 0.4.0](CHANGELOG.md)
+Python 3.8+, standard library only. [Changes in 0.4.0](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CHANGELOG.md)
 
 ## Try it without a server
 
-From the repository root, replay 120 archived responses locally.
+In a fresh virtual environment install [llm-cachecheck 0.4.0 from PyPI](https://pypi.org/project/llm-cachecheck/0.4.0/).
+The package named `cachecheck` is unrelated. The demo runs offline after
+installation and needs neither model weights nor a checkout.
 
 ```sh
-python3 cachecheck/examples/replay.py
-```
-
-Expect 20 verified probes, 3 differences and 14 probes that hit a length
-limit on at least one request. The replay exits 0 when it reproduces the
-historical result. Its JSON records the diagnostic exit code of 1. No new
-model answers are generated.
-
-| What you want to check | Command after installation | What it tells you |
-|---|---|---|
-| A known example | `llm-cachecheck-demo` | Whether the archived comparison reproduces |
-| Your staging endpoint | [`llm-cachecheck --share-only`](#aggregate-reports-for-ci) | How often verified cache and cold answers differ |
-| Two builds or restarts | [`llm-cachecheck-compare`](#compare-two-builds) | Which direction the probe counts moved, including new differences |
-| A local numeric task | [`llm-cachecheck-collect`](EVALUATION.md#run-a-local-numeric-evaluation) | Four graded responses with cache counts for each question |
-| Your own evaluation | [`llm-cachecheck-eval`](EVALUATION.md) | Score changes that repeat in both comparisons |
-| Previously paired scores | [`llm-cachecheck-scores`](examples/scored-pairs.md) | Descriptive totals without an exposure check |
-
-## Install this revision
-
-Use a fresh virtual environment. To fetch only this tool from GitHub, run
-
-```sh
-git clone --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study.git
-cd cache-divergence-study
-git sparse-checkout set cachecheck
-python3 -m pip install ./cachecheck
+python3 -m pip install llm-cachecheck==0.4.0
 llm-cachecheck --version
 llm-cachecheck-demo
 ```
 
-If you already have this checkout, start at the install step. The commands
-above require version 0.4.0 or newer. Check the installed version if you
-use [PyPI](https://pypi.org/project/llm-cachecheck/). Version 0.3.0 lacks
-these new commands. The package named `cachecheck` on PyPI is unrelated.
+The demo replays 120 archived responses. Expect 20 verified probes,
+3 differences and 14 probes with a length stop on at least one request.
+The demo exits 0 when it reproduces the historical result. Its JSON
+records the diagnostic exit code of 1. No new answers are generated.
+
+| What you want to check | Command after installation | What it tells you |
+|---|---|---|
+| A known example | `llm-cachecheck-demo` | Whether the archived comparison reproduces |
+| Your staging endpoint | [`llm-cachecheck --share-only`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/README.md#aggregate-reports-for-ci) | How often verified cache and cold answers differ |
+| Two builds or restarts | [`llm-cachecheck-compare`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/README.md#compare-two-builds) | Which direction the probe counts moved, including new differences |
+| A local numeric task | [`llm-cachecheck-collect`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md#run-a-local-numeric-evaluation) | Four graded responses with cache counts for each question |
+| Your own evaluation | [`llm-cachecheck-eval`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md) | Score changes that repeat in both comparisons |
+| Previously paired scores | [`llm-cachecheck-scores`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/examples/scored-pairs.md) | Descriptive totals without an exposure check |
+
+For a checkout-only replay, run `python3 cachecheck/examples/replay.py`
+from the repository root. To try a release check without contacting a
+server, [run the synthetic comparison](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/README.md#try-the-comparison-offline).
 
 ## How the diagnostic works
 
@@ -72,7 +62,7 @@ only when all of these hold:
 - the server's own counts show that the recompute path reused nothing
 
 To keep answers, server addresses and model identifiers out of reports
-and terminal output, see [Aggregate reports for CI](#aggregate-reports-for-ci).
+and terminal output, see [Aggregate reports for CI](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/README.md#aggregate-reports-for-ci).
 
 ## Run it
 
@@ -217,19 +207,18 @@ terminal output can include model names and server errors that quote inputs.
 
 ## Compare paired task scores
 
-For new trials, [record four responses with cache counts](EVALUATION.md).
-For data with only one score per path use [the offline score importer](examples/scored-pairs.md) to summarize
+For new trials, [record four responses with cache counts](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md).
+For data with only one score per path use [the offline score importer](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/examples/scored-pairs.md) to summarize
 an existing evaluation. In one archived 500-item run, 227 answers changed
 text and 12 changed correctness. The importer reads a separate CSV of
 paired scores. The cache probes themselves measure answer differences.
 
 ## Aggregate reports for CI
 
-With a dedicated llama.cpp server
-running as above, run the following from the `cachecheck` directory.
+With a dedicated llama.cpp server running as above, use the installed command.
 
 ```sh
-python3 cachecheck.py --base-url http://127.0.0.1:8080 \
+llm-cachecheck --base-url http://127.0.0.1:8080 \
     --share-only --out summary.json
 ```
 
@@ -292,7 +281,7 @@ whenever any of these change.
 
 ```sh
 MODEL_SHA=$(shasum -a 256 model.gguf | awk '{print $1}')
-python3 cachecheck.py --base-url http://127.0.0.1:8080 \
+llm-cachecheck --base-url http://127.0.0.1:8080 \
     --share-only --out summary.json \
     --private-manifest private/run.json --model-sha256 "$MODEL_SHA" \
     --environment-id metal-single-slot-ram0
@@ -324,6 +313,35 @@ as a CI artifact. Public JSON is unchanged.
   label and ordered probe outcomes. The checksum detects accidental changes.
   Keep these files private even when sharing the aggregate.
 
+### Moving from the published 0.4.0 manifest
+
+**Unreleased source change.** The PyPI 0.4.0 release writes private
+manifest version 1. It cannot check whether the requested model, reported
+model or server fingerprint changed between runs. The checkout writes
+private version 2. Public summary files keep schema version 1. Use the
+manifest schema to distinguish these formats because the package version
+has not changed in this checkout.
+
+For the identity checks, capture **both** builds with `python3 cachecheck.py` from
+this directory and compare with `python3 compare.py` from the same
+checkout. Use the flags shown above, new filenames and the same environment
+label for unchanged settings. A version 1 manifest returns exit 2 with
+`legacy_manifest_requires_recapture`. Its missing identities cannot be
+recovered from the aggregate. Retain old reports for historical analysis.
+
+Version 2 stores separate SHA-256 digests of the requested model, model
+reported in chat responses, llama.cpp model filename from `/props` and
+system fingerprint. Absent fields are null. A consistently absent field
+provides no evidence of identity. The private digests can reveal a guessed
+name, so keep them out of logs. The environment label and engine build
+remain visible in the private file. Use nonsecret values for these fields.
+
+The current source also rejects contradictory error and completion data,
+ambiguous JSON fields, non-assistant roles and inconsistent token totals.
+A model or fingerprint that appears or disappears partway through a run
+makes that run inconclusive. Servers that always omit these fields can
+still be compared. Independently check the weights and deployment identity.
+
 ## Compare two builds
 
 Run the command above twice with fresh report and manifest filenames.
@@ -347,17 +365,58 @@ ordered workload and settings. llama.cpp must report one slot. The
 operator supplies the weights digest and environment label. The tool
 cannot verify the loaded weights, hardware or server flags.
 
+With version 2, all three model identifiers must match across runs,
+including whether each was present. A different requested alias also
+requires a fresh baseline. A reported fingerprint can change only when
+the engine build changes and `--allow-engine-change` is set. Missing
+fingerprint coverage on one side still blocks comparison. The resulting
+`reported_model_observed`, `fingerprint_observed` and `fingerprint_changed`
+flags describe these checks without exposing any names or digests.
+
+If your policy requires reported identity, require both
+`reported_model_observed` and `fingerprint_observed` to be true after
+checking the exit code. Neither field confirms the server loaded the
+expected weights. Verify them separately on the serving host.
+
+The comparison pairs submitted conversations by position. The model
+generates the first reply independently in each build. A different reply
+can change the second prompt. An exit of 0 concerns cache-related text
+differences within the configured token budget. A stable count cannot
+establish identical answers across builds, unchanged accuracy or untruncated
+outputs. Check the truncation counts and use repeated scored tasks for
+quality decisions.
+
 | Exit | Interpretation |
 |---|---|
 | 0 | No newly divergent probe. Check `divergent_both` for existing differences. |
 | 1 | At least one probe changed from matching to divergent. Review it even if another difference disappeared. |
 | 2 | Evidence is incomplete or incompatible. Check the fixed reason code before rerunning. |
 
-For example, if probe 1 stops diverging while probe 2 starts, both runs
-have one difference. This comparison reports one newly divergent probe
-and one no longer divergent probe. It does not compare the answers across
-builds or measure task quality. Use [repeated task scores](EVALUATION.md)
-for that question.
+### Try the comparison offline
+
+Install the PyPI package above. From the repository root on a POSIX
+machine, run the [CI example](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/examples/ci_gate.py). It replaces HTTP
+with synthetic responses, runs the installed diagnostic and comparison
+entry points, and removes both private manifests before printing the
+aggregate result.
+
+```sh
+python3 cachecheck/examples/ci_gate.py
+```
+
+The first probe stops diverging and the second starts. Each build has
+one difference. Look for `newly_divergent: 1`, `no_longer_divergent: 1`
+and `gate_exit: 1`. The example exits 0 when it reproduces this result.
+Add `--enforce` to exercise the expected failing CI step. Exit 2 means
+the example failed to produce the expected comparison.
+
+For a real offline job, give the runner read access to the two previously
+collected report and manifest pairs. Use the matching comparator
+(`python3 compare.py` for private version 2) and propagate its exit code. Append
+`--allow-engine-change` for an intentional engine upgrade. Keep only
+the aggregate JSON in shared logs. A new divergence warrants review.
+To measure its effect on correctness, [check repeated task scores](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md).
+For a gate on those results, see [comparing scored builds](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md#compare-scored-builds-in-ci).
 
 ## Reading the result
 

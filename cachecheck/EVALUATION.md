@@ -117,3 +117,63 @@ exercise the integration.
   adapter above and retain the framework’s original grades. This collector
   tests a direct llama.cpp path. It cannot diagnose how another client
   forwards cache flags.
+
+The unreleased checkout also rejects ambiguous JSON keys, non-assistant
+messages, simultaneous errors and answers, missing completion counts and
+inconsistent token totals during direct collection. Evidence already
+exported by 0.4.0 does not contain all those response fields. Use the same
+collector on both sides and retain the raw responses privately if you need
+to audit the original replies.
+
+## Compare scored builds in CI
+
+A release can lose one correct response and regain another while the total
+stays flat. The checkout includes a [paired build check](examples/score_gate.py).
+It reads two private CSVs and writes aggregate counts. It uses no server,
+model, credentials or third-party Python packages. This example is separate
+from the installed `llm-cachecheck-compare` command for ungraded probes.
+
+From the `cachecheck` directory, run the regression examples offline with
+`python3 -m unittest test_score_gate`. The balanced example has one correct
+warm response out of two on each build. A new warm loss and a recovery on
+different questions still trigger review.
+
+For a live trial, collect one CSV per build as above. Preserve completed
+collections even if the single-build check found a score change. The plan
+below is for the two questions in [numeric.jsonl](examples/numeric.jsonl).
+For production, use an independently saved digest of your ordered questions
+and set the planned count before collecting.
+
+```sh
+python3 examples/score_gate.py private/baseline.csv private/candidate.csv \
+  --expected 2 --plan-sha256 fda81eab3b7a742dd402fe8f4accf615e50f1aaf401cf57aa1f9984a8b817671 \
+  --junit release-check.xml
+```
+
+| Exit | CI meaning |
+|---|---|
+| 0 | No newly split question and no loss of a previously correct grade on either path. Check any pre-existing splits and warnings. |
+| 1 | Review a loss or a new warm/cold split. A new split can also come from a gain on one path. |
+| 2 | Correct the arguments, inconsistent grading, files or output destination. Use a fresh path for each JUnit report. |
+| 3 | Inconclusive. Check the frozen plan, coverage, input or cache mismatch, instability, or a run pair with no correct responses. |
+
+The check requires **100%** stable exposure on both builds, equal prompt
+hashes and token counts, and identical warm reuse counts across all four
+hits per question. A partly primed framework study can fail this stricter
+release rule. Use the original single-run evaluator for such studies.
+Both builds use the same ordered questions. Never drop rows to make the
+comparison pass.
+
+A split means only one path passed. Switching from warm-only to cold-only
+is a reversal and a warm loss. `questions_to_review` counts each affected
+question once. Length-stop counts refer to questions with any capped
+response. The optional JUnit file represents one policy decision. Prevent
+deployment on **any** nonzero exit and use the process exit as authoritative
+if the report could not be written.
+
+Keep trusted records of the weights, templates, answer keys, scoring code,
+server builds, decoding settings and exposure method separately. The CSV
+does not authenticate its producer, prove two distinct runs occurred or
+identify the cause of a change. A passing comparison says nothing about
+absolute quality. It can include two perfect scores or an existing split.
+Review aggregate output for sensitivity before publishing.

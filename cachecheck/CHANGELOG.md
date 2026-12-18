@@ -1,5 +1,13 @@
 # CacheCheck changes
 
+## Unreleased
+
+- Compare two fully exposed, scored evaluations with [score_gate.py](examples/score_gate.py). Report per-path losses and gains, new warm/cold disagreements and one optional JUnit result.
+- Try an [offline CI example](examples/ci_gate.py) where two builds have the same number of divergent probes and a new regression.
+
+- Private manifest version 2 compares digests of requested and reported models, the llama.cpp model filename and the serving fingerprint. Recollect both sides of a version 1 comparison with the same source checkout. Public summaries retain schema version 1.
+- Reject ambiguous JSON fields, responses that contain both errors and answers, non-assistant roles and inconsistent token counts. A change in whether a serving identity is reported makes a run inconclusive.
+
 ## 0.4.0
 
 - Run an offline demonstration from a checkout or an installed package.

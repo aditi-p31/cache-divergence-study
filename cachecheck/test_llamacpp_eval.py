@@ -184,6 +184,14 @@ class ProducerTests(unittest.TestCase):
 
     def test_bad_or_ambiguous_responses_are_missing_data_not_wrong_answers(self):
         for change in (lambda r: r["choices"].append(r["choices"][0]),
+                       lambda r: r.update(error={"message": PRIVATE}),
+                       lambda r: r["choices"][0].update(error=PRIVATE),
+                       lambda r: r["choices"][0].update(index=True),
+                       lambda r: r["choices"][0].update(delta={"content": PRIVATE}),
+                       lambda r: r["choices"][0]["message"].update(role="user"),
+                       lambda r: r["choices"][0]["message"].update(error=PRIVATE),
+                       lambda r: r["usage"].pop("completion_tokens"),
+                       lambda r: r["usage"].update(total_tokens=1),
                        lambda r: r.update(system_fingerprint=" "),
                        lambda r: r["choices"][0].update(finish_reason="content_filter"),
                        lambda r: r["usage"].update(completion_tokens=33),
@@ -198,6 +206,21 @@ class ProducerTests(unittest.TestCase):
             self.amend = amend
             self.assertEqual(self.invoke()[0], 2)
             self.assertFalse(self.csv.exists())
+
+    def test_equal_text_can_have_different_tokenizations(self):
+        def retokenize(i, response):
+            if i == 2:
+                # Two token sequences can decode to the same graded text.
+                response["usage"].update(completion_tokens=6, total_tokens=18)
+        self.amend = retokenize
+        self.assertEqual(self.invoke()[0], 0)
+        self.check_protocol(32)
+
+    def test_duplicate_question_field_rejected_before_request(self):
+        self.questions.write_text('{"answer":"0",' + json.dumps(ITEM)[1:] + "\n")
+        self.assertEqual(self.invoke()[0], 2)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.csv.exists())
 
     def test_cli_usage_errors_keep_input_private_and_help_is_available(self):
         for options in (("--" + PRIVATE,), ("--expected", PRIVATE), ("--port", PRIVATE)):

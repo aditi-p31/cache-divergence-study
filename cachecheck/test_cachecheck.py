@@ -858,6 +858,57 @@ class ShareOnlyTests(unittest.TestCase):
             self.assertIn("inconsistent_comparison", report["issues"])
             self.assertEqual(report["summary"]["probes_verified"], 0)
 
+    def test_identity_presence_cannot_change_between_requests(self):
+        for key in ("model", "system_fingerprint"):
+            for only_at_end in (False, True):
+                def reply(*args):
+                    response = self.reply(*args)
+                    if args[1] is not None:
+                        response[key] = self.secret if (self.calls == 6) == only_at_end else None
+                    return response
+                self.calls = 0
+                code, report = self.invoke("--out", "-", responder=reply)
+                self.assertEqual(code, 2)
+                self.assertIn("serving_identity_changed", report["issues"])
+
+    def test_contradictions_in_successful_responses_are_not_matches(self):
+        for update in (lambda r: r.update(error={"message": self.secret}),
+                       lambda r: r["choices"][0].update(error=self.secret),
+                       lambda r: r["choices"][0].update(index=1),
+                       lambda r: r["choices"][0].update(delta={"content": self.secret}),
+                       lambda r: r["choices"][0]["message"].update(role="user"),
+                       lambda r: r["choices"][0]["message"].update(reasoning_content="other"),
+                       lambda r: r["usage"].update(total_tokens=1)):
+            def bad(*args):
+                response = self.reply(*args)
+                if self.calls == 2:
+                    update(response)
+                return response
+            self.calls = 0
+            code, report = self.invoke("--out", "-", responder=bad)
+            self.assertEqual(code, 2)
+            self.assertIn("request_failed", report["issues"])
+            self.assertEqual(report["summary"]["probes_verified"], 0)
+
+    def test_same_text_across_paths_can_have_different_tokenizations(self):
+        def different_lengths(*args):
+            response = self.reply(*args)
+            if self.calls in (2, 4):
+                response["usage"]["completion_tokens"] += 1
+            return response
+        self.calls = 0
+        code, report = self.invoke("--out", "-", responder=different_lengths)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["summary"]["probes_verified"], 1)
+        self.assertEqual(report["issues"], [])
+
+    def test_ambiguous_http_json_is_rejected(self):
+        for raw in (b'{"usage":{"prompt_tokens":1,"prompt_tokens":2}}', b'{"x":NaN}'):
+            with patch("urllib.request.urlopen") as opened:
+                opened.return_value.__enter__.return_value.read.return_value = raw
+                with self.assertRaises(cachecheck.InvalidJSON):
+                    cachecheck.http_json("http://example.invalid")
+
     def test_finish_reason_and_clipping_semantics(self):
         for divergent, changed_calls, reason, expected in (
                 (True, (2, 4), "length", 1),       # different bounded answers

@@ -67,6 +67,7 @@ import urllib.request
 from contextlib import nullcontext
 
 __version__ = "0.4.0"
+MANIFEST_VERSION = 2
 
 CITATION = (
     "Patodiya, A. Same Request, Different Answer: Quantization Amplifies "
@@ -162,6 +163,20 @@ class ProbeFileError(Exception):
     pass
 
 
+def strict_json(raw):
+    """Reject ambiguous duplicate fields and JSON extensions such as NaN."""
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate JSON field")
+        return result
+
+    def invalid(_):
+        raise ValueError("nonstandard JSON constant")
+
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=invalid)
+
+
 ROLES = ("system", "developer", "user", "assistant")
 PROBE_KEYS = {"turn1", "turn2", "messages", "followup", "id"}
 
@@ -246,8 +261,8 @@ def load_probes(path):
     items = []
     if text.lstrip().startswith("["):
         try:
-            data = json.loads(text)
-        except ValueError as exc:
+            data = strict_json(text)
+        except (ValueError, RecursionError) as exc:
             raise ProbeFileError("%s: not valid JSON (%s)" % (path, exc))
         items = [(obj, "item %d" % n) for n, obj in enumerate(data, 1)]
     else:
@@ -258,8 +273,8 @@ def load_probes(path):
             if not line.strip():
                 continue
             try:
-                obj = json.loads(line)
-            except ValueError as exc:
+                obj = strict_json(line)
+            except (ValueError, RecursionError) as exc:
                 raise ProbeFileError("line %d: not valid JSON (%s)"
                                      % (n, exc))
             items.append((obj, "line %d" % n))
@@ -279,14 +294,44 @@ def http_json(url, body=None, api_key=None, timeout=300):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read()
             try:
-                return json.loads(raw.decode())
-            except ValueError as exc:
+                return strict_json(raw.decode())
+            except (ValueError, RecursionError) as exc:
                 raise InvalidJSON("server returned invalid JSON") from exc
     except urllib.error.HTTPError as exc:
         detail = exc.read()[:300].decode(errors="replace")
         raise RequestError("HTTP %d: %s" % (exc.code, detail))
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise RequestError(str(exc))
+
+
+def text_choice(data):
+    """Validate an OpenAI-style completion before comparing or scoring text."""
+    if not (isinstance(data, dict) and isinstance(data.get("choices"), list)
+            and len(data["choices"]) == 1):
+        raise RequestError("expected exactly one completion")
+    choice = data["choices"][0]
+    if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+        raise RequestError("expected a complete message")
+    msg = choice["message"]
+    if (any(part.get("error") is not None for part in (data, choice, msg))
+            or msg.get("role", "assistant") != "assistant"
+            or choice.get("delta") is not None
+            or type(choice.get("index", 0)) is not int or choice.get("index", 0) != 0
+            or any(msg.get(k) for k in ("tool_calls", "function_call", "refusal"))):
+        raise RequestError("expected a single successful assistant response")
+    if any(msg.get(k) is not None and not isinstance(msg[k], str)
+           for k in ("content", "reasoning", "reasoning_content")):
+        raise RequestError("expected a text response")
+    if (msg.get("reasoning") and msg.get("reasoning_content")
+            and msg["reasoning"] != msg["reasoning_content"]):
+        raise RequestError("conflicting reasoning fields")
+    usage = data.get("usage")
+    if isinstance(usage, dict) and "total_tokens" in usage:
+        counts = [token_count(usage.get(k)) for k in
+                  ("prompt_tokens", "completion_tokens", "total_tokens")]
+        if None in counts or counts[0] + counts[1] != counts[2]:
+            raise RequestError("inconsistent token total")
+    return choice
 
 
 def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
@@ -301,31 +346,19 @@ def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
         body["cache_salt"] = cache_salt
     data = http_json(url.rstrip("/") + "/v1/chat/completions", body,
                      args.api_key, args.timeout)
-    if not (isinstance(data, dict) and isinstance(data.get("choices"), list)
-            and len(data["choices"]) == 1):
-        raise RequestError("expected exactly one completion")
-    try:
-        choice = data["choices"][0]
-        msg = choice["message"]
-    except (KeyError, IndexError, TypeError):
-        raise RequestError("unexpected response: " + json.dumps(data)[:300])
-    if not isinstance(msg, dict) or any(msg.get(k) for k in
-                                        ("tool_calls", "function_call", "refusal")):
-        raise RequestError("expected one text answer")
+    choice = text_choice(data)
+    msg = choice["message"]
     # Compare reported identities across all requests, including both servers.
-    # The requested model may be an alias. Both response fields are optional.
+    # The requested model may be an alias. Optional fields must stay absent
+    # or be reported consistently for all six requests and all probes.
     for key in ("model", "system_fingerprint"):
         value = data.get(key)
-        if value is None:
-            continue
-        if not isinstance(value, str) or not value.strip():
+        if value is not None and (not isinstance(value, str) or not value.strip()):
             raise RequestError("malformed serving identity")
         if args.serving_identity.setdefault(key, value) != value:
             args.serving_identity_changed = True
     content = msg.get("content") or ""
     reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
-    if not isinstance(content, str) or not isinstance(reasoning, str):
-        raise RequestError("expected a text response")
     usage = data.get("usage")
     if not isinstance(usage, dict):
         usage = {}
@@ -542,7 +575,7 @@ def server_props(args):
         return {"invalid_props": True}
     except RequestError:
         return {}
-    if not isinstance(props, dict):
+    if not isinstance(props, dict) or props.get("error") is not None:
         return {"invalid_props": True}
     slots, path = props.get("total_slots"), props.get("model_path")
     if ((slots is not None and not token_count(slots)) or
@@ -609,7 +642,7 @@ def manifest_data(args, probes, props):
     with open(__file__, "rb") as source:
         source_sha = hashlib.sha256(source.read()).hexdigest()
     return {
-        "manifest_version": 1, "tool_version": __version__,
+        "manifest_version": MANIFEST_VERSION, "tool_version": __version__,
         "run_id": binascii.hexlify(os.urandom(16)).decode("ascii"),
         "environment_id_supplied": args.environment_id,
         "probe_results": [],
@@ -633,6 +666,18 @@ def manifest_digest(manifest):
     """Detect accidental edits to private run metadata, including probe order."""
     encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def identity_digests(args, props):
+    """Private fingerprints for exact comparisons. These cannot prove the weights loaded."""
+    fields = {
+        "requested_model": args.model,
+        "reported_model": args.serving_identity.get("model"),
+        "reported_model_file": props.get("model_file") or None,
+        "system_fingerprint": args.serving_identity.get("system_fingerprint"),
+    }
+    return {key: hashlib.sha256(value.encode("utf-8")).hexdigest() if value is not None else None
+            for key, value in fields.items()}
 
 
 def write_manifest(path, manifest, text):
@@ -742,6 +787,7 @@ def run_shared(args, probes):
               if save else nullcontext())
     with output as fh:
         if private:
+            manifest["identity_sha256"] = identity_digests(args, props)
             write_manifest(private, manifest, text)
         if save:
             fh.write(text)
@@ -822,6 +868,8 @@ def run_cli(argv, parser):
     args = ap.parse_args(argv)
     args.serving_identity = {}
     args.serving_identity_changed = False
+    if args.model is not None and not args.model.strip():
+        ap.error("--model needs a nonempty value")
     if args.max_tokens <= 0 or not math.isfinite(args.timeout) or args.timeout <= 0:
         ap.error("invalid generation settings")
     if args.private_manifest is not None:

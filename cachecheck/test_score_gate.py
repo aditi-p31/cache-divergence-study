@@ -1,0 +1,148 @@
+"""Offline release checks on synthetic scored evaluations."""
+from contextlib import redirect_stdout
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from xml.etree import ElementTree as ET
+
+import evaluation as ev
+from examples import score_gate as gate
+
+
+def h(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def rows(*pairs):
+    result = []
+    for i, (warm, cold) in enumerate(pairs, 1):
+        runs = {}
+        for run in ev.RUNS:
+            hit = run.startswith("A")
+            ok = int(warm if hit else cold)
+            runs[run] = ev.observation(h("prompt-%d" % i), 70, 69 if hit else 0,
+                                       h("answer-%d-%s" % (i, ok)), "stop", ok)
+        result.append(ev.paired_row(i, h("item-%d" % i), runs))
+    return result
+
+
+class ScoreGateTests(unittest.TestCase):
+    def setUp(self):
+        self.old = rows("11", "01")
+        self.new = rows("01", "11")
+        self.plan = h("\n".join(r["question_sha256"] for r in self.old))
+
+    def check(self, code=3):
+        r = gate.compare(self.old, self.new, 2, self.plan)
+        self.assertEqual(r["exit_code"], code)
+        return r
+
+    def test_balanced_regression(self):
+        report = self.check(1)
+        c = report["counts"]
+        self.assertEqual(c["baseline_warm_correct"], c["candidate_warm_correct"])
+        for k in ("warm_losses", "warm_gains", "new_splits", "resolved_splits",
+                  "questions_with_loss", "questions_to_review"):
+            self.assertEqual(c[k], 1)
+
+    def test_both_arms_lose_one_item(self):
+        self.new = rows("00", "11")
+        c = self.check(1)["counts"]
+        self.assertEqual((c["cold_losses"], c["warm_losses"], c["questions_to_review"]), (1, 1, 1))
+
+    def test_reversing_direction_is_a_loss(self):
+        self.new = rows("11", "10")
+        c = self.check(1)["counts"]
+        self.assertEqual((c["reversed_splits"], c["new_splits"], c["cold_losses"]), (1, 0, 1))
+
+    def test_improvement_can_reveal_new_cache_sensitivity(self):
+        self.old = rows("00", "11")
+        c = self.check(1)["counts"]
+        self.assertEqual((c["questions_with_loss"], c["new_splits"]), (0, 1))
+
+    def test_existing_or_resolved_difference(self):
+        self.new = rows("11", "01")
+        self.assertEqual(self.check(0)["counts"]["unchanged_splits"], 1)
+        self.new = rows("11", "11")
+        self.assertEqual(self.check(0)["warnings"], ["candidate_all_scores_one"])
+
+    def test_all_wrong_is_not_a_pass(self):
+        self.old = self.new = rows("00", "00")
+        self.assertEqual(self.check()["reasons"], ["no_correct_responses"])
+
+    def test_incomplete_or_unstable_data(self):
+        for k, v in [("A1_cached_tokens", "0"), ("A1_cached_tokens", ""),
+                     ("A1_answer_sha256", h("unstable")), ("B2_cached_tokens", "1")]:
+            with self.subTest(k=k, v=v):
+                self.new = rows("11", "11")
+                self.new[0][k] = v
+                self.check()
+        self.new.pop()
+        self.check()
+
+    def test_other_plan(self):
+        self.plan = "c" * 64
+        self.assertIn("candidate_plan_mismatch", self.check()["reasons"])
+
+    def test_unequal_inputs_across_builds(self):
+        for k, v in [("prompt_sha256", h("different")), ("prompt_tokens", "71")]:
+            self.new = rows("01", "11")
+            for run in ev.RUNS:
+                self.new[0][run + "_" + k] = v
+            self.assertEqual(self.check()["reasons"], ["input_changed"])
+
+    def test_changed_warm_coverage(self):
+        self.new[1]["A1_cached_tokens"] = "68"
+        self.assertEqual(self.check()["reasons"], ["warm_coverage_changed"])
+
+    def test_inconsistent_grader_across_files(self):
+        self.new = rows("00", "11")
+        for run in ev.RUNS:
+            self.new[0][run + "_answer_sha256"] = self.old[0]["B1_answer_sha256"]
+        self.assertEqual(self.check(2)["reasons"], ["conflicting_score"])
+
+    def test_length_is_normalized_and_retained(self):
+        self.new = rows("11", "11")
+        self.new[1]["B1_finish"] = "length"
+        self.new[1]["B2_finish"] = "max_tokens"
+        self.assertEqual(self.check(0)["candidate_length_stops"], 1)
+
+    def test_cli_private_inputs_and_aggregate_junit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            a, b, xml = [Path(folder) / x for x in ("secret-a", "secret-b", "secret.xml")]
+            ev.write_csv(a, self.old)
+            ev.write_csv(b, self.new)
+            args = [str(a), str(b), "--expected", "2", "--plan-sha256", self.plan,
+                    "--junit", str(xml)]
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(gate.main(args), 1)
+                original = xml.read_bytes()
+                self.assertEqual(gate.main(args), 2)
+                self.assertEqual(xml.read_bytes(), original)
+                self.assertEqual(gate.main([str(a), str(a), *args[2:-2]]), 2)
+                self.assertEqual(gate.main(["--private-token"]), 2)
+            root = ET.fromstring(original)
+            self.assertEqual(root.get("failures"), "1")
+            self.assertIsNotNone(root.find("testcase/failure"))
+            self.assertEqual(json.loads(root.findtext("testcase/system-out")),
+                             json.loads(out.getvalue().splitlines()[0]))
+            for private in ("secret", folder, "private-token", self.plan, h("item-2"),
+                            h("answer-1-0"), h("prompt-2")):
+                self.assertNotIn(private, out.getvalue() + xml.read_text())
+
+    def test_junit_marks_incomplete_run_as_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            d = Path(folder)
+            xml = d / "error.xml"
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(gate.main([str(d / "missing"), str(d / "other"),
+                                            "--expected", "2", "--plan-sha256", self.plan,
+                                            "--junit", str(xml)]), 2)
+            self.assertIsNotNone(ET.parse(xml).find("testcase/error"))
+
+
+if __name__ == "__main__":
+    unittest.main()

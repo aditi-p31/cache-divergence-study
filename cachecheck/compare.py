@@ -7,9 +7,12 @@ from pathlib import Path
 import re
 
 if __package__:
-    from . import engine_build, manifest_digest
+    from . import MANIFEST_VERSION, engine_build, manifest_digest
 else:
-    from cachecheck import engine_build, manifest_digest
+    from cachecheck import MANIFEST_VERSION, engine_build, manifest_digest
+
+
+MODEL_FIELDS = ("requested_model", "reported_model", "reported_model_file")
 
 
 class InvalidEvidence(ValueError):
@@ -38,8 +41,16 @@ def checked(report_path, manifest_path):
     require(report["tool"] == "llm-cachecheck" and
             report["tool_version"] == manifest["tool_version"] and
             isinstance(report["tool_version"], str) and report["tool_version"])
-    for version in (report["schema_version"], manifest["manifest_version"]):
-        require(type(version) is int and version == 1, "unsupported_schema")
+    require(type(report["schema_version"]) is int and report["schema_version"] == 1,
+            "unsupported_schema")
+    version = manifest["manifest_version"]
+    require(type(version) is int, "unsupported_schema")
+    require(version != 1, "legacy_manifest_requires_recapture")
+    require(version == MANIFEST_VERSION, "unsupported_schema")
+    ids = manifest.get("identity_sha256")
+    require(isinstance(ids, dict) and set(ids) == {*MODEL_FIELDS, "system_fingerprint"}
+            and all(v is None or isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
+                    for v in ids.values()), "invalid_serving_identity")
     for key in ("model_sha256_supplied", "workload_sha256", "tool_source_sha256"):
         require(re.fullmatch("[a-f0-9]{64}", manifest[key]))
     require(re.fullmatch("[a-f0-9]{32}", manifest["run_id"]))
@@ -101,10 +112,20 @@ def compare(baseline, candidate, allow_engine_change=False):
 
     changed = identity(left) != identity(right)
     require(not changed or allow_engine_change, "engine_mismatch")
+    before, after = left["identity_sha256"], right["identity_sha256"]
+    for key in MODEL_FIELDS:
+        require(before[key] == after[key], key + "_mismatch")
+    first, second = before["system_fingerprint"], after["system_fingerprint"]
+    require((first is None) == (second is None), "fingerprint_coverage_mismatch")
+    # An intentional build change can change the serving fingerprint. A
+    # blanket --allow-engine-change must not mask drift within one build.
+    require(first == second or changed, "fingerprint_mismatch")
     pairs = list(zip(left["probe_results"], right["probe_results"]))
     new = pairs.count(("same", "different"))
     return {"schema_version": 1, "status": "new_divergence" if new else "no_new_divergence",
             "engine_changed": changed, "probes_compared": len(pairs),
+            "reported_model_observed": before["reported_model"] is not None,
+            "fingerprint_observed": first is not None, "fingerprint_changed": first != second,
             "baseline_diverged": a["probes_diverged"], "candidate_diverged": b["probes_diverged"],
             "newly_divergent": new, "no_longer_divergent": pairs.count(("different", "same")),
             "divergent_both": pairs.count(("different", "different")),

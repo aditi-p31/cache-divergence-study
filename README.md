@@ -17,23 +17,31 @@ It covers the effect, what removes it and what that costs, and how to check your
 
 ## Try CacheCheck offline
 
-Does your server give the same answer when it reuses a prompt? Does a
-different answer change the score? The [CacheCheck guide](cachecheck/)
-covers both questions. From this checkout, try the two historical examples
-with Python 3.8 or newer. Neither command needs a server or extra packages.
+Install [llm-cachecheck 0.4.0](https://pypi.org/project/llm-cachecheck/0.4.0/)
+in a fresh Python 3.8+ environment. Once installed, the demo runs locally
+without a checkout, model or server.
 
 ```sh
-python3 cachecheck/examples/replay.py
-python3 cachecheck/examples/scored_pairs.py cachecheck/examples/gsm8k-500.csv --expected 500
+python3 -m pip install llm-cachecheck==0.4.0
+llm-cachecheck-demo
 ```
 
-The replay checks 120 saved responses. It reproduces 3 differences in 20
-verified probes. The separate GSM8K example finds 227 text changes and 12
-correctness changes in 500 items. They used different setups.
+The demo replays 120 archived responses and reproduces 3 differences in
+20 verified probes. A difference in wording can leave a score unchanged.
+On Linux or macOS, try two more offline checks from the repository root.
 
-- [Check a staging server](cachecheck/README.md#aggregate-reports-for-ci) without writing the answers to a file.
-- [Compare two builds](cachecheck/README.md#compare-two-builds) for newly divergent probes.
+```sh
+python3 cachecheck/examples/ci_gate.py
+llm-cachecheck-scores cachecheck/examples/gsm8k-500.csv --expected 500
+```
+
+- [Test a CI policy](cachecheck/README.md#try-the-comparison-offline) on two synthetic builds. Both have one difference, but a new probe starts diverging.
+- [Replay recorded scores](cachecheck/examples/scored-pairs.md). A separate archived run found 227 text changes and 12 correctness changes in 500 items.
+- [Check a staging server](cachecheck/README.md#aggregate-reports-for-ci) without saving the answers, then [compare builds](cachecheck/README.md#compare-two-builds).
 - [Measure a task score](cachecheck/EVALUATION.md) with repeated hits and cold controls.
+
+For a checkout-only replay with the Python standard library, run
+`python3 cachecheck/examples/replay.py`.
 
 ## Cite this work
 
@@ -74,8 +82,8 @@ citation in BibTeX and APA.
 ## Check your own server
 
 [`cachecheck/`](cachecheck/) is a small tool that measures how often the
-prompt cache changes greedy answers on your own server. It is one file with
-no dependencies and works with llama.cpp, vLLM, SGLang and other
+prompt cache changes greedy answers on your own server. Its diagnostic
+uses only the standard library and works with llama.cpp, vLLM, SGLang and other
 OpenAI-compatible servers. A 20-probe run on a laptop takes about 15 minutes.
 See [`cachecheck/README.md`](cachecheck/README.md).
 
