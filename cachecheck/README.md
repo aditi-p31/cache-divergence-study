@@ -10,7 +10,7 @@ Python 3.8+, standard library only. [Changes in 0.5.0](https://github.com/aditi-
 
 In a fresh virtual environment, install [llm-cachecheck](https://pypi.org/project/llm-cachecheck/).
 The package named `cachecheck` is unrelated. The commands below use 0.5.0.
-When testing from a source checkout before publication, use
+To install from a source checkout, use
 `python3 -m pip install ./cachecheck` from the repository root in place of
 the first command.
 

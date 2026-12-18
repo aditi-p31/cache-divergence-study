@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## 0.5.0 (in preparation)
+## 0.5.0
 
 - Install `llm-cachecheck-score-gate` to compare two fully exposed scored evaluations. It reports lost correct answers, gains and new warm/cold disagreements. Use `--junit` to write one aggregate CI result.
 - Set `--min-correct N` to require N correct candidate answers on each path. A baseline with zero correct responses across both paths now returns exit 3 (inconclusive).
