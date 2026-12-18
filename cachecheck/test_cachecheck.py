@@ -3,14 +3,17 @@
 Run: python -m unittest test_cachecheck   (from this folder)
 """
 
+import hashlib
 import io
 import json
 import os
+import stat
 import tempfile
 import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
 
 import cachecheck
 
@@ -642,6 +645,7 @@ class CacheCheckTests(unittest.TestCase):
         for argv in (["--base-url", "http://x", "--mode", "two-servers"],
                      ["--base-url", "http://x", "--n", "0"],
                      ["--base-url", "http://x", "--n", "999"],
+                     ["--base-url", "http://x", "--out", "-"],
                      ["--base-url", "http://x", "--mode", "one-server",
                       "--nocache-url", "http://y"],
                      ["--base-url", "http://x", "--mode", "one-server",
@@ -651,6 +655,398 @@ class CacheCheckTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()), \
                         redirect_stderr(io.StringIO()):
                     cachecheck.main(argv)
+
+
+class ShareOnlyTests(unittest.TestCase):
+    """Exercise the CLI using synthetic server replies, without a socket."""
+
+    secret = "PRIVATE-MARKER"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = tmp.name
+        self.calls = 0
+        self.slots = 1
+        self.diverge = False
+        self.output = os.path.join(self.folder, self.secret + ".json")
+
+    def reply(self, url, body, *args):
+        if body is None:
+            return {"build_info": self.secret, "total_slots": self.slots,
+                    "model_path": self.secret}
+        # Every probe has two warm pairs followed by two cold requests.
+        self.calls += 1
+        hit = self.calls % 6 in (2, 4)
+        text = self.secret + ("!" if hit and self.diverge else "")
+        return {"usage": {"prompt_tokens": P1 if len(body["messages"]) == 1 else P2,
+                          "completion_tokens": C1,
+                          "prompt_tokens_details": {"cached_tokens": P1 + C1 - 1 if hit else 0}},
+                "choices": [{"message": {"content": text, "reasoning": self.secret},
+                             "finish_reason": "stop"}],
+                "system_fingerprint": self.secret}
+
+    def invoke(self, *options, responder=None):
+        args = ["--share-only", "--base-url", "https://" + self.secret,
+                "--model", self.secret, "--api-key", self.secret,
+                "--n", "1"] + list(options)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), \
+                patch.object(cachecheck, "http_json", responder or self.reply):
+            try:
+                code = cachecheck.main(args)
+            except SystemExit as e:
+                code = e.code
+        for stream in [out.getvalue(), err.getvalue()]:
+            self.assertNotIn(self.secret, stream)
+            self.assertNotIn("://", stream)
+        return code, json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_custom_prompts_never_in_report(self):
+        prompts = os.path.join(self.folder, "probes.jsonl")
+        with open(prompts, "w") as fh:
+            json.dump({"turn1": self.secret, "turn2": self.secret,
+                       "id": self.secret}, fh)
+        self.diverge = True
+        code, report = self.invoke("--out", self.output, "--probes", prompts,
+                                   "--hit-tolerance", "3")
+        self.assertEqual(code, 1)
+        self.assertEqual(report["outcome"], "divergence")
+        self.assertEqual(report["tool_version"], cachecheck.__version__)
+        self.assertEqual(report["hit_tolerance"], 3)
+        self.assertEqual(report["summary"]["probes_verified"], 1)
+        self.assertEqual(report["summary"]["probes_diverged"], 1)
+        self.assertEqual(report["probe_set"], "custom")
+        self.assertEqual(set(report), {"tool", "tool_version", "schema_version",
+                         "hit_tolerance", "probe_set", "mode", "summary", "issues", "outcome"})
+        with open(self.output) as fh:
+            self.assertEqual(json.load(fh), report)
+        self.assertEqual(len(os.listdir(self.folder)), 2)
+
+    def test_default_file_exclusive_and_stdout_only(self):
+        previous = os.getcwd()
+        try:
+            os.chdir(self.folder)
+            self.assertEqual(self.invoke("--out", "-")[0], 0)
+            self.assertEqual(os.listdir("."), [])
+            code, report = self.invoke()
+            self.assertEqual((code, report["outcome"]), (0, "no_difference_detected"))
+            self.assertEqual(os.listdir("."), ["cachecheck_summary.json"])
+            before = self.calls
+            self.assertEqual(self.invoke(), (2, None))
+            self.assertEqual(before, self.calls)
+            with open("cachecheck_summary.json") as fh:
+                self.assertEqual(json.load(fh), report)
+        finally:
+            os.chdir(previous)
+
+    def test_share_server_modes(self):
+        for mode, extra in [("one-server", []),
+                            ("two-servers", ["--nocache-url", "https://" + self.secret])]:
+            code, report = self.invoke("--out", "-", "--mode", mode, *extra)
+            self.assertEqual((code, report["mode"], report["hit_tolerance"]), (0, mode, 32))
+            self.assertIsNone(report["summary"]["multiple_slots"])
+
+    def test_skip_and_multiple_slots(self):
+        self.slots = 4
+        code, report = self.invoke("--out", "-", "--skip-hit-check")
+        self.assertEqual(code, 2)
+        self.assertEqual(report["summary"]["probes_verified"], 0)
+        self.assertEqual(report["summary"]["valid_coverage_percent"], 100)
+        self.assertEqual(report["summary"]["verified_coverage_percent"], 0)
+        self.assertEqual(set(report["issues"]), {"hit_check_skipped", "multiple_slots"})
+
+    def test_failures_take_precedence(self):
+        def fail_after_one(*args):
+            if self.calls >= 6:
+                raise cachecheck.RequestError(self.secret)
+            return self.reply(*args)
+        self.diverge = True
+        code, report = self.invoke("--n", "20", "--out", "-", responder=fail_after_one)
+        self.assertEqual((code, report["outcome"]), (2, "inconclusive"))
+        s = report["summary"]
+        self.assertEqual((s["probes_diverged"], s["probes_failed"],
+                          s["probes_inconclusive"], s["valid_coverage_percent"]),
+                         (1, 19, 0, 5))
+        self.assertIn("request_failed", report["issues"])
+
+    def test_telemetry_unknown_even_with_good_coverage(self):
+        def missing(*args):
+            data = self.reply(*args)
+            if self.calls == 6:
+                data["usage"]["prompt_tokens_details"]["cached_tokens"] = False
+            return data
+        code, report = self.invoke("--n", "5", "--out", "-", responder=missing)
+        self.assertEqual(code, 2)
+        self.assertEqual(report["issues"], ["telemetry_unknown"])
+        s = report["summary"]
+        self.assertEqual((s["probes_telemetry_unknown"], s["probes_inconclusive"],
+                          s["probes_verified"], s["valid_coverage_percent"]), (1, 1, 4, 80))
+
+    def test_invalid_counters_cannot_confirm_a_hit_or_miss(self):
+        for invalid in (False, True, -1, 0.0, "0", [], {}, 111):
+            usage = {"prompt_tokens": 110, "prompt_tokens_details": {"cached_tokens": invalid}}
+            self.assertIsNone(cachecheck.cached_tokens({"usage": usage}))
+            self.assertIsNone(cachecheck.cached_tokens({"usage": {"prompt_tokens": 110},
+                                                       "timings": {"cache_n": invalid}}))
+        for malformed in ({"usage": "bad"}, {"timings": 4},
+                          {"usage": {"prompt_tokens_details": "bad"}}):
+            self.assertIsNone(cachecheck.cached_tokens(malformed))
+
+    def test_recompute_cache_reuse_blocks_a_clean_result(self):
+        def leak(*args):
+            data = self.reply(*args)
+            if self.calls == 6:
+                data["usage"]["prompt_tokens_details"]["cached_tokens"] = 7
+            return data
+        code, report = self.invoke("--n", "5", "--out", "-", responder=leak)
+        self.assertEqual(code, 2)
+        self.assertEqual(report["issues"], ["recompute_cache_reuse"])
+        self.assertEqual(report["summary"]["probes_recompute_reuse"], 1)
+        self.assertEqual(report["summary"]["probes_telemetry_unknown"], 0)
+
+    def test_conflicting_counts_are_unknown_on_both_paths(self):
+        for bad_call in (2, 6):
+            def conflict(*args):
+                data = self.reply(*args)
+                if self.calls == bad_call:
+                    data["timings"] = {"cache_n": 0 if bad_call == 2 else 7}
+                return data
+            self.calls = 0
+            code, report = self.invoke("--out", "-", responder=conflict)
+            self.assertEqual(code, 2)
+            self.assertEqual(report["summary"]["probes_verified"], 0)
+            self.assertEqual(report["summary"]["probes_telemetry_unknown"], 1)
+        for n in (0, 8):
+            counts = {"usage": {"prompt_tokens_details": {"cached_tokens": n}},
+                      "timings": {"cache_n": n}}
+            self.assertEqual(cachecheck.cached_tokens(counts), n)
+            counts["timings"]["cache_n"] = False
+            self.assertIsNone(cachecheck.cached_tokens(counts))
+
+    def test_serving_identity_changes_within_and_across_probes(self):
+        for field in ("model", "system_fingerprint"):
+            for switch in (5, 25):
+                def changed(*args):
+                    answer = self.reply(*args)
+                    answer[field] = self.secret + ("A" if self.calls < switch else "B")
+                    return answer
+                self.calls = 0
+                self.diverge = True
+                code, report = self.invoke("--out", "-", "--n", "5", "--mode", "two-servers",
+                                           "--nocache-url", "http://cold", responder=changed)
+                self.assertEqual(code, 2)
+                self.assertIn("serving_identity_changed", report["issues"])
+                # Even a change on probe 5 overrides earlier valid differences.
+                self.assertEqual(report["summary"]["probes_verified"], 4 if switch == 25 else 0)
+
+    def test_inconsistent_token_counts_and_warmup(self):
+        for call, field, value in ((3, "prompt_tokens", P1+1), (5, "prompt_tokens", P2+1),
+                                   (4, "completion_tokens", C1+1), (1, "cached_tokens", 1),
+                                   (2, "cached_tokens", P1+C1+1), (6, "completion_tokens", 257)):
+            def bad(*args):
+                reply = self.reply(*args)
+                if self.calls == call:
+                    target = reply["usage"]
+                    if field == "cached_tokens":
+                        target = target["prompt_tokens_details"]
+                    target[field] = value
+                return reply
+            self.calls = 0
+            code, report = self.invoke("--out", "-", responder=bad)
+            self.assertEqual(code, 2)
+            self.assertIn("inconsistent_comparison", report["issues"])
+            self.assertEqual(report["summary"]["probes_verified"], 0)
+
+    def test_finish_reason_and_clipping_semantics(self):
+        for divergent, changed_calls, reason, expected in (
+                (True, (2, 4), "length", 1),       # different bounded answers
+                (False, (2, 4, 5, 6), "length", 0),
+                (False, (2, 4), "length", 2),      # same text, different stops
+                (True, (2,), "length", 2),         # repeat did not match
+                (False, (1, 3), "content_filter", 2),
+                (False, (5, 6), None, 2)):
+            def clipped(*args):
+                response = self.reply(*args)
+                if self.calls in changed_calls:
+                    response["choices"][0]["finish_reason"] = reason
+                return response
+            self.calls = 0
+            self.diverge = divergent
+            code, report = self.invoke("--out", "-", responder=clipped)
+            self.assertEqual(code, expected)
+            self.assertEqual(report["summary"]["probes_truncated"], int(reason == "length"))
+            self.assertEqual("inconsistent_comparison" in report["issues"], expected == 2)
+
+    @unittest.skipUnless(hasattr(os, "fchmod"), "requires POSIX permissions")
+    def test_ordered_vector_only_in_private_file(self):
+        def mixed(*args):
+            self.diverge = 6 <= self.calls < 12
+            reply = self.reply(*args)
+            if self.calls == 14:
+                reply["usage"]["prompt_tokens_details"]["cached_tokens"] = P1
+            if self.calls == 19:
+                reply["choices"] *= 2  # Multiple completions are ambiguous.
+            return reply
+        code, report = self.invoke("--n", "4", "--out", "-", "--private-manifest", self.output,
+                                   "--model-sha256", "3"*64, "--engine-build", "b12138",
+                                   responder=mixed)
+        self.assertEqual(code, 2)
+        self.assertEqual(report["summary"]["probes_failed"], 1)
+        self.assertNotIn("probe_results", json.dumps(report))
+        with open(self.output) as fh:
+            self.assertEqual(json.load(fh)["probe_results"],
+                             ["same", "different", "invalid", "failed"])
+
+    def test_malformed_props_are_different_from_an_unavailable_endpoint(self):
+        def with_props(url, body, *args):
+            if body is None:
+                if isinstance(props, Exception):
+                    raise props
+                return props
+            return self.reply(url, body, *args)
+        for props in (self.secret, [], {"total_slots": True}, {"total_slots": 0},
+                      {"total_slots": "1"}, {"model_path": [self.secret]},
+                      cachecheck.InvalidJSON(self.secret)):
+            code, report = self.invoke("--out", "-", responder=with_props)
+            self.assertEqual(code, 2)
+            self.assertEqual(report["issues"], ["invalid_server_properties"])
+            self.assertIsNone(report["summary"]["multiple_slots"])
+        props = cachecheck.RequestError("404 " + self.secret)
+        code, report = self.invoke("--out", "-", responder=with_props)
+        self.assertEqual(code, 0)
+        self.assertIsNone(report["summary"]["multiple_slots"])
+
+    def test_known_short_hit_at_coverage_boundary(self):
+        def short_hit(*args):
+            data = self.reply(*args)
+            if self.calls == 2:
+                data["usage"]["prompt_tokens_details"]["cached_tokens"] = P1
+            return data
+        for size, expected in ((5, 0), (4, 2)):
+            self.calls = 0
+            code, report = self.invoke("--n", str(size), "--out", "-", responder=short_hit)
+            self.assertEqual(code, expected)
+            self.assertEqual(report["summary"]["probes_verified"], size - 1)
+            self.assertEqual(report["summary"]["probes_inconclusive"], 1)
+
+    def test_errors_do_not_echo_paths_input_or_server_text(self):
+        def broken(*args):
+            raise ValueError(self.secret)
+        self.assertEqual(self.invoke("--out", "-", responder=broken), (2, None))
+        self.assertEqual(self.invoke("--probes", self.output), (2, None))
+        self.assertEqual(self.invoke("--mode", self.secret), (2, None))
+        self.assertEqual(self.invoke("--hit-tolerance", "-1"), (2, None))
+        self.assertEqual(self.invoke("--out", self.folder), (2, None))
+
+    def test_manifest_option_validation(self):
+        flags = ["--private-manifest", self.output]
+        for options in (flags, flags + ["--model-sha256", "0" * 63],
+                        flags + ["--model-sha256", "g" * 64],
+                        flags + ["--model-sha256", "a" * 64, "--engine-build", "https://x"],
+                        ["--private-manifest", "-", "--model-sha256", "0" * 64],
+                        ["--private-man", self.output, "--model-sha256", "a" * 64],
+                        ["--engine-build", "b12138"], ["--environment-id", "x"],
+                        ["--model-sha256", "a" * 64]):
+            self.assertEqual(self.invoke("--out", "-", *options), (2, None))
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            cachecheck.main(["--base-url", "http://unused"] + flags)
+        self.assertEqual(self.calls, 0)
+        self.assertEqual(os.listdir(self.folder), [])
+
+    @unittest.skipUnless(hasattr(os, "fchmod"), "requires POSIX permissions")
+    def test_environment_label_is_private_and_run_ids_are_unique(self):
+        opts = ["--out", "-", "--model-sha256", "d" * 64, "--engine-build", "b42"]
+        for label in ("", "a" * 65, "x/y", "v\n2", "a b", "café", self.secret):
+            self.assertEqual(self.invoke(*opts, "--private-manifest", self.output,
+                                         "--environment-id", label), (2, None))
+        self.assertEqual(self.calls, 0)
+        run_ids = set()
+        for i, label in enumerate((None, "a", "v1.GPU_0-bf16", "x" * 64)):
+            path = self.output + str(i)
+            extra = ["--environment-id", label] if label else []
+            code, report = self.invoke(*opts, "--private-manifest", path, *extra)
+            self.assertEqual(code, 0)
+            with open(path) as fh:
+                record = json.load(fh)
+            self.assertEqual(record["environment_id_supplied"], label)
+            self.assertRegex(record["run_id"], "^[a-f0-9]{32}$")
+            self.assertNotIn(record["run_id"], json.dumps(report))
+            self.assertNotIn("environment_id_supplied", json.dumps(report))
+            run_ids.add(record["run_id"])
+        self.assertEqual(len(run_ids), 4)
+
+    @unittest.skipUnless(hasattr(os, "fchmod"), "requires POSIX permissions")
+    def test_private_manifest_separate_and_bound(self):
+        path = os.path.join(self.folder, "private.json")
+        opts = ["--private-manifest", path, "--model-sha256", "A" * 64,
+                "--engine-build", "vLLM-0.33.0"]
+        prompts = os.path.join(self.folder, "custom.jsonl")
+        with open(prompts, "w") as f:
+            json.dump({"turn1": self.secret, "turn2": self.secret, "id": self.secret}, f)
+        settings = ["--mode", "one-server", "--probes", prompts, "--seed", "179"]
+        baseline = self.invoke("--out", "-", *settings)
+        code, report = self.invoke("--out", self.output, *opts, *settings)
+        self.assertEqual((code, report), baseline)
+        self.assertEqual(code, 0)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        with open(self.output, "rb") as f:
+            aggregate = f.read()
+        with open(path) as f:
+            raw = f.read()
+        self.assertNotIn(self.secret, raw)
+        self.assertNotIn("://", raw)
+        self.assertNotIn(self.folder, raw)
+        private = json.loads(raw)
+        self.assertEqual(private["summary_sha256"], hashlib.sha256(aggregate).hexdigest())
+        self.assertEqual(private["settings"]["seed"], 179)
+        self.assertEqual(private["settings"]["hit_tolerance"], 32)
+        self.assertEqual(private["engine_build_supplied"], "vLLM-0.33.0")
+        self.assertIsNone(private["engine_build_reported"])
+        self.assertEqual(private["model_sha256_supplied"], "a" * 64)
+        for key in ("summary_sha256", "workload_sha256", "tool_source_sha256"):
+            self.assertRegex(private[key], "^[a-f0-9]{64}$")
+            self.assertNotIn(private[key].encode(), aggregate)
+        self.assertNotIn(b"vLLM", aggregate)
+        self.assertRegex(private["started_utc"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    @unittest.skipUnless(hasattr(os, "fchmod"), "requires POSIX permissions")
+    def test_build_identity_and_selected_workload(self):
+        def reported(url, body, *args):
+            if body is None:
+                return {"build_info": "b12138-f7b41cca4", "total_slots": 1}
+            return self.reply(url, body, *args)
+        opts = ["--out", "-", "--model-sha256", "3" * 64, "--private-manifest"]
+        # A free-form server string requires an explicit safe build instead.
+        self.assertEqual(self.invoke(*opts, self.output), (2, None))
+        self.assertFalse(os.path.exists(self.output))
+        self.assertEqual(self.calls, 0)
+        hashes = []
+        for size in (1, 2):
+            path = self.output + str(size)
+            code, report = self.invoke(*opts, path, "--n", str(size), responder=reported)
+            self.assertEqual(code, 0)
+            with open(path) as f:
+                private = json.load(f)
+            hashes.append(private["workload_sha256"])
+            self.assertEqual(private["engine_build_reported"], "b12138-f7b41cca4")
+            self.assertIsNone(private["engine_build_supplied"])
+            self.assertNotIn("b12138", json.dumps(report))
+        self.assertNotEqual(*hashes)
+
+    @unittest.skipUnless(hasattr(os, "fchmod"), "requires POSIX permissions")
+    def test_manifest_overwrite_and_collision_rejected_before_requests(self):
+        opts = ["--model-sha256", "f" * 64, "--engine-build", "b12138",
+                "--private-manifest", self.output]
+        alias = os.path.join(self.folder, ".", os.path.basename(self.output))
+        self.assertEqual(self.invoke(*opts, "--out", alias), (2, None))
+        self.assertFalse(os.path.exists(self.output))
+        with open(self.output, "w") as f:
+            f.write("keep")
+        self.assertEqual(self.invoke(*opts, "--out", "-"), (2, None))
+        self.assertEqual(self.calls, 0)
+        with open(self.output) as f:
+            self.assertEqual(f.read(), "keep")
 
 
 if __name__ == "__main__":

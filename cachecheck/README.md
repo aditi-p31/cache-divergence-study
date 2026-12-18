@@ -1,9 +1,50 @@
-# llm-cachecheck
+# CacheCheck
 
-On PyPI this tool is `llm-cachecheck`. The PyPI package named `cachecheck` is
-a different project.
+**Does prompt caching change a model’s answers or an evaluation score?**
+Measure one server, compare builds or check repeated task scores.
+Python 3.8+, standard library only. [Changes in 0.4.0](CHANGELOG.md)
 
-How often does the prompt cache change your server's answers?
+## Try it without a server
+
+From the repository root, replay 120 archived responses locally.
+
+```sh
+python3 cachecheck/examples/replay.py
+```
+
+Expect 20 verified probes, 3 differences and 14 probes that hit a length
+limit on at least one request. The replay exits 0 when it reproduces the
+historical result. Its JSON records the diagnostic exit code of 1. No new
+model answers are generated.
+
+| What you want to check | Command after installation | What it tells you |
+|---|---|---|
+| A known example | `llm-cachecheck-demo` | Whether the archived comparison reproduces |
+| Your staging endpoint | [`llm-cachecheck --share-only`](#aggregate-reports-for-ci) | How often verified cache and cold answers differ |
+| Two builds or restarts | [`llm-cachecheck-compare`](#compare-two-builds) | Which direction the probe counts moved, including new differences |
+| A local numeric task | [`llm-cachecheck-collect`](EVALUATION.md#run-a-local-numeric-evaluation) | Four graded responses with cache counts for each question |
+| Your own evaluation | [`llm-cachecheck-eval`](EVALUATION.md) | Score changes that repeat in both comparisons |
+| Previously paired scores | [`llm-cachecheck-scores`](examples/scored-pairs.md) | Descriptive totals without an exposure check |
+
+## Install this revision
+
+Use a fresh virtual environment. To fetch only this tool from GitHub, run
+
+```sh
+git clone --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study.git
+cd cache-divergence-study
+git sparse-checkout set cachecheck
+python3 -m pip install ./cachecheck
+llm-cachecheck --version
+llm-cachecheck-demo
+```
+
+If you already have this checkout, start at the install step. The commands
+above require version 0.4.0 or newer. Check the installed version if you
+use [PyPI](https://pypi.org/project/llm-cachecheck/). Version 0.3.0 lacks
+these new commands. The package named `cachecheck` on PyPI is unrelated.
+
+## How the diagnostic works
 
 Serving stacks reuse the cached key-value state of a shared prompt prefix. A
 cache hit and a recomputation run different operations, so with greedy
@@ -19,26 +60,26 @@ second answer on two paths:
   turn 1
 - **recompute path:** turn 2 is processed from scratch
 
-Each path runs twice. A probe counts as valid only when all of these hold:
+Each path runs twice. With the default hit check, a probe counts as valid
+only when all of these hold:
 
-- both paths repeat on their own
+- each path repeats its own answer, reasoning and finish reason
+- the reported model and fingerprint stay consistent when supplied
+- required counts are present, the first turn starts cold, and matching
+  requests have consistent prompt lengths
 - the server's own counts show that the cache hit covered the turn-1 answer,
   to within `--hit-tolerance` tokens and at least past the turn-1 prompt
 - the server's own counts show that the recompute path reused nothing
 
+To keep answers, server addresses and model identifiers out of reports
+and terminal output, see [Aggregate reports for CI](#aggregate-reports-for-ci).
+
 ## Run it
 
-Python 3.8 or newer, no dependencies. Install it from PyPI:
-
-```bash
-pip install llm-cachecheck
-llm-cachecheck --help
-```
-
-Or download the single file
+The server diagnostic also works as a single file. Download
 [`cachecheck.py`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/cachecheck.py)
-and run `python cachecheck.py` in place of `llm-cachecheck`. Both take the
-same options. Each conversation takes six requests, so a run of the 20
+and run `python cachecheck.py` in place of `llm-cachecheck`. See `--help` for
+the options in your copy. Each conversation takes six requests, so a run of the 20
 built-in conversations sends 120.
 
 **llama.cpp.** The cache is switched per request. Start the server with one
@@ -171,9 +212,152 @@ only when it reaches past the turn-1 prompt into the answer. A server that
 caches in blocks (vLLM uses 16 tokens by default) can stop the hit at the
 prompt when the answer is short, and the probe is then inconclusive.
 
-The JSON report saves every answer, so keep it private if your conversations
-are. The printed result block holds no conversation text: only the counts
-and the run settings, including the model name.
+The default JSON report saves every answer. Keep it private. The default
+terminal output can include model names and server errors that quote inputs.
+
+## Compare paired task scores
+
+For new trials, [record four responses with cache counts](EVALUATION.md).
+For data with only one score per path use [the offline score importer](examples/scored-pairs.md) to summarize
+an existing evaluation. In one archived 500-item run, 227 answers changed
+text and 12 changed correctness. The importer reads a separate CSV of
+paired scores. The cache probes themselves measure answer differences.
+
+## Aggregate reports for CI
+
+With a dedicated llama.cpp server
+running as above, run the following from the `cachecheck` directory.
+
+```sh
+python3 cachecheck.py --base-url http://127.0.0.1:8080 \
+    --share-only --out summary.json
+```
+
+This sends the usual requests and prints a single JSON object. It creates
+only the specified summary file and refuses to replace an existing file.
+Omit `--out` for `cachecheck_summary.json` or use `--out -` for stdout alone.
+The option works with all three modes and with `--probes`. For example, a
+CI job can keep its usual provider flags and append `--share-only --out -`.
+
+The report has a schema version, tool version, mode, probe set type, actual
+hit tolerance, outcome, issues and summary counts. It omits conversation
+text, answers, identifiers, filenames, digests, endpoints, API keys, model
+names, server metadata and raw errors. Diagnostics on input or output errors
+are deliberately brief. Prompts still go to your chosen server. Protect
+server logs, shell history, command tracing and environment variables
+separately. Review even aggregate counts before sharing small workloads.
+
+**Read the counts.** Planned probes equal failed probes plus completed
+inconclusive probes plus valid probes. `probes_valid` follows the selected
+checks. `probes_verified` counts valid probes with hit checks enabled.
+With `--skip-hit-check`, 20 repeatable comparisons can give 20 valid probes,
+zero verified probes and an inconclusive outcome. `probes_diverged` counts
+valid comparisons where the answer or reasoning changed. A text difference
+alone says nothing about correctness.
+
+Both coverage percentages use all planned probes as the denominator.
+Missing, malformed or conflicting required counters contribute to
+`probes_telemetry_unknown`. In particular, if the server supplies both
+`usage.prompt_tokens_details.cached_tokens` and `timings.cache_n`, they
+must agree. Reuse on a recompute request contributes to `probes_recompute_reuse`. These counts can overlap.
+`multiple_slots` is null when the server did not report a slot count or the
+mode does not query it. The `probes_truncated` count includes any completed
+probe with at least one length stop. A repeatable truncated comparison
+describes output inside the configured budget only.
+
+| Aggregate exit | Outcome | CI handling |
+|---|---|---|
+| 0 | `no_difference_detected` | No valid comparison differed in this run. Retain the coverage count. |
+| 1 | `divergence` | Check the change against the previous build and score the affected task before drawing conclusions. |
+| 2 | `inconclusive` or no report | Hold the comparison. Check the issues, correct the setup and rerun. A missing report can also indicate an argument or file error. |
+
+In aggregate mode a failed request, serving identity changes, inconsistent
+counts or finish reasons, skipped hit checks, unknown required
+telemetry, cache reuse during recomputation, malformed llama.cpp properties,
+reported multiple slots or less than 80% valid coverage takes precedence
+over a difference. An unavailable `/props` endpoint leaves the slot count
+unknown. Check it manually. For example, one difference and 19 failed
+probes gives exit 2, with the difference and 5% coverage both visible.
+Treat a report as a diagnostic for the exact workload and configuration.
+Keep the model revision, build, hardware and settings in a separate private
+run log so you can reproduce the comparison.
+
+### Optional private run manifest
+
+To match an aggregate to a run later, add a separate local manifest.
+On a POSIX machine with `model.gguf` in this directory and a dedicated
+server running that file, record an environment label for the exact backend,
+hardware, server flags, template and isolation settings. Change the label
+whenever any of these change.
+
+```sh
+MODEL_SHA=$(shasum -a 256 model.gguf | awk '{print $1}')
+python3 cachecheck.py --base-url http://127.0.0.1:8080 \
+    --share-only --out summary.json \
+    --private-manifest private/run.json --model-sha256 "$MODEL_SHA" \
+    --environment-id metal-single-slot-ram0
+shasum -a 256 summary.json
+```
+
+Compare the last digest with `summary_sha256` in the **private** file.
+It covers the exact UTF-8 aggregate JSON, including the final LF. The
+manifest is created exclusively with owner-only permissions (0600).
+Use fresh, distinct paths for every run. Do not upload the private file
+as a CI artifact. Public JSON is unchanged.
+
+- `--model-sha256` accepts 64 hexadecimal digits. For sharded weights use
+  the digest of a frozen manifest covering every shard. This value is
+  operator-supplied. The client cannot verify what the server loaded.
+- The manifest keeps a recognized llama.cpp build from `/props` separate
+  from the supplied build. Without a recognized report, specify
+  `--engine-build`. Use a short release such as `vLLM-0.33.0`, a llama.cpp
+  build or a hexadecimal commit ID. In two-server mode verify that both
+  servers use the same build and weights before running.
+- The file includes UTC start time, the tool source digest, decoding
+  settings and a fingerprint of the ordered, selected conversations. The
+  fingerprint excludes probe IDs. It may still identify a known workload.
+  Neither file includes prompts, responses, credentials or server addresses.
+  The digest links files with identical content. It cannot authenticate an
+  operator or distinguish two runs with byte-identical public summaries.
+
+- Each private manifest includes a random run ID, the optional environment
+  label and ordered probe outcomes. The checksum detects accidental changes.
+  Keep these files private even when sharing the aggregate.
+
+## Compare two builds
+
+Run the command above twice with fresh report and manifest filenames.
+For example, save the second pair as `candidate.json` and
+`private/candidate.json`. Do not let a shell with `set -e` discard a
+diagnostic result of 1. It means a difference was observed. Stop on 2.
+
+```sh
+llm-cachecheck-compare summary.json private/run.json candidate.json private/candidate.json
+```
+
+Use `--allow-engine-change` only for an intentional engine upgrade.
+If the server reports its build automatically, omit `--engine-build` or
+supply that exact string. On servers without a reported build provide the
+version explicitly. Keep the environment label stable only when all other
+conditions match. From source use `python3 compare.py` in this directory.
+
+The comparison requires distinct runs, all probes verified, consistent
+summary and manifest digests, and matching tool, model, environment,
+ordered workload and settings. llama.cpp must report one slot. The
+operator supplies the weights digest and environment label. The tool
+cannot verify the loaded weights, hardware or server flags.
+
+| Exit | Interpretation |
+|---|---|
+| 0 | No newly divergent probe. Check `divergent_both` for existing differences. |
+| 1 | At least one probe changed from matching to divergent. Review it even if another difference disappeared. |
+| 2 | Evidence is incomplete or incompatible. Check the fixed reason code before rerunning. |
+
+For example, if probe 1 stops diverging while probe 2 starts, both runs
+have one difference. This comparison reports one newly divergent probe
+and one no longer divergent probe. It does not compare the answers across
+builds or measure task quality. Use [repeated task scores](EVALUATION.md)
+for that question.
 
 ## Reading the result
 
@@ -198,16 +382,16 @@ nothing. The full report (made with a pre-release build of 0.2.0) is in
 [`examples/qwen2.5-3b-q4km_metal_b12138.json`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/examples/qwen2.5-3b-q4km_metal_b12138.json).
 It took about 15 minutes on a laptop.
 
-| Exit status | Meaning |
+| Default exit status | Meaning |
 |---|---|
 | 0 | No valid probe differed, and at least 80% of probes were valid |
-| 1 | At least one valid probe differed |
-| 2 | Inconclusive: too few valid probes, or a request failed |
+| 1 | At least one valid probe differed and the reported serving identity stayed stable |
+| 2 | Serving identity changed, or no valid difference was found and coverage or requests failed |
 
 A usage error (a bad or conflicting option) also exits with status 2, before
 any request is sent and without writing a report.
 
-The JSON report keeps every answer, the finish reasons, token counts, cached
+The default JSON report keeps every answer, the finish reasons, token counts, cached
 token counts and the server build.
 
 The rate is specific to these short probes. It is not comparable to the
@@ -223,15 +407,18 @@ your results:
 - vLLM: `--no-enable-prefix-caching`
 - SGLang: `--disable-radix-cache`
 
-A difference is not a bug in your model. It shows that the answer depends on
-the server's cache state as well as on the request.
+A difference warrants checking whether the change matters for your own
+task. Confirm that the control server actually reports zero cached tokens.
 
 ## Share your result
 
-At the end of a run the tool prints a short result block. It leaves out your
-server URL and any key. If you would like to share it, open a
+The default output includes a short result block with model and build
+details. Review these fields or use the aggregate report instead. To share
+your result, open a
 [result issue](https://github.com/aditi-p31/cache-divergence-study/issues/new?template=cachecheck-result.yml)
-and paste the block. Results where no probe differed are just as useful.
+and paste the reviewed aggregate or block. Include what decision the
+check informed, even if you kept the same setting. Never paste a full
+answer report, private manifest or paired evidence CSV.
 
 ## Background and citation
 

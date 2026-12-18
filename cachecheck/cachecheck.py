@@ -49,19 +49,24 @@ in place of python cachecheck.py):
 
 Exit status: 0 no difference and at least 80% of probes valid, 1 at
 least one valid probe differs, 2 inconclusive.
+With --share-only, only aggregate JSON is printed and saved. Inconclusive
+runs take precedence over differences. Use --out - to print without saving.
 """
 
 import argparse
 import binascii
 import hashlib
 import json
+import math
 import os
+import re
 import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import nullcontext
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 CITATION = (
     "Patodiya, A. Same Request, Different Answer: Quantization Amplifies "
@@ -146,6 +151,10 @@ PROBES = [
 
 
 class RequestError(Exception):
+    pass
+
+
+class InvalidJSON(RequestError):
     pass
 
 
@@ -268,7 +277,11 @@ def http_json(url, body=None, api_key=None, timeout=300):
     req = urllib.request.Request(url, data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode())
+            raw = resp.read()
+            try:
+                return json.loads(raw.decode())
+            except ValueError as exc:
+                raise InvalidJSON("server returned invalid JSON") from exc
     except urllib.error.HTTPError as exc:
         detail = exc.read()[:300].decode(errors="replace")
         raise RequestError("HTTP %d: %s" % (exc.code, detail))
@@ -288,33 +301,74 @@ def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
         body["cache_salt"] = cache_salt
     data = http_json(url.rstrip("/") + "/v1/chat/completions", body,
                      args.api_key, args.timeout)
+    if not (isinstance(data, dict) and isinstance(data.get("choices"), list)
+            and len(data["choices"]) == 1):
+        raise RequestError("expected exactly one completion")
     try:
         choice = data["choices"][0]
         msg = choice["message"]
     except (KeyError, IndexError, TypeError):
         raise RequestError("unexpected response: " + json.dumps(data)[:300])
-    usage = data.get("usage") or {}
+    if not isinstance(msg, dict) or any(msg.get(k) for k in
+                                        ("tool_calls", "function_call", "refusal")):
+        raise RequestError("expected one text answer")
+    # Compare reported identities across all requests, including both servers.
+    # The requested model may be an alias. Both response fields are optional.
+    for key in ("model", "system_fingerprint"):
+        value = data.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise RequestError("malformed serving identity")
+        if args.serving_identity.setdefault(key, value) != value:
+            args.serving_identity_changed = True
+    content = msg.get("content") or ""
+    reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
+    if not isinstance(content, str) or not isinstance(reasoning, str):
+        raise RequestError("expected a text response")
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
     return {
-        "content": msg.get("content") or "",
-        "reasoning": (msg.get("reasoning_content") or msg.get("reasoning")
-                      or ""),
+        "content": content,
+        "reasoning": reasoning,
         "finish_reason": choice.get("finish_reason"),
-        "prompt_tokens": usage.get("prompt_tokens"),
-        "completion_tokens": usage.get("completion_tokens"),
+        "prompt_tokens": token_count(usage.get("prompt_tokens")),
+        "completion_tokens": token_count(usage.get("completion_tokens")),
         "cached_tokens": cached_tokens(data),
         "system_fingerprint": data.get("system_fingerprint"),
     }
 
 
+def token_count(value):
+    """An absent or invalid counter is unknown. In particular, False is not 0."""
+    return value if type(value) is int and value >= 0 else None
+
+
 def cached_tokens(data):
-    """Prompt tokens served from the cache, if the server reports it."""
-    details = (data.get("usage") or {}).get("prompt_tokens_details") or {}
-    if isinstance(details, dict) and details.get("cached_tokens") is not None:
-        return details["cached_tokens"]
-    timings = data.get("timings") or {}
-    if timings.get("cache_n") is not None:
-        return timings["cache_n"]
-    return None
+    """Accept the usage or timings format without manufacturing a cache miss."""
+    usage = data.get("usage")
+    if usage is None:
+        usage = {}
+    if not isinstance(usage, dict):
+        return None
+    details = usage.get("prompt_tokens_details")
+    if details is not None and not isinstance(details, dict):
+        return None
+    # Some servers provide both counters. A disagreement cannot certify
+    # either a cache hit or a clean recompute, even if one value is zero.
+    timings = data.get("timings")
+    if timings is not None and not isinstance(timings, dict):
+        return None
+    values = ((details or {}).get("cached_tokens"), (timings or {}).get("cache_n"))
+    counts = [token_count(v) for v in values if v is not None]
+    if not counts or None in counts or len(set(counts)) != 1:
+        return None
+    cached = counts[0]
+    prompt = usage.get("prompt_tokens")
+    if prompt is not None and (token_count(prompt) is None or cached > prompt):
+        return None
+    return cached
 
 
 def first_difference(a, b):
@@ -336,7 +390,7 @@ def hit_check(turn1, turn2, tolerance):
     """
     cached = turn2["cached_tokens"]
     p1, c1 = turn1["prompt_tokens"], turn1["completion_tokens"]
-    if cached is None or p1 is None or c1 is None:
+    if cached is None or not p1 or not c1:
         return None, "server did not report cached tokens"
     # The last sampled token never had its KV computed, hence the - 1.
     full = p1 + c1 - 1
@@ -396,18 +450,54 @@ def run_probe(probe, index, args, nonce):
     (t1a, w1), (t1b, w2) = cache_runs
     c1, c2 = nocache_runs
     problems = []
+    if args.serving_identity_changed:
+        problems.append("reported model or server fingerprint changed during run")
     if not same_answer(t1a, t1b):
         problems.append("turn 1 did not repeat")
     if not same_answer(w1, w2):
         problems.append("cache path did not repeat")
     if not same_answer(c1, c2):
         problems.append("recompute path did not repeat")
-    if not (t1a["content"] and w1["content"] and c1["content"]):
+    if not all(x["content"].strip() for x in (t1a, w1, c1)):
         problems.append("empty answer (a thinking model? turn thinking off)")
 
+    pairs = ((t1a, t1b), (w1, w2), (c1, c2))
+    replies = (t1a, t1b, w1, w2, c1, c2)
+    truncated = any(x["finish_reason"] == "length" for x in replies)
+    inconsistent = []
+    if any(x["finish_reason"] not in ("length", "stop") for x in replies):
+        inconsistent.append("missing or unsupported finish reason")
+    if any(a["finish_reason"] != b["finish_reason"] for a, b in pairs):
+        inconsistent.append("finish reason did not repeat")
+    # A stop on one path and a length cap on the other can be a genuine
+    # divergence. Identical strings with different endings are ambiguous.
+    if same_answer(w1, c1) and w1["finish_reason"] != c1["finish_reason"]:
+        inconsistent.append("same text with different finish reasons")
+    if len({x["prompt_tokens"] for x in (w1, w2, c1, c2)
+            if x["prompt_tokens"] is not None}) > 1:
+        inconsistent.append("turn 2 prompt length changed")
+    if any(x["completion_tokens"] and x["completion_tokens"] > args.max_tokens
+           for x in replies):
+        inconsistent.append("completion exceeds requested token limit")
+    if any(a["completion_tokens"] != b["completion_tokens"]
+           for a, b in pairs if same_answer(a, b)):
+        inconsistent.append("completion token count did not repeat")
+    if t1a["prompt_tokens"] != t1b["prompt_tokens"]:
+        inconsistent.append("turn 1 prompt length changed")
+    unknown = any(not x["prompt_tokens"] or not x["completion_tokens"]
+                  or x["cached_tokens"] is None for x in replies)
     hits = [hit_check(t1, t2, args.hit_tolerance) for t1, t2 in cache_runs]
     leaks = [c["cached_tokens"] for c in nocache_runs]
     if not args.skip_hit_check:
+        if unknown:
+            problems.append("missing or invalid token counts")
+        if any(x["cached_tokens"] for x in (t1a, t1b)):
+            inconsistent.append("turn 1 reused cached tokens")
+        if any(x["cached_tokens"] is not None and a["prompt_tokens"] and
+               a["completion_tokens"] and
+               x["cached_tokens"] > a["prompt_tokens"] + a["completion_tokens"]
+               for a, x in cache_runs):
+            inconsistent.append("cache hit extends beyond turn 1")
         for ok, note in hits:
             if ok is False:
                 problems.append(note)
@@ -420,13 +510,16 @@ def run_probe(probe, index, args, nonce):
         elif any(n is None for n in leaks):
             problems.append("recompute path not confirmed: server did not "
                             "report cached tokens")
-    problems = list(dict.fromkeys(problems))
+    problems = list(dict.fromkeys(problems + inconsistent))
 
     differs = not same_answer(w1, c1)
     return {
         "probe": index,
         "probe_id": probe.get("id"),
         "valid": not problems,
+        "truncated": truncated,
+        "telemetry_unknown": unknown,
+        "inconsistent_comparison": bool(inconsistent),
         "problems": problems,
         "paths_differ": differs,
         "reasoning_differs": w1["reasoning"] != c1["reasoning"],
@@ -441,20 +534,26 @@ def run_probe(probe, index, args, nonce):
 
 
 def server_props(args):
-    """llama.cpp /props: slot count and build, or {} if unavailable."""
+    """Distinguish a missing optional /props endpoint from malformed data."""
     try:
         props = http_json(args.base_url.rstrip("/") + "/props", None,
                           args.api_key, 30)
+    except InvalidJSON:
+        return {"invalid_props": True}
     except RequestError:
         return {}
-    return {"total_slots": props.get("total_slots"),
-            "build_info": props.get("build_info"),
-            "model_file": os.path.basename(props.get("model_path") or "")}
+    if not isinstance(props, dict):
+        return {"invalid_props": True}
+    slots, path = props.get("total_slots"), props.get("model_path")
+    if ((slots is not None and not token_count(slots)) or
+            (path is not None and not isinstance(path, str))):
+        return {"invalid_props": True}
+    return {"total_slots": slots, "build_info": props.get("build_info"),
+            "model_file": os.path.basename(path or "")}
 
 
 def result_block(args, props, summary, when):
-    """A short, copyable summary of the run. It leaves out the server URL
-    and any key, so it is safe to paste in public."""
+    """Include model and build information. Review before sharing."""
     build = props.get("build_info") or "(fill in engine and version)"
     model = args.model or props.get("model_file") or "(fill in model)"
     lines = [
@@ -486,8 +585,192 @@ def status_line(r):
     return "DIFFERENT (from character %d)" % r["first_difference_char"]
 
 
+def engine_build(value):
+    """Only short releases, llama.cpp builds and commit IDs, never free text."""
+    if isinstance(value, str) and re.fullmatch(
+            r"(?:(?:llama\.cpp|vllm|sglang)[ :@-])?"
+            r"(?:b[0-9]{1,10}(?:-[0-9a-f]{7,40})?|"
+            r"v?[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}(?:rc[0-9]{1,4})?|"
+            r"[0-9a-f]{7,40})", value, re.I | re.ASCII):
+        return value
+    return None
+
+
+def manifest_data(args, probes, props):
+    reported = engine_build(props.get("build_info"))
+    if args.api_key and reported and args.api_key in reported:
+        reported = None
+    if not (reported or args.engine_build):
+        return None
+    # Hash only the actual ordered workload, excluding IDs and unselected rows.
+    selected = [{"messages": p["messages"], "followup": p["followup"]}
+                for p in probes]
+    workload = json.dumps(selected, sort_keys=True, separators=(",", ":"))
+    with open(__file__, "rb") as source:
+        source_sha = hashlib.sha256(source.read()).hexdigest()
+    return {
+        "manifest_version": 1, "tool_version": __version__,
+        "run_id": binascii.hexlify(os.urandom(16)).decode("ascii"),
+        "environment_id_supplied": args.environment_id,
+        "probe_results": [],
+        "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "tool_source_sha256": source_sha,
+        "model_sha256_supplied": args.model_sha256.lower(),
+        "engine_build_reported": reported,
+        "engine_build_supplied": args.engine_build,
+        "workload_sha256": hashlib.sha256(workload.encode("ascii")).hexdigest(),
+        "settings": {
+            "mode": args.mode, "probes_planned": len(probes),
+            "probe_set": "custom" if args.probes else "built-in",
+            "seed": args.seed, "max_tokens": args.max_tokens, "temperature": 0,
+            "timeout_seconds": args.timeout, "hit_tolerance": args.hit_tolerance,
+            "hit_check": "skipped" if args.skip_hit_check else "on",
+        },
+    }
+
+
+def manifest_digest(manifest):
+    """Detect accidental edits to private run metadata, including probe order."""
+    encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def write_manifest(path, manifest, text):
+    manifest["summary_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    manifest["manifest_sha256"] = manifest_digest(manifest)
+    # Exclusive create and private permissions from the first byte.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        os.fchmod(fd, 0o600)
+        json.dump(manifest, fh, indent=2, allow_nan=False)
+        fh.write("\n")
+
+
+def run_shared(args, probes):
+    """Use the regular probe design, retaining only counts across probes."""
+    save = args.out != "-"
+    if save and os.path.lexists(args.out):
+        sys.stderr.write("Choose a new output file or use --out -.\n")
+        return 2
+    private = args.private_manifest
+    if private:
+        if (os.path.lexists(private) or
+                (save and os.path.realpath(private) == os.path.realpath(args.out))):
+            sys.stderr.write("Use a distinct, new private manifest file.\n")
+            return 2
+        os.makedirs(os.path.dirname(os.path.abspath(private)), mode=0o700, exist_ok=True)
+    if save:
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    props = server_props(args) if args.mode == "llamacpp" else {}
+    if private:
+        manifest = manifest_data(args, probes, props)
+        if manifest is None:
+            sys.stderr.write("No recognized build reported. Supply --engine-build.\n")
+            return 2
+    slots = token_count(props.get("total_slots"))
+    multiple_slots = slots > 1 if slots else None
+    nonce = binascii.hexlify(os.urandom(4)).decode()
+    failed = valid = diverged = unknown = reuse = truncated = 0
+    inconsistent = False
+    for i, probe in enumerate(probes, 1):
+        try:
+            r = run_probe(probe, i, args, nonce)
+        except RequestError:
+            # Error bodies can echo conversation text, identifiers and URLs.
+            failed += 1
+            if private:
+                manifest["probe_results"].append("failed")
+            continue
+        if private:
+            manifest["probe_results"].append(
+                "invalid" if not r["valid"] else
+                "different" if r["paths_differ"] else "same")
+        valid += r["valid"]
+        diverged += r["valid"] and r["paths_differ"]
+        unknown += r["telemetry_unknown"]
+        truncated += r["truncated"]
+        inconsistent |= r["inconsistent_comparison"]
+        reuse += any(r["recompute_cached_tokens"])
+        del r
+
+    n = len(probes)
+    verified = 0 if args.skip_hit_check else valid
+    issues = []
+    if failed:
+        issues.append("request_failed")
+    if args.serving_identity_changed:
+        issues.append("serving_identity_changed")
+    if inconsistent:
+        issues.append("inconsistent_comparison")
+    if args.skip_hit_check:
+        issues.append("hit_check_skipped")
+    if unknown:
+        issues.append("telemetry_unknown")
+    if reuse:
+        issues.append("recompute_cache_reuse")
+    if props.get("invalid_props"):
+        issues.append("invalid_server_properties")
+    if multiple_slots:
+        issues.append("multiple_slots")
+    if valid < MIN_VALID_SHARE * n:
+        issues.append("low_coverage")
+    code = 2 if issues else int(bool(diverged))
+    # Build from fixed labels and counters. Never embed server strings,
+    # exception text, paths, model details or the raw per-probe results.
+    report = {
+        "schema_version": 1, "tool": "llm-cachecheck", "tool_version": __version__,
+        "mode": args.mode, "hit_tolerance": args.hit_tolerance,
+        "probe_set": "custom" if args.probes else "built-in",
+        "outcome": ("no_difference_detected", "divergence", "inconclusive")[code],
+        "issues": issues,
+        "summary": {
+            "probes_planned": n, "probes_failed": failed,
+            "probes_inconclusive": n - failed - valid,
+            "probes_valid": valid, "probes_diverged": diverged,
+            "probes_verified": verified, "probes_telemetry_unknown": unknown,
+            "probes_truncated": truncated,
+            "probes_recompute_reuse": reuse,
+            "hit_check": "skipped" if args.skip_hit_check else "on",
+            "valid_coverage_percent": round(100 * valid / n, 2),
+            "verified_coverage_percent": round(100 * verified / n, 2),
+            "multiple_slots": multiple_slots,
+        },
+    }
+    text = json.dumps(report, indent=2) + "\n"
+    # Reserve the public destination before writing any private data.
+    output = (open(args.out, "x", encoding="utf-8", newline="\n")
+              if save else nullcontext())
+    with output as fh:
+        if private:
+            write_manifest(private, manifest, text)
+        if save:
+            fh.write(text)
+    sys.stdout.write(text)
+    return code
+
+
+class ShareParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse's normal errors include user input and probe-file paths.
+        self.exit(2, "Invalid arguments or probe file. Check --help.\n")
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Select safe diagnostics before parsing, including argparse abbreviations.
+    if any(a.startswith("--sh") for a in argv):
+        try:
+            return run_cli(argv, ShareParser)
+        except (Exception, KeyboardInterrupt):
+            # A traceback can expose the URL, probe data or output path.
+            sys.stderr.write("Cannot complete aggregate report. Check server "
+                             "settings, input and output destination.\n")
+            return 2
+    return run_cli(argv, argparse.ArgumentParser)
+
+
+def run_cli(argv, parser):
+    ap = parser(
         description="Measure how often prompt caching changes greedy answers.")
     ap.add_argument("--base-url", required=True,
                     help="server root, e.g. http://127.0.0.1:8080")
@@ -521,9 +804,49 @@ def main(argv=None):
                          "cache hit is then assumed, not confirmed. Not "
                          "available with --mode one-server")
     ap.add_argument("--api-key", default=os.environ.get("CACHECHECK_API_KEY"))
-    ap.add_argument("--out", default="cachecheck_report.json")
+    ap.add_argument("--share-only", action="store_true",
+                    help="print and save aggregate JSON only. Inconclusive "
+                         "results take precedence over differences")
+    ap.add_argument("--private-manifest", metavar="PATH",
+                    help="create separate private provenance file (POSIX, "
+                         "requires --share-only and --model-sha256)")
+    ap.add_argument("--model-sha256", help="model or model-manifest SHA-256, 64 hex digits")
+    ap.add_argument("--engine-build", help="engine version or commit for the "
+                    "private manifest, e.g. vLLM-0.33.0 or b12138-f7b41cca4")
+    ap.add_argument("--environment-id", help="optional private label for hardware "
+                    "and server settings, e.g. gpu1-bf16-single")
+    ap.add_argument("--out", help="report file (cachecheck_report.json, or a "
+                    "new cachecheck_summary.json with --share-only). Use "
+                    "--share-only --out - for stdout only")
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
+    args.serving_identity = {}
+    args.serving_identity_changed = False
+    if args.max_tokens <= 0 or not math.isfinite(args.timeout) or args.timeout <= 0:
+        ap.error("invalid generation settings")
+    if args.private_manifest is not None:
+        if (not args.share_only or args.private_manifest in ("", "-") or
+                not any(a.split("=")[0] == "--private-manifest" for a in argv)):
+            ap.error("--private-manifest needs --share-only and a file path")
+        if not hasattr(os, "fchmod"):
+            ap.error("private manifests require POSIX file permissions")
+        if not re.fullmatch("[0-9a-fA-F]{64}", args.model_sha256 or ""):
+            ap.error("supply --model-sha256 with 64 hexadecimal digits")
+        if args.engine_build is not None and not engine_build(args.engine_build):
+            ap.error("invalid --engine-build")
+        if args.environment_id is not None and not re.fullmatch(
+                r"[A-Za-z0-9._-]{1,64}", args.environment_id):
+            ap.error("invalid --environment-id")
+        if args.api_key and args.api_key in (args.engine_build, args.model_sha256,
+                                             args.environment_id):
+            ap.error("invalid private manifest identity")
+    elif any(v is not None for v in (args.engine_build, args.model_sha256, args.environment_id)):
+        ap.error("provenance options require --private-manifest")
+    if args.out == "-" and not args.share_only:
+        ap.error("stdout-only reports require --share-only")
+    if args.out is None:
+        args.out = ("cachecheck_summary.json" if args.share_only
+                    else "cachecheck_report.json")
     if args.mode == "two-servers" and not args.nocache_url:
         ap.error("--mode two-servers needs --nocache-url")
     if args.nocache_url and args.mode != "two-servers":
@@ -549,8 +872,15 @@ def main(argv=None):
         ap.error("--n must be between 1 and %d" % len(all_probes))
     if args.hit_tolerance is None:
         args.hit_tolerance = 1 if args.mode == "llamacpp" else 32
+    if args.hit_tolerance < 0:
+        ap.error("--hit-tolerance must be nonnegative")
+    if args.share_only:
+        return run_shared(args, all_probes[:args.n])
 
     props = server_props(args) if args.mode == "llamacpp" else {}
+    if props.get("invalid_props"):
+        print("Warning: invalid server properties. Check the llama.cpp "
+              "slot count manually.")
     slots = props.get("total_slots")
     if slots not in (None, 1):
         print("Warning: the server has %d slots. Restart it with -np 1 so "
@@ -579,6 +909,8 @@ def main(argv=None):
             reasons[key] = reasons.get(key, 0) + 1
     summary = {"probes_planned": len(probes), "probes_failed": failures,
                "probes_valid": len(valid), "probes_diverged": len(diverged),
+               "probes_truncated": sum(r["truncated"] for r in results),
+               "serving_identity_changed": args.serving_identity_changed,
                "inconclusive_reasons": reasons,
                "hit_check": "skipped" if args.skip_hit_check else "on"}
     report = {"tool": "llm-cachecheck " + __version__, "mode": args.mode,
@@ -637,6 +969,9 @@ def main(argv=None):
     print("To share this result (optional), open: " + SHARE_URL)
     print("Method: " + CITATION)
 
+    if args.serving_identity_changed:
+        print("Inconclusive: model or server fingerprint changed during the run.")
+        return 2
     if diverged:
         return 1
     if failures or len(valid) < MIN_VALID_SHARE * len(probes):

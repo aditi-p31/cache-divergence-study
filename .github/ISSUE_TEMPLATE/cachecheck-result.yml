@@ -1,5 +1,5 @@
 name: Share an llm-cachecheck result
-description: Post the result block that llm-cachecheck prints at the end of a run.
+description: Share an aggregate result, an evaluation or a change in your workflow.
 title: "[result] "
 labels: ["cachecheck-result"]
 body:
@@ -7,12 +7,14 @@ body:
     attributes:
       value: |
         Thanks for running llm-cachecheck. Every result helps, including runs where no probe differed.
-        Paste the block the tool printed. It leaves out your server URL and any key.
+        Use the aggregate JSON from --share-only, compare or eval, or a reviewed result block.
+        Leave out credentials, server addresses, raw answers, private manifests and CSV evidence.
+        Only share information you are authorized to publish.
   - type: textarea
     id: block
     attributes:
-      label: Result block
-      description: The lines between "---- llm-cachecheck result ----" and the closing dashes.
+      label: Aggregate or reviewed result block
+      description: Include the tool version, coverage and any warnings.
       render: text
     validations:
       required: true
@@ -40,6 +42,11 @@ body:
     attributes:
       label: Server flags that touch caching or batching
       placeholder: "-np 1 --cache-ram 0, --enable-prompt-tokens-details, ..."
+  - type: textarea
+    id: decision
+    attributes:
+      label: Did the result affect a decision?
+      description: Optional. What did you check, what changed or stayed the same, and why? Include a public link if appropriate.
   - type: textarea
     id: notes
     attributes:

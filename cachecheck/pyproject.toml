@@ -33,6 +33,11 @@ Issues = "https://github.com/aditi-p31/cache-divergence-study/issues"
 
 [project.scripts]
 llm-cachecheck = "llm_cachecheck:main"
+llm-cachecheck-demo = "llm_cachecheck.demo:main"
+llm-cachecheck-compare = "llm_cachecheck.compare:main"
+llm-cachecheck-eval = "llm_cachecheck.evaluation:main"
+llm-cachecheck-scores = "llm_cachecheck.scores:main"
+llm-cachecheck-collect = "llm_cachecheck.collect:main"
 
 [tool.hatch.version]
 path = "cachecheck.py"
@@ -45,6 +50,14 @@ bypass-selection = true
 
 [tool.hatch.build.targets.wheel.force-include]
 "cachecheck.py" = "llm_cachecheck/__init__.py"
+"compare.py" = "llm_cachecheck/compare.py"
+"evaluation.py" = "llm_cachecheck/evaluation.py"
+"examples/replay.py" = "llm_cachecheck/demo.py"
+"examples/qwen2.5-3b-q4km_metal_b12138.json" = "llm_cachecheck/qwen2.5-3b-q4km_metal_b12138.json"
+"examples/scored_pairs.py" = "llm_cachecheck/scores.py"
+"examples/llamacpp_eval.py" = "llm_cachecheck/collect.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["cachecheck.py", "test_cachecheck.py", "README.md", "LICENSE", "pyproject.toml", "examples/"]
+include = ["cachecheck.py", "compare.py", "evaluation.py", "test_*.py",
+           "README.md", "EVALUATION.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "examples/",
+           "scripts/check_install.py"]

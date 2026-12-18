@@ -3,3 +3,12 @@ __pycache__/
 .venv/
 .DS_Store
 dist/
+
+# Local CacheCheck examples can contain responses or private metadata.
+cachecheck_report.json
+cachecheck_summary.json
+/cachecheck/private/
+/cachecheck/summary.json
+/private/
+/cachecheck/paired.csv
+/paired.csv

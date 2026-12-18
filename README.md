@@ -15,6 +15,26 @@ Write-up for practitioners: [Your prompt cache can change your model's answer. H
 It covers the effect, what removes it and what that costs, and how to check your own server with
 [`llm-cachecheck`](cachecheck/).
 
+## Try CacheCheck offline
+
+Does your server give the same answer when it reuses a prompt? Does a
+different answer change the score? The [CacheCheck guide](cachecheck/)
+covers both questions. From this checkout, try the two historical examples
+with Python 3.8 or newer. Neither command needs a server or extra packages.
+
+```sh
+python3 cachecheck/examples/replay.py
+python3 cachecheck/examples/scored_pairs.py cachecheck/examples/gsm8k-500.csv --expected 500
+```
+
+The replay checks 120 saved responses. It reproduces 3 differences in 20
+verified probes. The separate GSM8K example finds 227 text changes and 12
+correctness changes in 500 items. They used different setups.
+
+- [Check a staging server](cachecheck/README.md#aggregate-reports-for-ci) without writing the answers to a file.
+- [Compare two builds](cachecheck/README.md#compare-two-builds) for newly divergent probes.
+- [Measure a task score](cachecheck/EVALUATION.md) with repeated hits and cold controls.
+
 ## Cite this work
 
 If you use this harness or the divergence dataset, please cite the paper:
