@@ -2,20 +2,20 @@
 
 **Does prompt caching change a model’s answers or an evaluation score?**
 Measure one server, compare builds or check repeated task scores.
-Python 3.8+, standard library only. [Changes in 0.5.0](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CHANGELOG.md)
+Python 3.8+, standard library only. [Changes in 0.5.1](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CHANGELOG.md)
 
 [Inspect and vLLM GPU pilot](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck-inspect-gsm8k) · Two ways of requesting cache off produced three repeatable grade changes on 100 GSM8K questions. The redacted table and checker run offline.
 
 ## Try it without a server
 
 In a fresh virtual environment, install [llm-cachecheck](https://pypi.org/project/llm-cachecheck/).
-The package named `cachecheck` is unrelated. The commands below use 0.5.0.
+The package named `cachecheck` is unrelated. The commands below use 0.5.1.
 To install from a source checkout, use
 `python3 -m pip install ./cachecheck` from the repository root in place of
 the first command.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.5.0
+python3 -m pip install llm-cachecheck==0.5.1
 llm-cachecheck --version
 llm-cachecheck-demo
 llm-cachecheck-demo --score-gate
@@ -35,11 +35,8 @@ Both demos run offline without model weights.
 
 ### Check saved responses from your own scorer
 
-The commands in this section require the **source preview**. In a fresh
-virtual environment, install it with `python3 -m pip install ./cachecheck`
-from the repository root. Check that `llm-cachecheck-chat --version` prints
-`0.5.1.dev2`. Some 0.5.1.dev1 builds lack the response checks.
-The published 0.5.0 wheel predates this command.
+CacheCheck 0.5.1 includes `llm-cachecheck-chat`. Use the installation
+above and check the version with `llm-cachecheck-chat --version`.
 
 ```sh
 llm-cachecheck-chat demo --keep example
@@ -48,7 +45,7 @@ llm-cachecheck-chat telemetry example/baseline.jsonl --expected 12
 
 The first command creates synthetic files in a new directory. The second
 counts six positive cache readings and six measured zeros. Check the
-[recorded chat guide](examples/recorded_chat/README.md) for the JSONL
+[recorded chat guide](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.5.1/cachecheck/examples/recorded_chat/README.md) for the JSONL
 format, a release check that catches a loss hidden by equal totals, and
 how to protect both exports against mix-ups.
 
@@ -89,12 +86,31 @@ only when all of these hold:
   supplied. Streaming fragments, incomplete requests, truncated input,
   audio and inconsistent completion subcounts invalidate that probe
 - each path repeats its own answer, reasoning and finish reason
+- response IDs, when supplied, stay unique per endpoint for the entire run
 - the reported model and fingerprint stay consistent when supplied
 - required counts are present, the first turn starts cold, and matching
   requests have consistent prompt lengths
 - the server's own counts show that the cache hit covered the turn-1 answer,
   to within `--hit-tolerance` tokens and at least past the turn-1 prompt
 - the server's own counts show that the recompute path reused nothing
+
+**Check that each repeat reaches the model.** Turn off whole-response
+caching in gateways and clients. Keep the model server's prompt cache
+configured for the test. Two fresh requests can produce identical text.
+A replay can produce identical text and reuse the earlier response ID.
+
+CacheCheck 0.5.1 checks the top-level `id` on every chat reply. Each
+endpoint must either omit this field throughout or supply a new nonempty,
+printable string with no surrounding whitespace on every call. A repeated,
+invalid or intermittently missing ID fails the probe. In aggregate mode
+look for `invalid_response_id` and exit 2. This can also indicate a server
+that assigns the same placeholder ID to distinct requests.
+
+Separate servers may use the same local counters. The check groups requests
+by URL scheme, host, effective port and base path, ignoring trailing slashes.
+It cannot identify different routes to a shared backend. A service can
+omit IDs or assign a new ID to a cached answer. Check fresh execution
+using trusted service logs. The tool keeps no response IDs in its reports.
 
 To keep answers, server addresses and model identifiers out of reports
 and terminal output, see [Aggregate reports for CI](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/README.md#aggregate-reports-for-ci).
@@ -197,6 +213,10 @@ the number of probes (default: all), `--max-tokens` the answer length
 pages larger than 32 tokens, set `--hit-tolerance` to that size, or cache hits
 can look too short. With large pages, also ask for longer turn-1 answers, so
 the hit can reach past the prompt.
+
+When combining CI settings, give `--probes` and `--n` one value each.
+Conflicting repetitions stop with exit 2 before the first request.
+To run several sets together, combine them in one JSON Lines file.
 
 Models that think before answering need thinking turned off for this check.
 Their templates often drop past thinking from the history, which shortens the
@@ -348,15 +368,21 @@ as a CI artifact. Public JSON is unchanged.
   label and ordered probe outcomes. The checksum detects accidental changes.
   Keep these files private even when sharing the aggregate.
 
-### Moving from 0.4.0 to 0.5.0
+### Upgrading to 0.5.1
+
+Collect **both** builds again using the same 0.5.1 installation. The new
+checks run while collecting replies. An older pair of reports can still
+agree without showing whether every reply passed these checks. Keep the
+old files for historical analysis and use fresh paths for the new runs.
+
+#### Private manifests from 0.4.0
 
 CacheCheck 0.4.0 writes private manifest version 1. Version 0.5.0 writes
 version 2 so the comparator can check changes in model and server identity.
 Public summary files keep schema version 1.
 
-Capture **both** builds with the same 0.5.0 installation and use
-`llm-cachecheck-compare` from that environment. Use new filenames and
-keep the same environment label for unchanged settings. A version 1
+Use `llm-cachecheck-compare` from the collection environment.
+Keep the same environment label for unchanged settings. A version 1
 manifest returns exit 2 with `legacy_manifest_requires_recapture`.
 The missing identities cannot be recovered from the aggregate. Retain
 old reports for historical analysis.
@@ -391,6 +417,34 @@ diagnostic result of 1. It means a difference was observed. Stop on 2.
 ```sh
 llm-cachecheck-compare summary.json private/run.json candidate.json private/candidate.json
 ```
+
+**For release jobs, verify which two runs you received.** Reversing these
+arguments can turn a new difference into a resolved one. Different probes
+can also diverge in two runs with byte-identical public summaries. The
+private manifest identifies the run and contains its ordered outcomes.
+
+CacheCheck 0.5.1 adds two options for this check. In the
+trusted collection job, compute the SHA-256 of each **whole private file**
+as soon as the capture finishes. For example, run
+`shasum -a 256 private/run.json` on macOS or `sha256sum private/run.json`
+on Linux. Keep the first field privately with the intended release, role
+and attempt. The internal `manifest_sha256` field covers different bytes.
+Supply the two lowercase digests through protected settings, independently
+of the downloaded files. Run on a private worker with shell tracing off.
+
+```sh
+set -eu
+exec llm-cachecheck-compare summary.json private/run.json candidate.json private/candidate.json \
+    --baseline-manifest-sha256 "$BASELINE_MANIFEST_SHA256" \
+    --candidate-manifest-sha256 "$CANDIDATE_MANIFEST_SHA256"
+```
+
+Each manifest already checks the corresponding summary. A missing partner,
+repeated option, malformed digest or changed file returns 2. Preserve the
+original bytes, including line endings. Omit both options to keep the
+original comparison, which leaves selection of both runs to the operator.
+Hold the release on any nonzero exit. The digests cannot detect stale
+settings delivered together with stale files or verify the serving host.
 
 Use `--allow-engine-change` only for an intentional engine upgrade.
 If the server reports its build automatically, omit `--engine-build` or
@@ -451,7 +505,7 @@ the example failed to produce the expected comparison.
 
 For a real offline job, give the runner read access to the two previously
 collected report and manifest pairs. Use the matching comparator
-(`llm-cachecheck-compare` 0.5.0 for private version 2) and propagate its exit code. Append
+(`llm-cachecheck-compare` from the collection environment) and propagate its exit code. Append
 `--allow-engine-change` for an intentional engine upgrade. Keep only
 the aggregate JSON in shared logs. A new divergence warrants review.
 To measure its effect on correctness, [check repeated task scores](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md).

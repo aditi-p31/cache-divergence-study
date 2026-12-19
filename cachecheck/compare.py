@@ -30,11 +30,16 @@ def unique(pairs):
     return data
 
 
-def checked(report_path, manifest_path):
+def checked(report_path, manifest_path, *, expected_sha256=None, mismatch="manifest_changed"):
     """Reject partial runs, stale summaries and malformed private evidence."""
+    # The embedded checksum travels with the manifest. A trusted digest from
+    # collection binds the exact bytes to the intended side of the comparison.
+    private = Path(manifest_path).read_bytes()
+    if expected_sha256 is not None:
+        require(hashlib.sha256(private).hexdigest() == expected_sha256, mismatch)
+    manifest = json.loads(private, object_pairs_hook=unique)
     raw = Path(report_path).read_bytes()
     report = json.loads(raw, object_pairs_hook=unique)
-    manifest = json.loads(Path(manifest_path).read_bytes(), object_pairs_hook=unique)
     require(isinstance(report, dict) and isinstance(manifest, dict))
     require(manifest.pop("manifest_sha256") == manifest_digest(manifest), "manifest_digest_mismatch")
     require(manifest["summary_sha256"] == hashlib.sha256(raw).hexdigest(), "report_digest_mismatch")
@@ -96,10 +101,18 @@ def checked(report_path, manifest_path):
     return manifest, s
 
 
-def compare(baseline, candidate, allow_engine_change=False):
+def compare(baseline, candidate, allow_engine_change=False, *,
+            baseline_manifest_sha256=None, candidate_manifest_sha256=None):
     """Use paired transitions instead of subtracting unrelated totals."""
-    left, a = checked(*baseline)
-    right, b = checked(*candidate)
+    require((baseline_manifest_sha256 is None) == (candidate_manifest_sha256 is None),
+            "missing_manifest_digest")
+    for digest in (baseline_manifest_sha256, candidate_manifest_sha256):
+        require(digest is None or isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest),
+                "invalid_manifest_digest")
+    left, a = checked(*baseline, expected_sha256=baseline_manifest_sha256,
+                      mismatch="baseline_manifest_changed")
+    right, b = checked(*candidate, expected_sha256=candidate_manifest_sha256,
+                       mismatch="candidate_manifest_changed")
     require(left["run_id"] != right["run_id"], "same_run")
     for key, reason in (("model_sha256_supplied", "model_mismatch"),
                         ("environment_id_supplied", "environment_mismatch"),
@@ -139,16 +152,27 @@ class Parser(argparse.ArgumentParser):
         raise InvalidEvidence("invalid_arguments")
 
 
+class ManifestDigest(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        require(getattr(namespace, self.dest) is None, "repeated_manifest_digest")
+        setattr(namespace, self.dest, values)
+
+
 def main(argv=None):
     parser = Parser(prog="llm-cachecheck-compare", description=__doc__, allow_abbrev=False)
     for name in ("baseline_report", "baseline_manifest", "candidate_report", "candidate_manifest"):
         parser.add_argument(name)
+    for side in ("baseline", "candidate"):
+        parser.add_argument("--" + side + "-manifest-sha256", action=ManifestDigest, metavar="HASH",
+                            help="trusted SHA-256 of the entire " + side + " manifest file (supply both)")
     parser.add_argument("--allow-engine-change", action="store_true",
                         help="only when intentionally testing two builds with the same setup")
     try:
         args = parser.parse_args(argv)
         result = compare((args.baseline_report, args.baseline_manifest),
-                         (args.candidate_report, args.candidate_manifest), args.allow_engine_change)
+                         (args.candidate_report, args.candidate_manifest), args.allow_engine_change,
+                         baseline_manifest_sha256=args.baseline_manifest_sha256,
+                         candidate_manifest_sha256=args.candidate_manifest_sha256)
         code = int(result["newly_divergent"] > 0)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
         result = {"schema_version": 1, "status": "inconclusive",

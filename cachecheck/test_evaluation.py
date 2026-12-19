@@ -147,6 +147,25 @@ class Decisions(unittest.TestCase):
 
 
 class Validation(unittest.TestCase):
+    def test_conflicting_evaluation_settings_precede_csv_access(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "PRIVATE.csv"
+            plan = digest(row()["question_sha256"])
+            common = [path, "--expected", 1, "--plan-sha256", plan, "--min-hit-percent", 90]
+            for extra, reason in [
+                (["--expected=2"], "conflicting_expected"),
+                (["--plan-sha256", digest("other")], "conflicting_plan_sha256"),
+                (["--min-hit-percent", 100], "conflicting_min_hit_percent"),
+            ]:
+                with self.subTest(reason=reason):
+                    result = cli(*common, *extra)
+                    self.assertEqual(result["exit_code"], 2)
+                    self.assertEqual(result["reasons"], [reason])
+                    self.assertNotRegex(json.dumps(result), "PRIVATE|[0-9a-f]{64}")
+            ev.write_csv(path, [row()])
+            self.assertEqual(cli(*common, *common[1:]), cli(*common[:-2]))
+            self.assertEqual(cli(path, "--expected", 1, "--min-hit-percent", 0)["exit_code"], 2)
+
     def test_input_domains(self):
         for field, value in [
             ("A1_prompt_tokens", 0), ("B1_prompt_tokens", True),

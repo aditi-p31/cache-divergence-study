@@ -8,6 +8,10 @@ llm-cachecheck-eval paired.csv --expected 100 --min-hit-percent 90
 
 Set the planned question count and cutoff **before** collecting responses. The default cutoff is 90% of planned questions with stable results and verified exposure. For a fully primed test, use 100. The [llama.cpp example](examples/llamacpp_eval.py) uses 100 and additionally requires nearly complete warm reuse. Older seven-column score exports lack repeats and cache counts. Summarize those with [scored_pairs.py](examples/scored_pairs.py).
 
+When a shared job and a build both set `--expected`, `--plan-sha256` or
+`--min-hit-percent`, the values for each option must agree. Conflicts
+return `invalid_input` and exit 2 before the command reads the CSV.
+
 ## Compare saved chat completions
 
 If you already grade plain chat responses, try the [offline recorded chat example](examples/recorded_chat/README.md) after installing this checkout. Run `llm-cachecheck-chat demo` for four synthetic outcomes. For saved completions, check counter availability with `telemetry` before making a paired comparison. The scorer and the two cache states are controlled by your application.
@@ -121,6 +125,20 @@ exercise the integration.
   adapter above and retain the framework’s original grades. This collector
   tests a direct llama.cpp path. It cannot diagnose how another client
   forwards cache flags.
+
+Disable whole-response caching. In 0.5.1, any reported
+response `id` must be a unique, nonempty printable string without surrounding
+whitespace across all questions, primes and scored calls. Missing IDs are
+supported only if the server omits the field throughout. Invalid IDs or a
+repeat stop collection with exit 2 before CSV creation. IDs are absent from
+the CSV, so an older export cannot be checked retroactively. Verify fresh
+execution on the server, especially if it omits IDs or a proxy rewrites them.
+
+CacheCheck 0.5.1 checks that all six replies fit the plain text request,
+including the two one-token primes. Audio output, positive prompt or
+completion audio counts and positive reasoning counts invalidate the run.
+An ordinary length stop remains valid. The CSV omits these original
+response details. Collect both builds again to apply the checks.
 
 The 0.5.0 collector also rejects ambiguous JSON keys, non-assistant
 messages, simultaneous errors and answers, missing completion counts and

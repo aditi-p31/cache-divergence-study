@@ -146,6 +146,54 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(summary["per_run"]["A2"]["truncated"], 1)
         self.assertIn("all_scores_one", summary["warnings"])
 
+    def test_non_text_evidence_stops_both_primes_and_scored_calls(self):
+        for which in range(1, 7):
+            for field, key, value in (("message", "audio", {}),
+                                      ("prompt_tokens_details", "audio_tokens", 1),
+                                      ("prompt_tokens_details", "audio_tokens", False),
+                                      ("completion_tokens_details", "audio_tokens", 1),
+                                      ("completion_tokens_details", "reasoning_tokens", 1)):
+                def amend(i, response):
+                    if i == which:
+                        target = (response["choices"][0]["message"] if field == "message"
+                                  else response["usage"].setdefault(field, {}))
+                        target[key] = value
+                self.amend = amend
+                with self.subTest(which=which, field=field, key=key, value=value):
+                    self.assertEqual(self.invoke(), (2, {}))
+                    self.assertEqual(len(self.calls), which)
+                    self.assertFalse(self.csv.exists())
+
+    def test_plain_text_accepts_optional_zero_and_null_counts(self):
+        for value in (0, None):
+            def amend(i, response):
+                response["choices"][0]["message"]["audio"] = None
+                usage = response["usage"]
+                usage["prompt_tokens_details"]["audio_tokens"] = value
+                usage["completion_tokens_details"] = {"audio_tokens": value, "reasoning_tokens": value}
+            self.amend = amend
+            self.csv = self.csv.with_name(str(value) + ".csv")
+            self.assertEqual(self.invoke("--worked")[0], 0)
+            self.check_protocol(256)
+
+    def test_check_response_ids_for_primes_controls_and_later_questions(self):
+        with self.questions.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(dict(ITEM, question=QUESTION + " extra")) + "\n")
+        for first, repeated in ((1, 5), (2, 6), (3, 4), (2, 12)):
+            def amend(i, response):
+                response["id"] = PRIVATE + str(first if i == repeated else i)
+
+            with self.subTest(first=first, repeated=repeated):
+                self.amend = amend
+                self.assertEqual(self.invoke(expected=2), (2, {}))
+                self.assertEqual(len(self.calls), repeated)
+                self.assertFalse(self.csv.exists())
+
+    def test_repeat_text_is_valid_with_new_response_ids(self):
+        self.amend = lambda i, response: response.update(id=PRIVATE + str(i))
+        self.assertEqual(self.invoke()[0], 0)
+        self.check_protocol(32)
+
     def test_reject_bad_warmup_or_hit_before_writing(self):
         for which, count in [(1, 1), (5, None), (2, 10), (6, 13), (2, 0), (2, True), (6, None)]:
             def amend(i, response):

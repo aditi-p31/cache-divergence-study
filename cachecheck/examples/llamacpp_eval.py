@@ -56,6 +56,7 @@ def collect(items, request, worked=False):
     if props.get("error") is not None or type(slots) is not int or slots != 1:
         raise ValueError("expected one llama.cpp slot")
     identities = set()
+    response_ids = cachecheck.ResponseIDs()
     rows = []
 
     def chat(messages, warm, limit):
@@ -70,10 +71,11 @@ def collect(items, request, worked=False):
         if len(identities) != 1:
             raise ValueError("server changed")
         choice = cachecheck.text_choice(response)
+        response_ids.check(response)
         if choice.get("finish_reason") not in ("stop", "length", "max_tokens"):
             raise ValueError("unexpected finish reason")
         msg = choice["message"]
-        if msg.get("reasoning_content") or msg.get("reasoning"):
+        if msg.get("reasoning_content") or msg.get("reasoning") or msg.get("audio") is not None:
             raise ValueError("expected a plain response")
         # An unscored one-token prime can contain only whitespace.
         if not isinstance(msg.get("content"), str) or (limit > 1 and not msg["content"].strip()):
@@ -83,6 +85,15 @@ def collect(items, request, worked=False):
                 or not cachecheck.token_count(usage.get("completion_tokens"))
                 or usage["completion_tokens"] > limit):
             raise ValueError("invalid completion count")
+        # The numeric protocol uses plain text for both primes and scored calls.
+        for field, keys in (("prompt_tokens_details", ("audio_tokens",)),
+                            ("completion_tokens_details", ("audio_tokens", "reasoning_tokens"))):
+            details = usage.get(field)
+            if details is None:
+                continue
+            if not isinstance(details, dict) or any(
+                    details.get(k) is not None and cachecheck.token_count(details[k]) != 0 for k in keys):
+                raise ValueError("unexpected token details for a plain response")
         return response
 
     for index, (question, gold) in enumerate(items, 1):
@@ -143,6 +154,9 @@ def main(argv=None):
         evaluation.write_csv(args.evidence, rows)
     except KeyboardInterrupt:
         print("Collection interrupted. Discard any incomplete evidence file.", file=sys.stderr)
+        return 2
+    except cachecheck.ResponseIDError:
+        print("Check for missing, invalid or repeated response IDs. Verify fresh requests.", file=sys.stderr)
         return 2
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError, cachecheck.RequestError):
         print("Could not collect complete pairs. Check the input, single slot, model identity, "

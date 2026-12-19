@@ -221,17 +221,29 @@ class _Parser(argparse.ArgumentParser):
         raise InvalidInput("invalid_arguments")
 
 
+class _PolicyValue(argparse.Action):
+    """Reject conflicting CI inputs without including their values in diagnostics."""
+    def __call__(self, parser, namespace, values, option_string=None):
+        previous = getattr(namespace, self.dest, None)
+        if previous is not None and previous != values:
+            raise InvalidInput("conflicting_" + self.dest)
+        setattr(namespace, self.dest, values)
+
+
 def main(argv=None):
     parser = _Parser(prog="llm-cachecheck-eval", description=__doc__, allow_abbrev=False)
     parser.add_argument("file", help="paired CSV in the EVALUATION.md format")
-    parser.add_argument("--expected", type=int, required=True, help="planned question count")
-    parser.add_argument("--min-hit-percent", type=int, default=90,
+    parser.add_argument("--expected", type=int, required=True, action=_PolicyValue,
+                        help="planned question count")
+    parser.add_argument("--min-hit-percent", type=int, action=_PolicyValue,
                         help="minimum stable exposed percentage, 1–100 (default 90)")
-    parser.add_argument("--plan-sha256", help="digest of ordered question digests joined by LF")
+    parser.add_argument("--plan-sha256", action=_PolicyValue,
+                        help="digest of ordered question digests joined by LF")
     try:
         args = parser.parse_args(argv)
-        result = analyze(read_csv(args.file), args.expected, args.min_hit_percent,
-                         args.plan_sha256)
+        # Apply the default after checking all explicit values, including 90.
+        cutoff = 90 if args.min_hit_percent is None else args.min_hit_percent
+        result = analyze(read_csv(args.file), args.expected, cutoff, args.plan_sha256)
     except InvalidInput as exc:
         result = dict(schema_version=1, status="invalid_input", exit_code=2,
                       reasons=[str(exc)], warnings=[])

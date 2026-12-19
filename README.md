@@ -17,12 +17,10 @@ It covers the effect, what removes it and what that costs, and how to check your
 
 ## Try CacheCheck offline
 
-Install the version in this checkout from the repository root with Python
-3.8+ in a fresh environment. Published versions are available on
-[PyPI](https://pypi.org/project/llm-cachecheck/).
+Install [CacheCheck 0.5.1](https://pypi.org/project/llm-cachecheck/0.5.1/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
 
 ```sh
-python3 -m pip install ./cachecheck
+python3 -m pip install llm-cachecheck==0.5.1
 llm-cachecheck-demo
 llm-cachecheck-demo --score-gate
 ```
@@ -40,6 +38,7 @@ python3 cachecheck/examples/ci_gate.py
 llm-cachecheck-scores cachecheck/examples/gsm8k-500.csv --expected 500
 ```
 
+- [Check saved chat responses](cachecheck/examples/recorded_chat/README.md) with `llm-cachecheck-chat demo`. The offline example checks regressions and incomplete cache measurements.
 - [Test a CI policy](cachecheck/README.md#try-the-comparison-offline) on two synthetic builds. Both have one difference, but a new probe starts diverging.
 - [Replay recorded scores](cachecheck/examples/scored-pairs.md). A separate archived run found 227 text changes and 12 correctness changes in 500 items.
 - [Check a staging server](cachecheck/README.md#aggregate-reports-for-ci) without saving the answers, then [compare builds](cachecheck/README.md#compare-two-builds).

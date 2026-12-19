@@ -6,12 +6,12 @@ Use this adapter with Python 3.8 or newer and a controlled workload. It consumes
 
 ## Try four decisions offline
 
-Install the **source preview** in a fresh environment from the repository root. The published 0.5.0 wheel lacks this command. The example assumes a POSIX shell.
+Install CacheCheck 0.5.1 in a fresh environment. The example assumes a POSIX shell.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./cachecheck
+python -m pip install llm-cachecheck==0.5.1
 llm-cachecheck-chat demo --keep example
 ```
 
@@ -96,7 +96,7 @@ The converter calls the installed evaluator with the full 100% exposure rule. Ex
 
 ## Test the integration
 
-From the repository root use the environment containing the installed preview.
+From the repository root use the environment containing CacheCheck 0.5.1.
 
 ```sh
 python -IB cachecheck/examples/recorded_chat/test_conversion.py

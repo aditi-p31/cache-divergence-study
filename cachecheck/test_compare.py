@@ -73,6 +73,58 @@ class TestCompare(unittest.TestCase):
         code, result = self.invoke(*self.a, *upgrade, "--allow-engine-change")
         self.assertEqual((code, result["engine_changed"]), (1, True))
 
+    @staticmethod
+    def pins(baseline, candidate):
+        return ("--baseline-manifest-sha256", hashlib.sha256(baseline[1].read_bytes()).hexdigest(),
+                "--candidate-manifest-sha256", hashlib.sha256(candidate[1].read_bytes()).hexdigest())
+
+    def test_pins_distinguish_private_runs_with_identical_summaries(self):
+        other = self.make("other", {0})
+        self.assertEqual(other[0].read_bytes(), self.b[0].read_bytes())
+        pins = self.pins(self.a, self.b)
+        self.assertEqual(self.invoke(*self.a, *self.b, *pins), self.invoke(*self.a, *self.b))
+        # Both summaries are correct. Selecting another manifest hides the loss.
+        self.assertEqual(self.invoke(*self.a, self.b[0], other[1])[0], 0)
+        code, result = self.invoke(*self.a, self.b[0], other[1], *pins)
+        self.assertEqual((code, result["reason"]), (2, "candidate_manifest_changed"))
+        self.assertNotIn(pins[1], json.dumps(result))
+        self.assertNotIn(pins[3], json.dumps(result))
+        self.assertEqual(self.invoke(*self.a, *other, *self.pins(self.a, other))[0], 0)
+
+    def test_pins_protect_roles_during_engine_upgrade(self):
+        baseline = self.make("control", set())
+        upgrade = self.make("upgrade", {1}, "b124")
+        pins = self.pins(baseline, upgrade)
+        self.assertEqual(self.invoke(*baseline, *upgrade, *pins)[1]["reason"], "engine_mismatch")
+        self.assertEqual(self.invoke(*baseline, *upgrade, *pins, "--allow-engine-change")[0], 1)
+        self.assertEqual(self.invoke(*upgrade, *baseline, "--allow-engine-change")[0], 0)
+        code, result = self.invoke(*upgrade, *baseline, "--allow-engine-change", *pins)
+        self.assertEqual((code, result["reason"]), (2, "baseline_manifest_changed"))
+
+    def test_manifest_options_require_one_digest_per_role(self):
+        a, x, b, y = self.pins(self.a, self.b)
+        for options, reason in [
+                ([a, x], "missing_manifest_digest"), ([b, y], "missing_manifest_digest"),
+                ([a, x, b, ""], "invalid_manifest_digest"), ([a, "private", b, y], "invalid_manifest_digest"),
+                ([a, x, b, y, a, x], "repeated_manifest_digest"),
+                ([b + "=" + x, a, x, b, y], "repeated_manifest_digest")]:
+            with self.subTest(reason=reason):
+                code, result = self.invoke(*self.a, *self.b, *options)
+                self.assertEqual((code, result["reason"]), (2, reason))
+
+    def test_digest_is_for_exact_private_file_and_read_once(self):
+        pins = self.pins(self.a, self.b)
+        read = Path.read_bytes
+        with patch.object(Path, "read_bytes", autospec=True, side_effect=read) as fetch:
+            self.assertEqual(self.invoke(*self.a, *self.b, *pins)[0], 1)
+        self.assertCountEqual([c.args[0] for c in fetch.call_args_list], [*self.a, *self.b])
+        self.b[1].write_bytes(read(self.b[1]) + b" ")
+        self.assertEqual(self.invoke(*self.a, *self.b)[0], 1)
+        self.assertEqual(self.invoke(*self.a, *self.b, *pins)[1]["reason"], "candidate_manifest_changed")
+        self.b[0].write_bytes(read(self.b[0]) + b" ")
+        code, result = self.invoke(*self.a, *self.b, *self.pins(self.a, self.b))
+        self.assertEqual((code, result["reason"]), (2, "report_digest_mismatch"))
+
     def test_skipped_and_settings(self):
         skipped = self.make("skip", set(), extra=["--skip-hit-check"])
         self.assertEqual(self.invoke(*self.a, *skipped)[1]["reason"], "unverified_run")

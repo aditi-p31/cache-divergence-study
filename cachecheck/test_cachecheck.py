@@ -688,8 +688,10 @@ class ShareOnlyTests(unittest.TestCase):
 
     def invoke(self, *options, responder=None):
         args = ["--share-only", "--base-url", "https://" + self.secret,
-                "--model", self.secret, "--api-key", self.secret,
-                "--n", "1"] + list(options)
+                "--model", self.secret, "--api-key", self.secret]
+        if not any(arg.split("=")[0] == "--n" for arg in options):
+            args.extend(["--n", "1"])
+        args.extend(options)
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err), \
                 patch.object(cachecheck, "http_json", responder or self.reply):
@@ -701,6 +703,21 @@ class ShareOnlyTests(unittest.TestCase):
             self.assertNotIn(self.secret, stream)
             self.assertNotIn("://", stream)
         return code, json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_conflicting_probe_options_stop_before_requests_or_output(self):
+        prompts = os.path.join(self.folder, self.secret + ".jsonl")
+        with open(prompts, "w") as fh:
+            json.dump({"turn1": "one", "turn2": "two"}, fh)
+        for options in (("--n", "2", "--n=1"),
+                        ("--probes", "other.jsonl", "--probes", prompts)):
+            with self.subTest(option=options[0]):
+                with patch.object(cachecheck, "load_probes", wraps=cachecheck.load_probes) as load:
+                    self.assertEqual(self.invoke("--out", self.output, *options), (2, None))
+                    load.assert_not_called()
+                self.assertFalse(os.path.exists(self.output))
+                self.assertEqual(self.calls, 0)
+        self.assertEqual(self.invoke("--out", "-", "--n=1", "--n", "1",
+                                     "--probes", prompts, "--probes", prompts)[0], 0)
 
     def test_custom_prompts_never_in_report(self):
         prompts = os.path.join(self.folder, "probes.jsonl")
@@ -755,6 +772,62 @@ class ShareOnlyTests(unittest.TestCase):
         self.assertEqual(report["summary"]["valid_coverage_percent"], 100)
         self.assertEqual(report["summary"]["verified_coverage_percent"], 0)
         self.assertEqual(set(report["issues"]), {"hit_check_skipped", "multiple_slots"})
+
+    def test_response_ids_protect_repeats_and_all_probes(self):
+        for first, repeated in ((1, 3), (2, 4), (5, 6), (2, 30)):
+            def reply(url, body, *args):
+                result = self.reply(url, body, *args)
+                if body is not None:
+                    result["id"] = self.secret + str(first if self.calls == repeated else self.calls)
+                return result
+
+            with self.subTest(first=first, repeated=repeated):
+                self.calls = 0
+                count = 5 if repeated == 30 else 1
+                code, report = self.invoke("--out", "-", "--n", str(count), responder=reply)
+                self.assertEqual(code, 2)
+                self.assertIn("invalid_response_id", report["issues"])
+                self.assertEqual(report["summary"]["probes_failed"], 1)
+                self.assertEqual(report["summary"]["probes_verified"], count - 1)
+
+    def test_malformed_or_intermittent_response_id(self):
+        for value in ("", " spaced", "a\nb", True, 17, [], {}, None):
+            def reply(url, body, *args):
+                result = self.reply(url, body, *args)
+                if body is not None:
+                    result["id"] = value
+                return result
+
+            self.calls = 0
+            self.assertEqual(self.invoke("--out", "-", responder=reply)[0], 2)
+            self.assertEqual(self.calls, 1)
+        for missing in (1, 6):
+            def sometimes(url, body, *args):
+                result = self.reply(url, body, *args)
+                if body is not None and self.calls != missing:
+                    result["id"] = self.secret + str(self.calls)
+                return result
+
+            self.calls = 0
+            self.assertEqual(self.invoke("--out", "-", responder=sometimes)[0], 2)
+            self.assertEqual(self.calls, max(2, missing))
+
+    def test_response_ids_are_local_to_each_endpoint_and_run(self):
+        # Both servers count from one, returning identical text throughout.
+        def reply(url, body, *args):
+            result = self.reply(url, body, *args)
+            if body is not None and (self.calls <= 4 or not omit_cold):
+                result["id"] = self.secret + str(self.calls if self.calls <= 4 else self.calls - 4)
+            return result
+
+        for omit_cold in (False, True):
+            for cold, expected in (("https://other", 0), ("https://private-marker:444", 0),
+                                   ("https://private-marker:443/", 2)):
+                self.calls = 0
+                code, report = self.invoke("--mode", "two-servers", "--nocache-url", cold,
+                                           "--out", "-", responder=reply)
+                self.assertEqual(code, expected)
+                self.assertEqual("invalid_response_id" in report["issues"], expected == 2)
 
     def test_failures_take_precedence(self):
         def fail_after_one(*args):

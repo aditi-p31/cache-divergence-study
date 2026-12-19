@@ -1,7 +1,11 @@
 # CacheCheck changes
 
-## Unreleased
+## 0.5.1
 
+- Check for repeated response IDs during server probes and numeric collection. Identical text with new IDs is allowed. Servers that omit IDs throughout remain supported. Verify fresh execution independently and recapture both builds after upgrading.
+- Check for audio and reasoning output on every request in the plain numeric collector, including both one-token primes. Recollect both runs to apply these checks.
+- Reject contradictory workload settings before a live probe starts. The single-run evaluator also rejects conflicting question counts, plan digests and minimum exposure percentages. Equal values remain valid.
+- Supply both `--baseline-manifest-sha256` and `--candidate-manifest-sha256` to `llm-cachecheck-compare` to catch reversed runs or a different run with the same public summary. Use digests of the complete private files recorded separately at collection time. Calls without either option retain their existing behavior.
 - Reject failed or partial replies, explicit input truncation and inconsistent completion token details before counting live probes or comparing saved chat exports. Recapture both builds after upgrading to apply the new checks.
 - Check cache counters on saved chat or text completions with `llm-cachecheck-chat telemetry`. The command reports measurement availability only. Use `compare` for two controlled, pregraded chat exports, `convert` for a private paired CSV, or `demo` for an offline example.
 - Supply both `--baseline-sha256` and `--candidate-sha256` to verify the exact input files for either a CSV or a chat comparison. Existing CSV jobs without these options retain their original behavior for a single value of each setting.

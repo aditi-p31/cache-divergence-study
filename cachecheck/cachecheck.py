@@ -63,10 +63,11 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import nullcontext
 
-__version__ = "0.5.1.dev2"
+__version__ = "0.5.1"
 MANIFEST_VERSION = 2
 
 CITATION = (
@@ -157,6 +158,45 @@ class RequestError(Exception):
 
 class InvalidJSON(RequestError):
     pass
+
+
+class ResponseIDError(RequestError):
+    pass
+
+
+class ResponseIDs:
+    """Track optional completion IDs for one endpoint during one collection."""
+
+    def __init__(self):
+        self.reported = None
+        self.seen = set()
+
+    def check(self, response):
+        present = "id" in response
+        if self.reported is None:
+            self.reported = present
+        elif self.reported != present:
+            raise ResponseIDError("response ID reporting changed")
+        if not present:
+            return
+        value = response["id"]
+        if not (isinstance(value, str) and value and value.isprintable() and value.strip() == value):
+            raise ResponseIDError("invalid response ID")
+        # Keep only fixed-size in-memory keys. Equal answer text is expected.
+        key = hashlib.sha256(value.encode("utf-8")).digest()
+        if key in self.seen:
+            raise ResponseIDError("repeated response ID")
+        self.seen.add(key)
+
+
+def _endpoint(url):
+    # Two separate servers can have independent ID counters. Group equivalent
+    # URL spellings without DNS lookups or inferences about backend routing.
+    parts = urllib.parse.urlsplit(url.rstrip("/"))
+    port = parts.port
+    if port is None:
+        port = {"http": 80, "https": 443}.get(parts.scheme)
+    return parts.scheme, parts.hostname, port, parts.path
 
 
 class ProbeFileError(Exception):
@@ -376,6 +416,7 @@ def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
     data = http_json(url.rstrip("/") + "/v1/chat/completions", body,
                      args.api_key, args.timeout)
     choice = text_choice(data)
+    args.response_ids.setdefault(_endpoint(url), ResponseIDs()).check(data)
     msg = choice["message"]
     # Compare reported identities across all requests, including both servers.
     # The requested model may be an alias. Optional fields must stay absent
@@ -754,12 +795,14 @@ def run_shared(args, probes):
     nonce = binascii.hexlify(os.urandom(4)).decode()
     failed = valid = diverged = unknown = reuse = truncated = 0
     inconsistent = False
+    invalid_response_id = False
     for i, probe in enumerate(probes, 1):
         try:
             r = run_probe(probe, i, args, nonce)
-        except RequestError:
+        except RequestError as exc:
             # Error bodies can echo conversation text, identifiers and URLs.
             failed += 1
+            invalid_response_id |= isinstance(exc, ResponseIDError)
             if private:
                 manifest["probe_results"].append("failed")
             continue
@@ -780,6 +823,8 @@ def run_shared(args, probes):
     issues = []
     if failed:
         issues.append("request_failed")
+    if invalid_response_id:
+        issues.append("invalid_response_id")
     if args.serving_identity_changed:
         issues.append("serving_identity_changed")
     if inconsistent:
@@ -838,6 +883,15 @@ class ShareParser(argparse.ArgumentParser):
         self.exit(2, "Invalid arguments or probe file. Check --help.\n")
 
 
+class _ProbeValue(argparse.Action):
+    """A later argument must not silently replace the planned workload."""
+    def __call__(self, parser, namespace, values, option_string=None):
+        previous = getattr(namespace, self.dest, None)
+        if previous is not None and previous != values:
+            raise argparse.ArgumentError(self, "conflicting values")
+        setattr(namespace, self.dest, values)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     # Select safe diagnostics before parsing, including argparse abbreviations.
@@ -870,10 +924,10 @@ def run_cli(argv, parser):
                     help="two-servers mode: same model, prefix caching off")
     ap.add_argument("--model", default=None,
                     help="model name to send (needed by vLLM and SGLang)")
-    ap.add_argument("--probes", metavar="FILE", default=None,
+    ap.add_argument("--probes", metavar="FILE", action=_ProbeValue,
                     help="your own two-turn conversations, as JSON Lines, "
                          "in place of the %d built-in ones" % len(PROBES))
-    ap.add_argument("--n", type=int, default=None,
+    ap.add_argument("--n", type=int, action=_ProbeValue,
                     help="number of probes to run (default: all)")
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--seed", type=int, default=42)
@@ -903,6 +957,7 @@ def run_cli(argv, parser):
                     "--share-only --out - for stdout only")
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
+    args.response_ids = {}
     args.serving_identity = {}
     args.serving_identity_changed = False
     if args.model is not None and not args.model.strip():
