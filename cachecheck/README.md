@@ -37,7 +37,9 @@ Both demos run offline without model weights.
 
 The commands in this section require the **source preview**. In a fresh
 virtual environment, install it with `python3 -m pip install ./cachecheck`
-from the repository root. The published 0.5.0 wheel predates this command.
+from the repository root. Check that `llm-cachecheck-chat --version` prints
+`0.5.1.dev2`. Some 0.5.1.dev1 builds lack the response checks.
+The published 0.5.0 wheel predates this command.
 
 ```sh
 llm-cachecheck-chat demo --keep example
