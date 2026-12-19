@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reject failed or partial replies, explicit input truncation and inconsistent completion token details before counting live probes or comparing saved chat exports. Recapture both builds after upgrading to apply the new checks.
 - Check cache counters on saved chat or text completions with `llm-cachecheck-chat telemetry`. The command reports measurement availability only. Use `compare` for two controlled, pregraded chat exports, `convert` for a private paired CSV, or `demo` for an offline example.
 - Supply both `--baseline-sha256` and `--candidate-sha256` to verify the exact input files for either a CSV or a chat comparison. Existing CSV jobs without these options retain their original behavior for a single value of each setting.
 - Reject conflicting policy options on the score gate. New JUnit files are private to their owner on POSIX. Installation checks cover the chat example and both package formats.

@@ -890,6 +890,44 @@ class ShareOnlyTests(unittest.TestCase):
             self.assertIn("request_failed", report["issues"])
             self.assertEqual(report["summary"]["probes_verified"], 0)
 
+    def test_incomplete_replies_are_not_valid_probes(self):
+        for level, changes in (
+                ("root", {"status": "failed"}), ("root", {"object": "chat.completion.chunk"}),
+                ("root", {"input_truncated": True}), ("choice", {"status": "incomplete"}),
+                ("message", {"incomplete_details": {"reason": self.secret}}),
+                ("message", {"status": "failed"}), ("message", {"audio": {}}),
+                ("usage", {"prompt_tokens_details": {"audio_tokens": 1, "cached_tokens": 99}}),
+                ("usage", {"completion_tokens_details": {"reasoning_tokens": C1 + 1}}),
+                ("usage", {"completion_tokens_details": {"audio_tokens": 1}}),
+                ("usage", {"completion_tokens_details": {"accepted_prediction_tokens": False}})):
+            def bad(*args):
+                response = self.reply(*args)
+                if self.calls == 2:
+                    choice = response["choices"][0]
+                    parts = dict(root=response, choice=choice, message=choice["message"],
+                                 usage=response["usage"])
+                    parts[level].update(changes)
+                return response
+            with self.subTest(level=level, changes=changes):
+                self.calls = 0
+                code, report = self.invoke("--out", "-", responder=bad)
+                self.assertEqual(code, 2)
+                self.assertIn("request_failed", report["issues"])
+                self.assertEqual(report["summary"]["probes_verified"], 0)
+
+    def test_optional_metadata_and_reasoning_in_text_probes(self):
+        def valid(*args):
+            response = self.reply(*args)
+            if "choices" in response:
+                response.update(object="chat.completion", status="completed",
+                                input_truncated=False, incomplete_details=None)
+                response["usage"]["completion_tokens_details"] = {
+                    "reasoning_tokens": 2, "audio_tokens": 0, "accepted_prediction_tokens": None}
+            return response
+        code, report = self.invoke("--out", "-", responder=valid)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["summary"]["probes_verified"], 1)
+
     def test_same_text_across_paths_can_have_different_tokenizations(self):
         def different_lengths(*args):
             response = self.reply(*args)

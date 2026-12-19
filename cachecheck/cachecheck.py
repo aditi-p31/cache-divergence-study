@@ -304,6 +304,33 @@ def http_json(url, body=None, api_key=None, timeout=300):
         raise RequestError(str(exc))
 
 
+def check_completion(*parts):
+    """Reject partial replies before selecting the text for a probe or saved record."""
+    for part in parts:
+        if (part.get("status", "completed") != "completed"
+                or part.get("incomplete_details") is not None or part.get("delta") is not None
+                or part.get("error") is not None or part.get("object") == "chat.completion.chunk"
+                or (part.get("input_truncated") is not None and part["input_truncated"] is not False)):
+            raise RequestError("incomplete response")
+
+
+def check_completion_counts(usage):
+    """Bound each known count separately because token categories can overlap."""
+    details = usage.get("completion_tokens_details")
+    if details is None:
+        return
+    if not isinstance(details, dict):
+        raise RequestError("invalid completion token details")
+    limit = token_count(usage.get("completion_tokens"))
+    for key in ("reasoning_tokens", "audio_tokens", "accepted_prediction_tokens",
+                "rejected_prediction_tokens"):
+        count = details.get(key)
+        if count is None:
+            continue
+        if token_count(count) is None or (limit is not None and count > limit):
+            raise RequestError("inconsistent completion token details")
+
+
 def text_choice(data):
     """Validate an OpenAI-style completion before comparing or scoring text."""
     if not (isinstance(data, dict) and isinstance(data.get("choices"), list)
@@ -313,9 +340,9 @@ def text_choice(data):
     if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
         raise RequestError("expected a complete message")
     msg = choice["message"]
-    if (any(part.get("error") is not None for part in (data, choice, msg))
+    check_completion(data, choice, msg)
+    if (data.get("object", "chat.completion") != "chat.completion"
             or msg.get("role", "assistant") != "assistant"
-            or choice.get("delta") is not None
             or type(choice.get("index", 0)) is not int or choice.get("index", 0) != 0
             or any(msg.get(k) for k in ("tool_calls", "function_call", "refusal"))):
         raise RequestError("expected a single successful assistant response")
@@ -326,6 +353,8 @@ def text_choice(data):
             and msg["reasoning"] != msg["reasoning_content"]):
         raise RequestError("conflicting reasoning fields")
     usage = data.get("usage")
+    if isinstance(usage, dict):
+        check_completion_counts(usage)
     if isinstance(usage, dict) and "total_tokens" in usage:
         counts = [token_count(usage.get(k)) for k in
                   ("prompt_tokens", "completion_tokens", "total_tokens")]
@@ -362,6 +391,14 @@ def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
     usage = data.get("usage")
     if not isinstance(usage, dict):
         usage = {}
+    # Probes allow reasoning text but never request audio input or output.
+    for field in ("prompt_tokens_details", "completion_tokens_details"):
+        details = usage.get(field)
+        if isinstance(details, dict) and details.get("audio_tokens") is not None:
+            if token_count(details["audio_tokens"]) != 0:
+                raise RequestError("unexpected audio count for a text probe")
+    if msg.get("audio") is not None:
+        raise RequestError("unexpected audio output for a text probe")
     return {
         "content": content,
         "reasoning": reasoning,

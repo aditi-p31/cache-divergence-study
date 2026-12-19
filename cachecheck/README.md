@@ -83,6 +83,9 @@ second answer on two paths:
 Each path runs twice. With the default hit check, a probe counts as valid
 only when all of these hold:
 
+- each reply is a complete text response, with `completed` status when
+  supplied. Streaming fragments, incomplete requests, truncated input,
+  audio and inconsistent completion subcounts invalidate that probe
 - each path repeats its own answer, reasoning and finish reason
 - the reported model and fingerprint stay consistent when supplied
 - required counts are present, the first turn starts cold, and matching
@@ -370,6 +373,13 @@ makes that run inconclusive. Servers that always omit these fields can
 still be compared. Independently check the weights and deployment identity.
 
 ## Compare two builds
+
+**After upgrading CacheCheck**, capture fresh reports and private manifests
+for both builds with the same pinned installation. The comparison checks
+the version and source digest of each capture against the other. Two old
+runs can still compare successfully because the summaries omit the original
+responses. A version or source mismatch returns exit 2 (`tool_mismatch`),
+even with `--allow-engine-change`.
 
 Run the command above twice with fresh report and manifest filenames.
 For example, save the second pair as `candidate.json` and

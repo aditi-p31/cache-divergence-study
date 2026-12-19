@@ -182,6 +182,85 @@ class RecordedChatCLI(unittest.TestCase):
             items[0]["response"]["usage"]["prompt_tokens_details"]["cached_tokens"] = bad
             self.telemetry(items, 2)
 
+    def test_prompt_audio_must_match_the_request(self):
+        items = rows(self.plan, "next", BOTH)
+        details = items[0]["response"]["usage"]["prompt_tokens_details"]
+        for count in (None, 0):
+            details["audio_tokens"] = count
+            self.check(0, second=items)
+            self.telemetry(items, 0)
+        # A plausible count is useful for telemetry without a request, but
+        # cannot be reconciled with the reviewed text-only chat request.
+        details["audio_tokens"] = 1
+        self.telemetry(items, 0)
+        self.assertEqual(self.check(2, second=items)["reasons"], ["non_text_prompt"])
+        for count in (41, -1, False, "0", 0.5):
+            with self.subTest(count=count):
+                details["audio_tokens"] = count
+                self.check(2, second=items)
+                self.telemetry(items, 2)
+
+    def test_optional_completion_count_without_total(self):
+        items = rows(self.plan, "next", BOTH)
+        response = items[0]["response"]
+        usage = response["usage"]
+        del usage["completion_tokens"]
+        self.telemetry(items, 0)
+        for value in (None, 0, 5):
+            usage["completion_tokens"] = value
+            self.telemetry(items, 0)
+        for value in (-1, False, 0.5, "1"):
+            usage["completion_tokens"] = value
+            self.telemetry(items, 2)
+        usage["completion_tokens"] = 5
+        message = response["choices"][0]["message"]
+        del message["content"]
+        self.telemetry(items, 2)
+        message["content"] = None
+        message["reasoning_content"] = CANARY
+        self.telemetry(items, 0)
+        self.check(2, second=items)
+
+    def test_incomplete_metadata_blocks_both_paths(self):
+        for level, edits in (
+                ("response", {"incomplete_details": {}}), ("response", {"delta": {}}),
+                ("response", {"input_truncated": True}), ("choice", {"status": "failed"}),
+                ("choice", {"incomplete_details": {"reason": CANARY}}),
+                ("message", {"status": "incomplete"}), ("message", {"delta": {}}),
+                ("message", {"incomplete_details": {"reason": CANARY}})):
+            with self.subTest(level=level, edits=edits):
+                items = rows(self.plan, "next", BOTH)
+                response = items[0]["response"]
+                choice = response["choices"][0]
+                parts = dict(response=response, choice=choice, message=choice["message"])
+                parts[level].update(edits)
+                self.check(2, second=items)
+                self.telemetry(items, 2)
+        items = rows(self.plan, "service", BOTH)
+        items[0]["response"].update(object="text_completion", choices=[
+            {"text": CANARY, "finish_reason": "stop", "status": "failed"}])
+        self.telemetry(items, 2)
+
+    def test_count_bounds_and_completed_metadata(self):
+        items = rows(self.plan, "next", BOTH)
+        response = items[0]["response"]
+        response.update(incomplete_details=None, input_truncated=False, delta=None)
+        response["choices"][0].update(status="completed", incomplete_details=None)
+        usage = response["usage"]
+        usage["completion_tokens_details"] = dict(accepted_prediction_tokens=5,
+                                                   rejected_prediction_tokens=None)
+        self.check(0, second=items)
+        self.telemetry(items, 0)
+        for field, bad in (("accepted_prediction_tokens", 6), ("rejected_prediction_tokens", -1),
+                           ("accepted_prediction_tokens", True), ("rejected_prediction_tokens", 1.5)):
+            with self.subTest(field=field, bad=bad):
+                usage["completion_tokens_details"] = {field: bad}
+                self.check(2, second=items)
+                self.telemetry(items, 2)
+        usage["completion_tokens_details"] = {"reasoning_tokens": 2, "audio_tokens": 1}
+        self.telemetry(items, 0)
+        self.check(2, second=items)
+
     def test_export_digests_stop_substitutions_that_erase_a_loss(self):
         old = rows(self.plan, "base", SPLIT)
         new = rows(self.plan, "next", SWAPPED)

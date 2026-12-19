@@ -97,9 +97,7 @@ def observation(item, response, correct, identities, seen):
     require(type(response) is dict and label(response.get("id")), "missing_response_id")
     require(response["id"] not in seen, "duplicate_response_id")
     seen.add(response["id"])
-    require(response.get("object", "chat.completion") == "chat.completion"
-            and response.get("status", "completed") == "completed"
-            and not response.get("incomplete_details"), "incomplete_chat_response")
+    require(response.get("object", "chat.completion") == "chat.completion", "incomplete_chat_response")
     require(response.get("model") == model, "unexpected_reported_model")
     fp = response.get("system_fingerprint")
     require(fp is None or label(fp), "invalid_fingerprint")
@@ -116,19 +114,23 @@ def observation(item, response, correct, identities, seen):
     n, k = usage.get("prompt_tokens"), usage.get("completion_tokens")
     require(type(k) is int and 1 <= k <= limit, "invalid_completion_tokens")
     require(n is None or type(n) is int and n > 0, "invalid_prompt_tokens")
-    extra = usage.get("completion_tokens_details")
-    require(extra is None or type(extra) is dict, "invalid_completion_details")
-    for key in ("reasoning_tokens", "audio_tokens"):
-        count = (extra or {}).get(key)
-        require(count is None or (type(count) is int and count == 0), "non_text_completion")
-    cached = cache_count(response, usage, n)
+    extra = usage.get("completion_tokens_details") or {}
+    require(not extra.get("audio_tokens") and not extra.get("reasoning_tokens"), "non_text_completion")
+    cached = cache_count(response, usage, n, text_only=True)
     return ev.observation(prompt, n, cached, sha(msg["content"]), choice.get("finish_reason"), correct)
 
 
-def cache_count(response, usage, n):
+def cache_count(response, usage, n, *, text_only=False):
     details, times = usage.get("prompt_tokens_details"), response.get("timings")
     require((details is None or type(details) is dict) and
             (times is None or type(times) is dict), "invalid_telemetry")
+    audio = (details or {}).get("audio_tokens")
+    if audio is not None:
+        require(type(audio) is int and audio >= 0 and (n is None or audio <= n),
+                "invalid_prompt_audio_tokens")
+        # A paired build must match its approved plain-text requests. Telemetry
+        # alone has no request contract and can inspect multimodal recordings.
+        require(not text_only or audio == 0, "non_text_prompt")
     counters = [(details or {}).get("cached_tokens"), (times or {}).get("cache_n")]
     measured = [v for v in counters if v is not None]
     require(all(type(v) is int and v >= 0 and (n is None or v <= n) for v in measured)
@@ -149,23 +151,26 @@ def telemetry(path, expected):
         seen.add(r["id"])
         choices = r.get("choices")
         require(r.get("object", "chat.completion") in ("chat.completion", "text_completion")
-                and r.get("error") is None and r.get("status", "completed") == "completed"
-                and not r.get("incomplete_details") and isinstance(choices, list) and len(choices) == 1
-                and isinstance(choices[0], dict) and choices[0].get("error") is None
-                and choices[0].get("delta") is None
+                and isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict)
                 and choices[0].get("finish_reason") in ("stop", "length", "max_tokens"),
                 "incomplete_response")
         if r.get("object") == "text_completion":
+            cc.check_completion(r, choices[0])
             require(isinstance(choices[0].get("text"), str), "expected_completion_text")
         else:
-            cc.text_choice(r)
+            msg = cc.text_choice(r)["message"]
+            require(isinstance(msg.get("content"), str) or msg.get("reasoning")
+                    or msg.get("reasoning_content") or msg.get("audio"), "missing_chat_output")
         usage = r.get("usage")
         require(usage is None or isinstance(usage, dict), "expected_usage")
         usage = usage or {}
         n = usage.get("prompt_tokens")
         require(n is None or type(n) is int and n > 0, "invalid_prompt_tokens")
+        k = cc.token_count(usage.get("completion_tokens"))
+        require(usage.get("completion_tokens") is None or k is not None, "invalid_completion_tokens")
+        if r.get("object") == "text_completion":
+            cc.check_completion_counts(usage)
         if "total_tokens" in usage:
-            k = cc.token_count(usage.get("completion_tokens"))
             total = cc.token_count(usage["total_tokens"])
             require(n is not None and k is not None and total == n + k, "invalid_token_total")
         cached = cache_count(r, usage, n)
