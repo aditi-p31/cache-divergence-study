@@ -3,9 +3,11 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 import evaluation as ev
@@ -113,6 +115,98 @@ class ScoreGateTests(unittest.TestCase):
     def test_floor_requires_complete_evidence(self):
         self.new.pop()
         self.assertIn("candidate_coverage_mismatch", self.check(3, 2)["reasons"])
+
+    def test_composed_cli_cannot_override_a_release_policy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            a, b, xml = [Path(folder) / x for x in ("old.csv", "new.csv", "gate.xml")]
+            ev.write_csv(a, self.old)
+            ev.write_csv(b, self.old)
+
+            def invoke(*options):
+                with redirect_stdout(io.StringIO()) as out:
+                    code = gate.main([str(a), str(b), *options])
+                self.assertNotIn(folder, out.getvalue())
+                self.assertNotIn(self.plan, out.getvalue())
+                self.assertNotIn(h("other-plan"), out.getvalue())
+                return code, json.loads(out.getvalue())
+
+            # One of two warm answers passes. An appended option must not
+            # silently relax the shared CI minimum or replace the frozen plan.
+            shared = ["--expected", "2", "--plan-sha256", self.plan, "--min-correct", "2"]
+            self.assertEqual(invoke(*shared)[0], 1)
+            for override, reason in [
+                (["--min-correct=1"], "conflicting_min_correct"),
+                (["--expected", "1"], "conflicting_expected"),
+                (["--plan-sha256=" + h("other-plan")], "conflicting_plan_sha256"),
+            ]:
+                for order, options in enumerate((shared + override, override + shared)):
+                    with self.subTest(reason=reason, order=order):
+                        code, result = invoke("--junit", str(xml), *options)
+                        self.assertEqual(code, 2)
+                        self.assertEqual(result["status"], "invalid_input")
+                        self.assertEqual(result["reasons"], [reason])
+                        self.assertFalse(xml.exists())
+
+            matching = ["--min-correct=2", "--expected=2", "--plan-sha256=" + self.plan]
+            self.assertEqual(invoke(*shared, *matching), invoke(*shared))
+
+    def test_export_pins_reject_clean_substitutions_and_keep_regressions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            a, b = [Path(folder) / name for name in ("baseline.csv", "candidate.csv")]
+            ev.write_csv(a, self.old)
+            ev.write_csv(b, self.new)
+            first, second = a.read_bytes(), b.read_bytes()
+            x, y = (hashlib.sha256(raw).hexdigest() for raw in (first, second))
+            pins = ["--baseline-sha256", x, "--candidate-sha256", y]
+
+            def check(code, *extra):
+                xml = Path(folder) / "check.xml"
+                with redirect_stdout(io.StringIO()) as out:
+                    actual = gate.main([str(a), str(b), "--expected", "2", "--plan-sha256",
+                                        self.plan, "--junit", str(xml), *extra])
+                self.assertEqual(actual, code)
+                report = json.loads(out.getvalue())
+                self.assertEqual(report["exit_code"], actual)
+                for private in (folder, self.plan, x, y):
+                    self.assertNotIn(private, out.getvalue())
+                if xml.exists():
+                    self.assertEqual(json.loads(ET.parse(xml).findtext("testcase/system-out")), report)
+                    if os.name == "posix":
+                        self.assertFalse(xml.stat().st_mode & 0o077)
+                    xml.unlink()
+                return report
+
+            self.assertEqual(check(1), check(1, *pins))
+            self.assertEqual(check(1, *pins, *pins), check(1, *pins))
+            for missing in (pins[:2], pins[2:]):
+                self.assertEqual(check(2, *missing)["reasons"], ["missing_export_digest"])
+            for key in ("baseline", "candidate"):
+                reason = "conflicting_" + key + "_sha256"
+                self.assertEqual(check(2, *pins, "--" + key + "-sha256=" + h("other"))["reasons"], [reason])
+            for path, replacement, reason in [(a, second, "baseline_file_changed"),
+                                              (b, first, "candidate_file_changed")]:
+                path.write_bytes(replacement)
+                check(0)
+                self.assertEqual(check(2, *pins)["reasons"], [reason])
+                a.write_bytes(first)
+                b.write_bytes(second)
+            b.write_bytes(first)
+            check(0, *pins[:3], x)
+
+    def test_pinned_csv_reads_verified_bytes_once_including_bom_and_newlines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "candidate.csv"
+            ev.write_csv(path, self.new)
+            original = path.read_bytes()
+            raw = b"\xef\xbb\xbf" + original.replace(b"\r\n", b"\n")
+            pin = hashlib.sha256(raw).hexdigest()
+            # The file on disk has changed by the time parsing begins.
+            path.write_bytes(b"changed after reading")
+            with patch.object(Path, "read_bytes", return_value=raw) as read:
+                self.assertEqual(list(gate._input_rows(path, pin, "candidate")), self.new)
+                read.assert_called_once_with()
+            with self.assertRaisesRegex(ev.InvalidInput, "candidate_file_changed"):
+                list(gate._input_rows(path, pin, "candidate"))
 
     def test_cli_floor_and_junit(self):
         with tempfile.TemporaryDirectory() as folder:

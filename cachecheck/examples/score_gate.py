@@ -2,7 +2,10 @@
 import argparse
 from collections import Counter
 import csv
+import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import sys
 from xml.etree import ElementTree as ET
@@ -116,7 +119,7 @@ def write_junit(path, report):
         ET.SubElement(check, "failure" if code == 1 else "error",
                       message=report["status"])
     ET.SubElement(check, "system-out").text = json.dumps(report, sort_keys=True)
-    with open(path, "xb") as stream:
+    with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
         ET.ElementTree(suite).write(stream, encoding="utf-8", xml_declaration=True)
 
 
@@ -125,22 +128,53 @@ class Parser(argparse.ArgumentParser):
         raise ev.InvalidInput("invalid_arguments")
 
 
+class PolicyValue(argparse.Action):
+    """Composed CI arguments must agree on the release policy."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        previous = getattr(namespace, self.dest, None)
+        if previous is not None and previous != values:
+            raise ev.InvalidInput("conflicting_" + self.dest)
+        setattr(namespace, self.dest, values)
+
+
+def _input_rows(path, expected_digest, label):
+    if expected_digest is None:
+        yield from ev.read_csv(path)
+        return
+    # Parse the same bytes that we hashed, even if a later CI step changes
+    # the file. Do not re-open the path or save an extra copy on disk.
+    if not path.is_file():
+        raise ev.InvalidInput("expected_regular_file")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_digest:
+        raise ev.InvalidInput(label + "_file_changed")
+    with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="") as stream:
+        yield from ev.read_csv_stream(stream)
+
+
 def main(argv=None):
     p = Parser(description=__doc__, allow_abbrev=False)
     p.add_argument("baseline", type=Path)
     p.add_argument("candidate", type=Path)
-    p.add_argument("--expected", type=int, required=True)
-    p.add_argument("--plan-sha256", required=True)
-    p.add_argument("--min-correct", type=int, metavar="N",
+    p.add_argument("--expected", type=int, required=True, action=PolicyValue)
+    p.add_argument("--plan-sha256", required=True, action=PolicyValue)
+    for name in ("baseline", "candidate"):
+        p.add_argument("--" + name + "-sha256", action=PolicyValue, metavar="HASH",
+                       help="trusted exact " + name + " CSV digest (supply both file digests together)")
+    p.add_argument("--min-correct", type=int, metavar="N", action=PolicyValue,
                    help="require at least N correct candidate answers on each path "
                         "(warm and cold separately, 1 to --expected)")
     p.add_argument("--junit", help="new XML file for one aggregate CI check")
     args = None
     try:
         args = p.parse_args(argv)
+        if (args.baseline_sha256 is None) != (args.candidate_sha256 is None):
+            raise ev.InvalidInput("missing_export_digest")
         if args.baseline.samefile(args.candidate):
             raise ev.InvalidInput("same_file")
-        report = compare(ev.read_csv(args.baseline), ev.read_csv(args.candidate),
+        report = compare(_input_rows(args.baseline, args.baseline_sha256, "baseline"),
+                         _input_rows(args.candidate, args.candidate_sha256, "candidate"),
                          args.expected, args.plan_sha256, min_correct=args.min_correct)
     except ev.InvalidInput as exc:
         report = result(2, "invalid_input", [str(exc)])

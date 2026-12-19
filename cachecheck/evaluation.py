@@ -85,12 +85,17 @@ def write_csv(path, rows):
 def read_csv(path):
     """Yield rows from the original paired.csv format, rejecting ragged records."""
     with Path(path).open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream, strict=True)
-        header = next(reader, [])
-        _require(sorted(header) == sorted(FIELDS), "invalid_header")
-        for values in reader:
-            _require(len(values) == len(FIELDS), "invalid_width")
-            yield dict(zip(header, values))
+        yield from read_csv_stream(stream)
+
+
+def read_csv_stream(stream):
+    """Read a paired CSV from an already opened or verified text stream."""
+    reader = csv.reader(stream, strict=True)
+    header = next(reader, [])
+    _require(sorted(header) == sorted(FIELDS), "invalid_header")
+    for values in reader:
+        _require(len(values) == len(FIELDS), "invalid_width")
+        yield dict(zip(header, values))
 
 
 def analyze(rows, expected, min_hit_percent=90, plan_sha256=None):

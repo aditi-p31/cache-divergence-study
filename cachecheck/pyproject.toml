@@ -39,6 +39,7 @@ llm-cachecheck-eval = "llm_cachecheck.evaluation:main"
 llm-cachecheck-scores = "llm_cachecheck.scores:main"
 llm-cachecheck-collect = "llm_cachecheck.collect:main"
 llm-cachecheck-score-gate = "llm_cachecheck.score_gate:main"
+llm-cachecheck-chat = "llm_cachecheck.recorded_chat:main"
 
 [tool.hatch.version]
 path = "cachecheck.py"
@@ -58,6 +59,8 @@ bypass-selection = true
 "examples/scored_pairs.py" = "llm_cachecheck/scores.py"
 "examples/llamacpp_eval.py" = "llm_cachecheck/collect.py"
 "examples/score_gate.py" = "llm_cachecheck/score_gate.py"
+"examples/recorded_chat/recorded_chat.py" = "llm_cachecheck/recorded_chat.py"
+"examples/recorded_chat/demo.py" = "llm_cachecheck/chat_demo.py"
 
 [tool.hatch.build.targets.sdist]
 include = ["cachecheck.py", "compare.py", "evaluation.py", "test_*.py",

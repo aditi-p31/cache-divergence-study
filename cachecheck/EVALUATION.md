@@ -8,6 +8,10 @@ llm-cachecheck-eval paired.csv --expected 100 --min-hit-percent 90
 
 Set the planned question count and cutoff **before** collecting responses. The default cutoff is 90% of planned questions with stable results and verified exposure. For a fully primed test, use 100. The [llama.cpp example](examples/llamacpp_eval.py) uses 100 and additionally requires nearly complete warm reuse. Older seven-column score exports lack repeats and cache counts. Summarize those with [scored_pairs.py](examples/scored_pairs.py).
 
+## Compare saved chat completions
+
+If you already grade plain chat responses, try the [offline recorded chat example](examples/recorded_chat/README.md) after installing this checkout. Run `llm-cachecheck-chat demo` for four synthetic outcomes. For saved completions, check counter availability with `telemetry` before making a paired comparison. The scorer and the two cache states are controlled by your application.
+
 ## Collect comparable observations
 
 1. Freeze the ordered question list, model and weights, build, template, decoding settings, generation limit and deterministic scorer. Record the configuration and run history privately. Hold everything except cache treatment fixed.
@@ -165,6 +169,32 @@ A failed minimum appears in `reasons` as
 or both. The floor alone does not increase `questions_to_review`.
 The equivalent source command is `python3 examples/score_gate.py` with
 the same arguments.
+
+When a shared CI script combines its options with job-specific arguments,
+keep one value for each policy setting. For example, if the script requires
+`--min-correct 90` and a job appends `--min-correct=80`, the command exits
+2 with `conflicting_min_correct` before reading either CSV or writing JUnit.
+Conflicting values of `--expected` and `--plan-sha256` also give exit 2.
+Repeating the same value is allowed.
+
+### Verify both CSV files in a release job
+
+The plan fixes the questions. The same questions can appear in a different
+build, so a mistaken file selection can still hide a failure. With this
+checkout installed, add both of the following arguments to the comparison.
+
+```sh
+--baseline-sha256 "$BASELINE_SHA256" --candidate-sha256 "$CANDIDATE_SHA256"
+```
+
+Have the trusted collector compute lowercase SHA-256 digests of the exact
+completed files, including line endings, and keep them with the intended
+build IDs in protected CI settings. Recomputing them from the files selected
+by the job would miss a substitution. A missing partner, conflicting flags
+or a mismatch returns 2. Without either digest the original behavior remains.
+The gate reads one verified CSV into memory at a time before parsing its rows.
+Independent files can have identical bytes. Confirm which systems produced
+the records and how they were graded separately.
 
 | Exit | CI meaning |
 |---|---|

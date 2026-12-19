@@ -33,6 +33,23 @@ and one recovers. Look for `warm_losses` and `warm_gains` of 1 and
 the expected failure. A real score comparison returns the policy exit code.
 Both demos run offline without model weights.
 
+### Check saved responses from your own scorer
+
+The commands in this section require the **source preview**. In a fresh
+virtual environment, install it with `python3 -m pip install ./cachecheck`
+from the repository root. The published 0.5.0 wheel predates this command.
+
+```sh
+llm-cachecheck-chat demo --keep example
+llm-cachecheck-chat telemetry example/baseline.jsonl --expected 12
+```
+
+The first command creates synthetic files in a new directory. The second
+counts six positive cache readings and six measured zeros. Check the
+[recorded chat guide](examples/recorded_chat/README.md) for the JSONL
+format, a release check that catches a loss hidden by equal totals, and
+how to protect both exports against mix-ups.
+
 | What you want to check | Command after installation | What it tells you |
 |---|---|---|
 | A known example | `llm-cachecheck-demo` | Whether the archived comparison reproduces |

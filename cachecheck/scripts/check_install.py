@@ -33,11 +33,32 @@ print(hashlib.sha256(question.encode("ascii")).hexdigest())
 """
 
 
-def check_install(artifact):
+CHAT_TESTS = ("test_conversion.py", "test_recorded_chat_cli.py")
+
+
+def chat_example(archive):
+    """Require the checked-in example and its tests in the source distribution."""
+    source = Path(__file__).resolve().parents[1] / "examples" / "recorded_chat"
+    members = {m.name.partition("/")[2]: m for m in archive if m.isfile()}
+    example = {}
+    for name in ("README.md", "demo.py", "recorded_chat.py", *CHAT_TESTS):
+        relative = "examples/recorded_chat/" + name
+        if relative not in members:
+            raise SystemExit(f"Source distribution is missing {relative}")
+        with archive.extractfile(members[relative]) as stream:
+            example[name] = stream.read()
+        if example[name] != (source / name).read_bytes():
+            raise SystemExit(f"Source distribution has a stale {relative}")
+    return example
+
+
+def check_install(artifact, example):
     print("Checking", artifact.name, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        venv.create(root / "env", with_pip=True)
+        # Match python -m venv. Some POSIX interpreters locate libpython
+        # relative to their executable and cannot run as a detached copy.
+        venv.create(root / "env", with_pip=True, symlinks=os.name == "posix")
         bin_dir = root / "env" / ("Scripts" if os.name == "nt" else "bin")
         env = os.environ.copy()
         env.pop("PYTHONPATH", None)
@@ -61,7 +82,7 @@ def check_install(artifact):
         run("python", "-I", "-c",
             "import llm_cachecheck as c, importlib.metadata as m; "
             "assert m.version('llm-cachecheck') == c.__version__")
-        for suffix in ("", "-eval", "-compare", "-scores", "-collect", "-demo", "-score-gate"):
+        for suffix in ("", "-eval", "-compare", "-scores", "-collect", "-demo", "-score-gate", "-chat"):
             name = "llm-cachecheck" + suffix
             args = [] if suffix == "-demo" else ["--help"]
             if not run(name, *args):
@@ -79,6 +100,24 @@ def check_install(artifact):
                 or report["reasons"] != ["candidate_warm_below_min_correct"]):
             raise SystemExit("Installed score gate missed a regression")
         print("  OK llm-cachecheck-score-gate detected a lost warm answer")
+        chat = json.loads(run("llm-cachecheck-chat", "demo"))
+        codes = {key: value["exit"] for key, value in chat["examples"].items()}
+        if (chat["synthetic"] is not True or chat["self_test"] != "passed"
+                or codes != {"clean": 0, "regression": 1, "invalid": 2, "incomplete": 3}):
+            raise SystemExit("Installed chat demo missed a decision")
+        print("  OK llm-cachecheck-chat demo")
+
+        # Top-level unittest discovery skips the nested example. Check its
+        # shipped scripts in isolation against each freshly installed package.
+        for name, data in example.items():
+            (root / name).write_bytes(data)
+        run("python", "-IB", "-c",
+            "from pathlib import Path; from llm_cachecheck import recorded_chat, chat_demo; "
+            "assert Path(recorded_chat.__file__).read_bytes() == Path('recorded_chat.py').read_bytes(); "
+            "assert Path(chat_demo.__file__).read_bytes() == Path('demo.py').read_bytes()")
+        for test in CHAT_TESTS:
+            run("python", "-IB", test)
+            print("  OK", test)
 
 
 def main():
@@ -90,11 +129,12 @@ def main():
         raise SystemExit("Expected exactly one sdist and one wheel in the build directory")
     with tarfile.open(sources[0]) as archive:
         files = {name.partition("/")[2] for name in archive.getnames()}
+        example = chat_example(archive)
     missing = {p.name for p in Path(__file__).resolve().parents[1].glob("test*.py")} - files
     if missing:
         raise SystemExit(f"Tests missing from the source distribution: {sorted(missing)}")
     for artifact in sources + wheels:
-        check_install(artifact)
+        check_install(artifact, example)
 
 
 if __name__ == "__main__":
