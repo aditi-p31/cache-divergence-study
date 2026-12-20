@@ -4,7 +4,7 @@ Test whether prompt caching changes LLM answers or task scores. Compare warm and
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23633820.svg)](https://doi.org/10.5281/zenodo.23633820)
 
-**[Try CacheCheck in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck)** · [Walkthrough](https://huggingface.co/spaces/aditiPatodiya/cachecheck/blob/main/GUIDE.md) · [Check your own server](cachecheck/README.md#aggregate-reports-for-ci)
+**[Try CacheCheck in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck)** · [Walkthrough](https://huggingface.co/spaces/aditiPatodiya/cachecheck/blob/main/GUIDE.md) · [Check your own server](cachecheck/README.md#aggregate-reports-for-ci) · [LLM evaluation toolkit](https://aditi-p31.github.io/llm-evaluation-toolkit/)
 
 Both releases get 9/10 with a warm cache. Which answer broke? Inspect the synthetic replies, switch to **Cold loss** and compare the control. No setup or uploads are needed.
 
