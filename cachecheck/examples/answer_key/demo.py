@@ -92,4 +92,5 @@ if __name__ == "__main__":
     print("Warm 9/10 -> 9/10. Cold 10/10 -> 10/10.")
     print("Review the update. The brush lookup broke (line 3) and the hinge lookup recovered (line 7).")
     print("The comparison returned 1. This self-test returns 0 because it reproduced that result.")
-    print("To check your own release, see README.md and run check.py.")
+    print("For score-only review, see check.py. To rehearse both trace checks, run rehearse.py.")
+    print("For a real service rollout, follow the trusted collector instructions in COLLECT.md.")

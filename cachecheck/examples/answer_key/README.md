@@ -16,6 +16,24 @@ python3 -IB demo.py
 
 The self-test checks the two counter directions, verifies the comparison and deletes its temporary report. Expect exit 0 because the example correctly held the update. Use standalone `check.py` for score-only review. Neither command verifies service traces or approves a release.
 
+## Rehearse the trusted collector
+
+Before wiring in your logs, try the [two-build collector](COLLECT.md#require-both-trace-checks-in-one-job) offline. Run this from the same directory. It needs no install and accepts no inputs.
+
+~~~sh
+python3 -IB rehearse.py
+~~~
+
+Each job calls `compare_traced` in a fresh process with 40 invented service records per build. The rehearsal checks the process exit, JSON result and private JUnit report, then removes its temporary files.
+
+| Synthetic job | What changes | Exit | `both_traces_checked` | JUnit |
+|---|---|---:|---|---|
+| fixed | Both warm brush replies now give the correct bin | 0 | true | pass |
+| original | A warm loss offsets a warm gain | 1 | true | failure |
+| conflict | Same files as fixed, but the service reports a cache hit on a cold attempt | 2 | absent | absent |
+
+The conflict shows why passing scores alone cannot clear a release. The original job shows why verified traces alone cannot clear it either. **The rehearsal exits 0 only when all three outcomes match.** Never use its exit status as a deployment check.
+
 ## Review scores and inspect the report
 
 For your own inputs install the matching package in a clean, trusted environment. The source trial does not install it for you.

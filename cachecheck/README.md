@@ -4,6 +4,8 @@
 Measure one server, compare builds or check repeated task scores.
 Python 3.8+, standard library only. [Changes in 0.5.1](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CHANGELOG.md)
 
+[Try five synthetic comparisons in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck) · [Rehearse a two-build release check from source](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck/examples/answer_key)
+
 [Inspect and vLLM GPU pilot](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck-inspect-gsm8k) · Two ways of requesting cache off produced three repeatable grade changes on 100 GSM8K questions. The redacted table and checker run offline.
 
 ## Try it without a server

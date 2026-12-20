@@ -99,6 +99,8 @@ Call `check_queued_build` with the same arguments as `check_build`. Creating the
 
 ### Require both trace checks in one job
 
+Start with the [offline rehearsal](README.md#rehearse-the-trusted-collector). Run `python3 -IB rehearse.py` here to see a pass, a score regression and a failed cold control. Inspect the `compare_traced` call in [rehearse.py](rehearse.py) for a complete example. Its generated records and corrected replies exist only for the exercise. In your collector use independent runner and service records and the original protected exports.
+
 A completed score alone does not tell you which files the collector checked. For a release using service records, call `compare_traced` in your trusted collector **instead of** running two separate checks and a standalone scoring process. This function checks the same private copies that the job scores. It returns before scoring on a trace failure. The original CLI and `check.py` commands remain available for score-only work.
 
 Run one job per process with a private working directory and `umask 077`. Use the matching 0.5.1 installation and keep the reviewed `check.py` and `verify_traces.py` together beside the trusted collector. Keep the collector and its imports outside the incoming data directory. Disable command tracing and keep both output streams private until inspected.
@@ -144,7 +146,7 @@ A pass requires the current process exit 0, one JSON result with `exit_code` 0 a
 
 This checks the joined identities and observations you supply. It cannot detect discarded service records upstream, an incorrect claim repeated in both sources, or a mislabeled machine. Independently check log completeness, response provenance, cache isolation and any externally supplied grades.
 
-To rehearse the combined job with the installed package, run `python -IB test_job.py -k collector` here. The three tests cover both answer formats, a changed delivery, missing evidence and failures at the end of a stream. A passing self-test does not authorize a release.
+After installing `llm-cachecheck==0.5.1`, run `python -IB test_job.py -k collector` here for additional tests of both answer formats, a changed delivery, missing evidence and failures at the end of a stream. A passing self-test does not authorize a release.
 
 ## Record both builds
 

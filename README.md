@@ -1,6 +1,12 @@
-# Cache divergence study: harness, data, and analysis
+# CacheCheck and the cache divergence study
+
+Test whether prompt caching changes LLM answers or task scores. Compare warm and cold requests, find regressions before a release or reproduce the study from its raw logs.
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23633820.svg)](https://doi.org/10.5281/zenodo.23633820)
+
+**[Try CacheCheck in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck)** · [Walkthrough](https://huggingface.co/spaces/aditiPatodiya/cachecheck/blob/main/GUIDE.md) · [Check your own server](cachecheck/README.md#aggregate-reports-for-ci)
+
+Both releases get 9/10 with a warm cache. Which answer broke? Inspect the synthetic replies, switch to **Cold loss** and compare the control. No setup or uploads are needed.
 
 Artifact for the paper *Same Request, Different Answer: Quantization Amplifies
 Cache-Induced Divergence in LLM Serving*
@@ -24,6 +30,14 @@ python3 -IB cachecheck/examples/answer_key/demo.py
 ```
 
 Both builds pass 9 of 10 warm lookups. One lookup breaks and another recovers. The self-test succeeds when it detects the loss. The [exact-answer guide](cachecheck/examples/answer_key/README.md) covers score review. For a release using service records, [check both traces in the scoring job](cachecheck/examples/answer_key/COLLECT.md#require-both-trace-checks-in-one-job). Require the trusted collector to exit 0 and emit one current JSON result with `exit_code` 0 and `both_traces_checked` equal to boolean `true`. Hold on anything else.
+
+**Preparing a release check?** Rehearse the full comparison with synthetic collector records.
+
+```sh
+python3 -IB cachecheck/examples/answer_key/rehearse.py
+```
+
+The corrected answers pass. The regression produces a failed JUnit check. A conflicting cache observation stops the job before it writes a report. The rehearsal itself exits 0 when all three outcomes match. Use the [collector instructions](cachecheck/examples/answer_key/COLLECT.md) for a real deployment.
 
 Install [CacheCheck 0.5.1](https://pypi.org/project/llm-cachecheck/0.5.1/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
 
