@@ -52,6 +52,23 @@ def chat_example(archive):
     return example
 
 
+def check_answer_files(archive):
+    """Keep the worked trial and its pinned JSONL bytes together in a source build."""
+    source = Path(__file__).resolve().parents[1]
+    members = {m.name.partition("/")[2]: m for m in archive if m.isfile()}
+    for name in ("README.md", "COLLECT.md", "Decision-note.md", "check.py", "demo.py",
+                 "verify_traces.py", "test_traces.py",
+                 "test_job.py", "pair/README.md", "pair/check_pair.py", "pair/warm.json",
+                 "pair/cold.json", "example/settings.json", "example/plan.jsonl",
+                 "example/baseline.jsonl", "example/candidate.jsonl"):
+        path = "examples/answer_key/" + name
+        if path not in members:
+            raise SystemExit(f"Source distribution is missing {path}")
+        with archive.extractfile(members[path]) as stream:
+            if stream.read() != (source / path).read_bytes():
+                raise SystemExit(f"Source distribution has a stale {path}")
+
+
 def check_install(artifact, example):
     print("Checking", artifact.name, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -118,6 +135,11 @@ def check_install(artifact, example):
         for test in CHAT_TESTS:
             run("python", "-IB", test)
             print("  OK", test)
+        trial = Path(__file__).resolve().parents[1] / "examples" / "answer_key"
+        run("python", "-ISB", str(trial / "demo.py"))
+        run("python", "-IB", str(trial / "test_job.py"))
+        run("python", "-ISB", str(trial / "test_traces.py"))
+        print("  OK exact-answer demo and installed job")
 
 
 def main():
@@ -130,6 +152,7 @@ def main():
     with tarfile.open(sources[0]) as archive:
         files = {name.partition("/")[2] for name in archive.getnames()}
         example = chat_example(archive)
+        check_answer_files(archive)
     missing = {p.name for p in Path(__file__).resolve().parents[1].glob("test*.py")} - files
     if missing:
         raise SystemExit(f"Tests missing from the source distribution: {sorted(missing)}")

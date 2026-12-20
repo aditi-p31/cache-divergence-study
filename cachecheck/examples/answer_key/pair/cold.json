@@ -1,0 +1,23 @@
+{
+  "id": "example-cold",
+  "model": "local-example",
+  "object": "chat.completion",
+  "choices": [
+    {
+      "index": 0,
+      "finish_reason": "stop",
+      "message": {
+        "role": "assistant",
+        "content": "ok"
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1024,
+    "completion_tokens": 1,
+    "total_tokens": 1025,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  }
+}

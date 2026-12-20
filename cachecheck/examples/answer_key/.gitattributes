@@ -1,0 +1,2 @@
+# The sample digests cover the exact line endings in the three exports.
+example/*.jsonl text eol=lf

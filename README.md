@@ -17,6 +17,14 @@ It covers the effect, what removes it and what that costs, and how to check your
 
 ## Try CacheCheck offline
 
+**Have a checkout and Python 3.8+?** Run one example from the repository root. It needs no installation, model or network.
+
+```sh
+python3 -IB cachecheck/examples/answer_key/demo.py
+```
+
+Both builds pass 9 of 10 warm lookups. One lookup breaks and another recovers. The self-test succeeds when it detects the loss. The [exact-answer guide](cachecheck/examples/answer_key/README.md) covers score review. For a release using service records, [check both traces in the scoring job](cachecheck/examples/answer_key/COLLECT.md#require-both-trace-checks-in-one-job). Require the trusted collector to exit 0 and emit one current JSON result with `exit_code` 0 and `both_traces_checked` equal to boolean `true`. Hold on anything else.
+
 Install [CacheCheck 0.5.1](https://pypi.org/project/llm-cachecheck/0.5.1/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
 
 ```sh

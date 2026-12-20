@@ -1,0 +1,11 @@
+{
+  "cases": 10,
+  "minimum": 9,
+  "baseline_build": "release-14",
+  "candidate_build": "release-15",
+  "baseline_fingerprint": "fp-release-14",
+  "candidate_fingerprint": "fp-release-15",
+  "plan_sha256": "3ccbe18bfa2d2d6d0a023a4d6bc7afb11f68a87a7bb956e9d7abd99a8bd965b7",
+  "baseline_sha256": "f09fbdc734b259c0dea492a241956356e3e78ab85fdde778d8c4f2b020d4bc5e",
+  "candidate_sha256": "7f12cd2cdc82de9c19af0bf2c6fac6a0e489df330e0589a44c7cd7d747c96f7e"
+}
