@@ -267,6 +267,8 @@ def parse_probe(obj, where):
                 raise ProbeFileError(
                     '%s: each message needs a "role" (%s) and a text '
                     '"content"' % (where, ", ".join(ROLES)))
+            if set(m) != {"role", "content"}:
+                raise ProbeFileError('%s: messages support only "role" and "content"' % where)
             messages.append({"role": m["role"], "content": m["content"]})
         if messages[-1]["role"] != "user":
             raise ProbeFileError('%s: the last message must have role "user"'
@@ -350,6 +352,7 @@ def check_completion(*parts):
         if (part.get("status", "completed") != "completed"
                 or part.get("incomplete_details") is not None or part.get("delta") is not None
                 or part.get("error") is not None or part.get("object") == "chat.completion.chunk"
+                or part.get("truncated", False) is not False
                 or (part.get("input_truncated") is not None and part["input_truncated"] is not False)):
             raise RequestError("incomplete response")
 
@@ -371,6 +374,26 @@ def check_completion_counts(usage):
             raise RequestError("inconsistent completion token details")
 
 
+def consistent_timings(data):
+    """Cross-check llama.cpp counters only when the cache_n convention is present."""
+    times = data.get("timings")
+    if not isinstance(times, dict) or "cache_n" not in times:
+        return True
+    cached = cached_tokens(data)
+    if cached is None:
+        # The caller's normal telemetry handling owns unknown or conflicting counts.
+        return True
+    usage = data.get("usage") or {}
+    for field, total, offset in (("prompt_n", "prompt_tokens", cached),
+                                 ("predicted_n", "completion_tokens", 0)):
+        if field in times:
+            value = token_count(times[field])
+            expected = token_count(usage.get(total))
+            if value is None or (expected is not None and value + offset != expected):
+                return False
+    return True
+
+
 def text_choice(data):
     """Validate an OpenAI-style completion before comparing or scoring text."""
     if not (isinstance(data, dict) and isinstance(data.get("choices"), list)
@@ -382,7 +405,7 @@ def text_choice(data):
     msg = choice["message"]
     check_completion(data, choice, msg)
     if (data.get("object", "chat.completion") != "chat.completion"
-            or msg.get("role", "assistant") != "assistant"
+            or choice.get("text") is not None or msg.get("role", "assistant") != "assistant"
             or type(choice.get("index", 0)) is not int or choice.get("index", 0) != 0
             or any(msg.get(k) for k in ("tool_calls", "function_call", "refusal"))):
         raise RequestError("expected a single successful assistant response")
@@ -400,6 +423,8 @@ def text_choice(data):
                   ("prompt_tokens", "completion_tokens", "total_tokens")]
         if None in counts or counts[0] + counts[1] != counts[2]:
             raise RequestError("inconsistent token total")
+    if not consistent_timings(data):
+        raise RequestError("inconsistent timings")
     return choice
 
 

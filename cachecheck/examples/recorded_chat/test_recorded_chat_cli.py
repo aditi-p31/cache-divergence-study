@@ -163,6 +163,8 @@ class RecordedChatCLI(unittest.TestCase):
             r["choices"] = [{"text": CANARY, "finish_reason": "length"}]
             r["timings"] = {"cache_n": r["usage"].pop("prompt_tokens_details")["cached_tokens"]}
         self.assertEqual(self.telemetry(items, 0), result)
+        items[0]["response"]["timings"]["prompt_n"] = 999
+        self.telemetry(items, 2)
         del items[0]["response"]["timings"]
         del items[1]["response"]["usage"]["prompt_tokens"]
         self.assertEqual(self.telemetry(items, 3)["counts"], {"positive": 3, "zero": 3, "unknown": 2})
@@ -225,6 +227,9 @@ class RecordedChatCLI(unittest.TestCase):
         for level, edits in (
                 ("response", {"incomplete_details": {}}), ("response", {"delta": {}}),
                 ("response", {"input_truncated": True}), ("choice", {"status": "failed"}),
+                ("response", {"truncated": True}), ("choice", {"truncated": True}),
+                ("message", {"truncated": True}), ("choice", {"text": CANARY}),
+                ("response", {"timings": {"cache_n": 39, "prompt_n": 999}}),
                 ("choice", {"incomplete_details": {"reason": CANARY}}),
                 ("message", {"status": "incomplete"}), ("message", {"delta": {}}),
                 ("message", {"incomplete_details": {"reason": CANARY}})):

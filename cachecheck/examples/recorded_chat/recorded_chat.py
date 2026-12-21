@@ -156,6 +156,7 @@ def telemetry(path, expected):
                 "incomplete_response")
         if r.get("object") == "text_completion":
             cc.check_completion(r, choices[0])
+            require(cc.consistent_timings(r), "inconsistent_timings")
             require(isinstance(choices[0].get("text"), str), "expected_completion_text")
         else:
             msg = cc.text_choice(r)["message"]

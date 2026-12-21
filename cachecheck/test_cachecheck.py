@@ -431,6 +431,15 @@ class CacheCheckTests(unittest.TestCase):
                 cachecheck.main(["--base-url", srv.url, "--probes", path,
                                  "--n", "2"])
 
+    def test_probe_message_fields_cannot_silently_disappear(self):
+        for field in ("name", "reasoning", "tool_calls"):
+            history = [{"role": "user", "content": "A"},
+                       {"role": "assistant", "content": "B", field: "extra"},
+                       {"role": "user", "content": "C"}]
+            with self.subTest(field=field), self.assertRaisesRegex(
+                    cachecheck.ProbeFileError, "messages support only"):
+                cachecheck.parse_probe({"messages": history, "followup": "D"}, "probe")
+
     def test_probe_file_errors(self):
         good = '{"turn1": "A", "turn2": "B"}\n'
         bad = {
@@ -967,6 +976,10 @@ class ShareOnlyTests(unittest.TestCase):
         for level, changes in (
                 ("root", {"status": "failed"}), ("root", {"object": "chat.completion.chunk"}),
                 ("root", {"input_truncated": True}), ("choice", {"status": "incomplete"}),
+                ("root", {"truncated": True}), ("choice", {"truncated": True}),
+                ("message", {"truncated": True}), ("choice", {"text": self.secret}),
+                ("root", {"timings": {"cache_n": P1 + C1 - 1, "prompt_n": P2}}),
+                ("root", {"timings": {"cache_n": P1 + C1 - 1, "predicted_n": C1 + 1}}),
                 ("message", {"incomplete_details": {"reason": self.secret}}),
                 ("message", {"status": "failed"}), ("message", {"audio": {}}),
                 ("usage", {"prompt_tokens_details": {"audio_tokens": 1, "cached_tokens": 99}}),
@@ -988,12 +1001,25 @@ class ShareOnlyTests(unittest.TestCase):
                 self.assertIn("request_failed", report["issues"])
                 self.assertEqual(report["summary"]["probes_verified"], 0)
 
+    def test_optional_timings_do_not_imply_reuse_or_a_miss(self):
+        item = {"usage": {"prompt_tokens": 10, "completion_tokens": 1},
+                "timings": {"prompt_n": 10, "predicted_n": 1}}
+        for omitted in ({}, {"cache_n": None}):
+            item["timings"].update(omitted)
+            self.assertIsNone(cachecheck.cached_tokens(item))
+            self.assertTrue(cachecheck.consistent_timings(item))
+        item["timings"] = {"cache_n": 9, "prompt_n": 1, "predicted_n": 1}
+        self.assertTrue(cachecheck.consistent_timings(item))
+        item["timings"]["prompt_n"] = True
+        self.assertFalse(cachecheck.consistent_timings(item))
+
     def test_optional_metadata_and_reasoning_in_text_probes(self):
         def valid(*args):
             response = self.reply(*args)
             if "choices" in response:
                 response.update(object="chat.completion", status="completed",
-                                input_truncated=False, incomplete_details=None)
+                                input_truncated=False, truncated=False, incomplete_details=None)
+                response["choices"][0].update(text=None, truncated=False)
                 response["usage"]["completion_tokens_details"] = {
                     "reasoning_tokens": 2, "audio_tokens": 0, "accepted_prediction_tokens": None}
             return response

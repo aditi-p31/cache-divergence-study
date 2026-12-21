@@ -164,6 +164,19 @@ class ProducerTests(unittest.TestCase):
                     self.assertEqual(len(self.calls), which)
                     self.assertFalse(self.csv.exists())
 
+    def test_invalid_timings_block_primes_and_scored_calls(self):
+        for which in range(1, 7):
+            for key in ("prompt_n", "predicted_n"):
+                def amend(i, response):
+                    if i == which:
+                        n = response["usage"]["prompt_tokens_details"]["cached_tokens"]
+                        response["timings"] = {"cache_n": n, key: 999}
+                self.amend = amend
+                with self.subTest(which=which, key=key):
+                    self.assertEqual(self.invoke(), (2, {}))
+                    self.assertEqual(len(self.calls), which)
+                    self.assertFalse(self.csv.exists())
+
     def test_plain_text_accepts_optional_zero_and_null_counts(self):
         for value in (0, None):
             def amend(i, response):

@@ -12,10 +12,10 @@ import secrets
 
 if __package__:
     from . import (__version__, RequestError, cached_tokens, check_completion,
-                   check_completion_counts)
+                   check_completion_counts, consistent_timings)
 else:
     from cachecheck import (__version__, RequestError, cached_tokens, check_completion,
-                            check_completion_counts)
+                            check_completion_counts, consistent_timings)
 
 
 PLAN_BYTES = 8 * 1024 * 1024
@@ -303,8 +303,8 @@ def _post(endpoint, request):
 
 
 def _observe(response, body):
-    check_completion(response)
     _require(response.get("truncated", False) is False, "truncated_response")
+    check_completion(response)
     choices = response.get("choices")
     _require(response.get("object", "chat.completion") == "chat.completion"
              and isinstance(choices, list) and len(choices) == 1, "expected_single_completion")
@@ -319,12 +319,7 @@ def _observe(response, body):
     cached = cached_tokens(response)
     _counts(prompt, completion, cached, body)
     check_completion_counts(usage)
-    # llama.cpp timings count uncached prompt work separately from reuse.
-    timings = response.get("timings") or {}
-    if "cache_n" in timings:
-        for field, expected in (("prompt_n", prompt - cached), ("predicted_n", completion)):
-            if field in timings:
-                _require(_integer(timings[field], expected, expected), "inconsistent_timings")
+    _require(consistent_timings(response), "inconsistent_timings")
     total = prompt + completion
     _require(_integer(usage.get("total_tokens", total), total, total), "inconsistent_usage")
     for key in ("prompt_tokens_details", "completion_tokens_details"):
