@@ -13,8 +13,9 @@ rate. Testing a subset changes the preceding cache history.
 
 ## Start with the installed commands
 
-Install `llm-cachecheck==0.7.0` in a fresh virtual environment. The following
-commands work outside a checkout. Everything here runs offline except
+In a fresh virtual environment, run `python3 -m pip install ./cachecheck`
+from the repository root to use this checkout. The following commands work
+outside the checkout once installed. Everything here runs offline except
 `collect`. Protect this directory as you would the original requests.
 
 ```sh
@@ -51,6 +52,31 @@ The optional key is checked against every probe before a plan is written.
 ```sh
 llm-cachecheck serial validate frozen.json --plan-sha256 "$PLAN_SHA256"
 ```
+
+### Check the private job before reserving a server
+
+From the trial directory, check the version 2 plan against the actual job
+offline. The optional `--job` flag is available in this checkout. If you
+use the 0.7.0 package, only the plan check above is available.
+
+```sh
+llm-cachecheck serial validate frozen.json --job job.json --plan-sha256 "$PLAN_SHA256"
+```
+
+Require exit 0 and `job_verified: true`. This checks the requests, settings,
+probe roles, choices, order and passes against the plan. The answer file
+is separate. Use `study` with both answer options to check it.
+
+Version 2 preparation, collection and validation with `--job` require a
+distinct ordered message history for every probe. A shared prefix is fine.
+Changing only the seed, token limit, decoding defaults or object key order
+cannot turn the same chat into a control. The actual request and its digest
+retain all fields and their order. If you get `duplicate_request`, select a
+different control. If you get `plan_changed`, recover the original job or
+prepare a new trial and collect both conditions again. Without `--job`, the
+plan contains only request digests and cannot reveal equivalent histories.
+
+### Collect both conditions
 
 First [verify the counters](../../DOCTOR.md). Then start a **fresh, isolated**
 server with prefix caching enabled and verify its settings. Set the local

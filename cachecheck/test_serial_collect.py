@@ -2,7 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import doctor
 import replay
+import serial_collect
 import serial_trial as trial
 import stability as st
 import study
@@ -182,6 +183,80 @@ class InstalledWorkflow(unittest.TestCase):
         report = self.cli(2, "prepare", self.job, self.folder / "other.json")
         self.assertIn("duplicate_request", report["reasons"])
         self.post.assert_not_called()
+
+    def test_same_chat_with_other_options_cannot_serve_as_a_control(self):
+        self.setup_job("routing")
+        job = json.loads(self.job.read_bytes())
+        source = job["requests"]["a1"]
+        for override in (dict(temperature=0.0), dict(stream=False), dict(n=1), dict(stop=None),
+                         dict(top_p=1.0), dict(seed=42), dict(max_tokens=128),
+                         dict(response_format={"type": "text"})):
+            with self.subTest(override=override):
+                job["requests"]["c1"] = dict(source, **override)
+                self.job.write_bytes(replay._encode(job))
+                dest = self.folder / "other.json"
+                report = self.cli(2, "prepare", self.job, dest, "--answers", self.key)
+                self.assertIn("duplicate_request", report["reasons"])
+                self.assertFalse(dest.exists())
+        self.post.assert_not_called()
+
+    def test_old_plan_with_distinct_wire_digests_but_identical_chat(self):
+        self.setup_job("routing")
+        job = json.loads(self.job.read_bytes())
+        source = job["requests"]["a1"]
+        copy = dict(source, temperature=0.0,
+                    messages=[dict(reversed(list(source["messages"][0].items())))])
+        self.assertNotEqual(trial.digest(source), trial.digest(copy))
+        job["requests"]["c1"] = copy
+        self.job.write_bytes(replay._encode(job))
+        # The legacy workflow still accepts these two distinct wire bodies.
+        legacy, _ = serial_collect.prepare(job)
+        plan = dict(legacy, schema_version=2, trial_id="d" * 64)
+        self.plan.write_bytes(replay._encode(plan) + b"\n")
+        pin = sha256(self.plan.read_bytes()).hexdigest()
+        self.cli(0, "validate", self.plan, "--plan-sha256", pin)
+        dest = self.folder / "on.jsonl"
+        for args in (("validate", self.plan, "--job", self.job),
+                     ("collect", self.job, self.plan, "on", LOCAL, dest)):
+            report = self.cli(2, *args, "--plan-sha256", pin)
+            self.assertIn("duplicate_request", report["reasons"])
+        self.assertFalse(dest.exists())
+        self.post.assert_not_called()
+
+    def test_distinct_chat_order_and_original_wire_hash_are_preserved(self):
+        self.setup_job("routing")
+        job = json.loads(self.job.read_bytes())
+        first, second = job["requests"].values()
+        messages = first["messages"] + second["messages"]
+        first.update(messages=messages, temperature=0.0)
+        second.update(messages=messages[::-1], stream=False)
+        self.job.write_bytes(replay._encode(job))
+        self.plan = self.folder / "other.json"
+        self.pin = self.cli(0, "prepare", self.job, self.plan)["plan_sha256"]
+        rows = list(st._rows(self.collect("on")))
+        self.assertEqual([r["request_sha256"] for r in rows],
+                         [trial.digest(first), trial.digest(second)] * 3)
+        self.assertEqual([replay._encode(c[0][1]) for c in self.post.call_args_list],
+                         [replay._encode(first), replay._encode(second)] * 3)
+
+    def test_bound_python_plan_is_independent_and_rechecked_before_sending(self):
+        for edit in ("order", "choices", "control", "domains"):
+            with self.subTest(edit=edit):
+                job, _ = serial_collect._example("routing", 3)
+                plan, domains = serial_collect.prepare(job, trial_id="1" * 64)
+                before = trial._plan_digest(plan)
+                if edit == "order":
+                    job["order"].reverse()
+                elif edit == "choices":
+                    job["pairs"][0]["affected"]["labels"].reverse()
+                elif edit == "control":
+                    job["requests"]["c1"] = dict(job["requests"]["a1"], n=1)
+                else:
+                    domains.pop("c1")
+                self.assertEqual(trial._plan_digest(plan), before)
+                with self.assertRaises(st.InvalidInput):
+                    serial_collect.collect(job, plan, domains, "on", None, BytesIO())
+                self.post.assert_not_called()
 
     def test_incomplete_reply_blocks_collection(self):
         self.setup_job()

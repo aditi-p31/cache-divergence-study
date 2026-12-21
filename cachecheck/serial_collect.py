@@ -1,5 +1,6 @@
 """Private jobs for a fixed-order trial. Only collect contacts a local endpoint."""
 
+from copy import deepcopy
 from hashlib import sha256
 import json
 import os
@@ -16,7 +17,8 @@ else:
 
 
 def prepare(job, *, trial_id=None):
-    st._require(set(job) == {"schema_version", "passes", "settings", "pairs", "order", "requests"}
+    fields = {"schema_version", "passes", "settings", "pairs", "order", "requests"}
+    st._require(type(job) is dict and set(job) == fields
                 and type(job["requests"]) is dict and type(job["settings"]) is dict
                 and job["settings"] and type(job["pairs"]) is list, "invalid_job")
     st._require(type(job["schema_version"]) is int and job["schema_version"] == 1, "invalid_job")
@@ -27,9 +29,12 @@ def prepare(job, *, trial_id=None):
         trial.validate_request(body)
         models.add(body["model"])
         if trial_id is not None:
-            # Reordering object keys must not make a second control. Keep the
-            # original field order when hashing and sending the actual request.
-            signature = json.dumps(body, sort_keys=True, separators=(",", ":"))
+            # A different generation setting or explicit default cannot make
+            # the same conversation a separate control. Ignore object key
+            # order here only. Preserve the full request for hashing and I/O.
+            chat = json.dumps(body["messages"], ensure_ascii=False, sort_keys=True,
+                              separators=(",", ":"))
+            signature = body["model"], chat
             st._require(signature not in unique, "duplicate_request")
             unique.add(signature)
     st._require(len(models) == 1, "mixed_models")
@@ -48,7 +53,21 @@ def prepare(job, *, trial_id=None):
         plan.update(schema_version=2, trial_id=trial_id)
     _, domains = trial._prepare(plan)
     st._require(bodies.keys() == domains.keys(), "unplanned_requests")
+    if trial_id is not None:
+        # A caller editing its job must not also edit the frozen order or choices.
+        plan = deepcopy(plan)
     return plan, domains
+
+
+def verify_job(job, frozen):
+    """Check a private job against a plan before sending any requests."""
+    trial._prepare(frozen)
+    plan, domains = prepare(job, trial_id=frozen.get("trial_id"))
+    # The key is a separate input to prepare and study, never part of the job.
+    if "answer_map_sha256" in frozen:
+        plan["answer_map_sha256"] = frozen["answer_map_sha256"]
+    st._require(plan == frozen, "plan_changed")
+    return domains
 
 
 def parse(text, domain):
@@ -67,6 +86,14 @@ def parse(text, domain):
 
 
 def collect(job, plan, domains, arm, endpoint, output):
+    """Verify direct calls just as the CLI does before opening its output file."""
+    if plan["schema_version"] == 2:
+        st._require(verify_job(job, plan) == domains, "plan_changed")
+    return _collect(job, plan, domains, arm, endpoint, output)
+
+
+def _collect(job, plan, domains, arm, endpoint, output):
+    st._require(arm in controls.ARMS, "invalid_condition")
     count = invalid = size = 0
     metadata = {}
     if plan["schema_version"] == 2:
@@ -181,10 +208,7 @@ def run(args, *, legacy=False):
         return controls._report("prepared", 0, passes=plan["passes"], probes=len(domains), **fields)
     frozen = trial._read_plan(args.plan, args.plan_sha256)
     st._require(frozen["schema_version"] == (1 if legacy else 2), "unexpected_plan_version")
-    plan, domains = prepare(job, trial_id=frozen.get("trial_id"))
-    if "answer_map_sha256" in frozen:
-        plan["answer_map_sha256"] = frozen["answer_map_sha256"]
-    st._require(plan == frozen, "plan_changed")
+    domains = verify_job(job, frozen)
     endpoint = replay._endpoint(args.base_url)
     with _new(args.out) as out:
-        return collect(job, frozen, domains, args.arm, endpoint, out)
+        return _collect(job, frozen, domains, args.arm, endpoint, out)
