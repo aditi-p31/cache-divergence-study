@@ -8,7 +8,9 @@ Test whether prompt caching changes LLM answers or task scores. Compare warm and
 
 Both releases get 9/10 with a warm cache. Which answer broke? Inspect the synthetic replies, switch to **Cold loss** and compare the control. No setup or uploads are needed.
 
-**New in CacheCheck 0.6.0** · [Check repeated rankings or labels](cachecheck/STABILITY.md) · [Run a serial cache-on/off trial](cachecheck/examples/serial_trial/README.md) · [Test matched controls](cachecheck/CONTROLS.md) · [Replay a chat across a restart](cachecheck/REPLAY.md). The [offline examples](cachecheck/README.md#new-in-060) run without a GPU.
+**New in CacheCheck 0.7.0** · [Check cache readings](cachecheck/DOCTOR.md) · [Try support routing, search or prices](cachecheck/examples/serial_trial/README.md#start-with-the-installed-commands) · [Compare winners, shortlists, accuracy and replication](cachecheck/STUDY.md) · [Import a saved agent trace](cachecheck/REPLAY.md#import-a-recorded-session-offline). Start offline with `llm-cachecheck study demo`.
+
+**Other CacheCheck workflows** · [Check repeated rankings or labels](cachecheck/STABILITY.md) · [Run a serial cache-on/off trial](cachecheck/examples/serial_trial/README.md) · [Test matched controls](cachecheck/CONTROLS.md) · [Replay a chat across a restart](cachecheck/REPLAY.md). The [offline examples](cachecheck/README.md#new-in-060) run without a GPU.
 
 Artifact for the paper *Same Request, Different Answer: Quantization Amplifies
 Cache-Induced Divergence in LLM Serving*
@@ -41,10 +43,10 @@ python3 -IB cachecheck/examples/answer_key/rehearse.py
 
 The corrected answers pass. The regression produces a failed JUnit check. A conflicting cache observation stops the job before it writes a report. The rehearsal itself exits 0 when all three outcomes match. Use the [collector instructions](cachecheck/examples/answer_key/COLLECT.md) for a real deployment.
 
-Install [CacheCheck 0.6.0](https://pypi.org/project/llm-cachecheck/0.6.0/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
+Install [CacheCheck 0.7.0](https://pypi.org/project/llm-cachecheck/0.7.0/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.6.0
+python3 -m pip install llm-cachecheck==0.7.0
 llm-cachecheck-demo
 llm-cachecheck-demo --score-gate
 ```

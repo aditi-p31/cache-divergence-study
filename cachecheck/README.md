@@ -2,23 +2,22 @@
 
 **Does prompt caching change a model’s answers or an evaluation score?**
 Measure one server, compare builds or check repeated task scores.
-Python 3.8+, standard library only. [Changes](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.6.0/cachecheck/CHANGELOG.md)
+Python 3.8+, standard library only. [Changes](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/CHANGELOG.md)
 
 [Explore interactive examples in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck) · [Rehearse a two-build release check from source](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck/examples/answer_key)
 
 [Inspect and vLLM GPU pilot](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck-inspect-gsm8k) · Two ways of requesting cache off produced three repeatable grade changes on 100 GSM8K questions. The redacted table and checker run offline.
 
-## Development preview · 0.7.0.dev1
+## New in 0.7.0
 
 Start with the decision your application makes. A reranker can return the
 same winner while changing the two documents sent to a model. A support bot
 can always route to the same queue and still be wrong.
 
-In a fresh virtual environment, install this checkout from the repository
-root. The published 0.6.0 commands are in the next section.
+Install the release in a fresh virtual environment.
 
 ```sh
-python3 -m pip install ./cachecheck
+python3 -m pip install llm-cachecheck==0.7.0
 llm-cachecheck doctor demo
 llm-cachecheck study demo
 ```
@@ -30,16 +29,16 @@ Its nested study report exits 1 for review.
 
 | What you need to decide | Next step |
 |---|---|
-| Can we trust the server's reported cache hits and zeros? | [Check three replies or match independent engine readings](DOCTOR.md). |
-| Does switching caching change routing, search results or price order? | [Generate a starter job and run two isolated sessions](examples/serial_trial/README.md#start-with-the-installed-commands). |
-| Did accuracy, the winner or a shortlist change? Did another deployment see the same failures? | [Compare individual decisions, answer keys and reuse](STUDY.md). |
-| Would restarting at a saved step change an agent's next answer? | [Import a private trace and replay fixed requests](REPLAY.md#import-a-recorded-session-offline). No tools are executed. |
-| Can we ship a model or server upgrade? | [Compare baseline and candidate scores](EVALUATION.md) alongside the task-specific checks above. |
+| Can we trust the server's reported cache hits and zeros? | [Check three replies or match independent engine readings](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/DOCTOR.md). |
+| Does switching caching change routing, search results or price order? | [Generate a starter job and run two isolated sessions](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/examples/serial_trial/README.md#start-with-the-installed-commands). |
+| Did accuracy, the winner or a shortlist change? Did another deployment see the same failures? | [Compare individual decisions, answer keys and reuse](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/STUDY.md). |
+| Would restarting at a saved step change an agent's next answer? | [Import a private trace and replay fixed requests](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/REPLAY.md#import-a-recorded-session-offline). No tools are executed. |
+| Can we ship a model or server upgrade? | [Compare baseline and candidate scores](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/EVALUATION.md) alongside the task-specific checks above. |
 
 Use `llm-cachecheck doctor`, `serial`, `study` or `replay` as shortcuts for
 the corresponding installed `llm-cachecheck-*` commands. The single-file
 diagnostic still runs without installing a package. See the
-[migration notes](CHANGELOG.md) before upgrading an existing job.
+[migration notes](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/CHANGELOG.md) before upgrading an existing job.
 
 ## New in 0.6.0
 
@@ -48,15 +47,15 @@ run offline after installation. No GPU or API key is needed.
 
 | Question | Start here |
 |---|---|
-| Did a ranking or decision change on the first pass, later, or throughout? | [Check saved observations](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.6.0/cachecheck/STABILITY.md) with `llm-cachecheck-stability` |
-| Can I run the same ordered workload with prefix caching enabled and disabled? | [Serial trial and telemetry preflight](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.6.0/cachecheck/examples/serial_trial/README.md) with `llm-cachecheck-serial` |
-| Do previously unstable probes differ from matched controls after deliberate priming? | [Counterbalanced experiment](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.6.0/cachecheck/CONTROLS.md) with `llm-cachecheck-controls` |
-| Would a fresh server answer a saved request differently after a restart? | [Replay fixed chat histories](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.6.0/cachecheck/REPLAY.md) with `llm-cachecheck-replay` |
+| Did a ranking or decision change on the first pass, later, or throughout? | [Check saved observations](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/STABILITY.md) with `llm-cachecheck-stability` |
+| Can I run the same ordered workload with prefix caching enabled and disabled? | [Serial trial and telemetry preflight](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/examples/serial_trial/README.md) with `llm-cachecheck-serial` |
+| Do previously unstable probes differ from matched controls after deliberate priming? | [Counterbalanced experiment](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/CONTROLS.md) with `llm-cachecheck-controls` |
+| Would a fresh server answer a saved request differently after a restart? | [Replay fixed chat histories](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/REPLAY.md) with `llm-cachecheck-replay` |
 
 Run these commands in a new virtual environment.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.6.0
+python3 -m pip install llm-cachecheck==0.7.0
 llm-cachecheck-stability demo
 llm-cachecheck-controls demo
 llm-cachecheck-replay demo
@@ -64,7 +63,7 @@ llm-cachecheck-serial demo
 ```
 
 The first three demos use invented data. The serial demo rechecks
-[64 local model observations](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.6.0/cachecheck/examples/serial_trial/README.md#recorded-example)
+[64 local model observations](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/examples/serial_trial/README.md#recorded-example)
 on invented prompts. All run offline and exit 0 after reproducing their
 expected differences. A real comparison returns 0 for
 agreement, 1 for a difference and 2 for invalid or inconclusive evidence.
@@ -78,13 +77,13 @@ not establish its cause, answer quality or the outcome of a live agent task.
 ## Try it without a server
 
 In a fresh virtual environment, install [llm-cachecheck](https://pypi.org/project/llm-cachecheck/).
-The package named `cachecheck` is unrelated. The commands below use 0.6.0.
+The package named `cachecheck` is unrelated. The commands below use 0.7.0.
 To install from a source checkout, use
 `python3 -m pip install ./cachecheck` from the repository root in place of
 the first command.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.6.0
+python3 -m pip install llm-cachecheck==0.7.0
 llm-cachecheck --version
 llm-cachecheck-demo
 llm-cachecheck-demo --score-gate
@@ -114,7 +113,7 @@ llm-cachecheck-chat telemetry example/baseline.jsonl --expected 12
 
 The first command creates synthetic files in a new directory. The second
 counts six positive cache readings and six measured zeros. Check the
-[recorded chat guide](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.6.0/cachecheck/examples/recorded_chat/README.md) for the JSONL
+[recorded chat guide](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/examples/recorded_chat/README.md) for the JSONL
 format, a release check that catches a loss hidden by equal totals, and
 how to protect both exports against mix-ups.
 
@@ -315,8 +314,8 @@ Each line has one of two forms
   `followup` is the turn-2 user message.
 - `id` is optional and is copied into the report.
 - Each message has only `role` and text `content`. Supported roles are
-  system, developer, user and assistant. This preview rejects extra message
-  fields before sending anything. Use [replay](REPLAY.md) for supported tool histories.
+  system, developer, user and assistant. Version 0.7.0 rejects extra message
+  fields before sending anything. Use [replay](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/REPLAY.md) for supported tool histories.
 
 The tool generates the turn-1 answer itself and builds turn 2 on it, as with
 the built-in conversations, and it always decodes greedily. A file that holds
@@ -438,15 +437,17 @@ as a CI artifact. Public JSON is unchanged.
   label and ordered probe outcomes. The checksum detects accidental changes.
   Keep these files private even when sharing the aggregate.
 
-### Upgrading to 0.6.0
+### Upgrading to 0.7.0
 
-The existing diagnostic, manifest and evaluation schemas are unchanged from
-0.5.1. Use the matching version of the example collector. Recollect any
-pre-release replay receipts with 0.6.0 before comparing them.
+The original diagnostic and evaluation workflows keep their exit codes.
+Use the example scripts for the installed release. Version 1 serial plans
+and observations remain readable. Prepare a new version 2 plan to bind
+each session to its trial and optionally freeze an answer key. For replay,
+collect all receipts with the same installed version.
 
 #### Upgrading from versions earlier than 0.5.1
 
-Collect **both** builds again using the same 0.6.0 installation. The new
+Collect **both** builds again using the same 0.7.0 installation. The new
 checks run while collecting replies. An older pair of reports can still
 agree without showing whether every reply passed these checks. Keep the
 old files for historical analysis and use fresh paths for the new runs.

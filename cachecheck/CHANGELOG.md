@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## 0.7.0.dev1 · Unreleased
+## 0.7.0
 
 - [Doctor](DOCTOR.md) checks a saved cold, repeat and disabled sequence. Match
   missing readings to independent per-request measurements in a private copy.
