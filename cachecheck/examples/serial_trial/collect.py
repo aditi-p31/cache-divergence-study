@@ -78,7 +78,7 @@ def run(argv):
         for field in args:
             sub.add_argument(field, choices=("on", "off") if field == "arm" else None)
     args = parser.parse_args(argv)
-    st._require(__version__ == "0.6.0.dev1", "wrong_version")
+    st._require(__version__ == "0.6.0", "wrong_version")
     job = replay._read(args.job, replay.PLAN_BYTES)
     plan, domains = prepare(job)
     if args.command == "collect":

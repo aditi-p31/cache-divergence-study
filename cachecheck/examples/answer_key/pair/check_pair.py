@@ -16,7 +16,7 @@ class Observation(NamedTuple):
 
 
 class OneReply:
-    """Give the 0.5.1 JSONL reader a single envelope without writing a new log."""
+    """Give the recorded chat reader a single envelope without writing a new log."""
 
     def __init__(self, reply):
         self.line = json.dumps({"response": reply}, ensure_ascii=False,
@@ -67,10 +67,10 @@ def check(args):
     try:
         import llm_cachecheck as cc
         from llm_cachecheck import recorded_chat as reader
-        if cc.__version__ not in ("0.5.1", "0.6.0.dev1"):
-            return 2, "install_llm_cachecheck_0_5_1"
+        if cc.__version__ not in ("0.5.1", "0.6.0"):
+            return 2, "install_llm_cachecheck_0_6_0"
     except (ImportError, AttributeError):
-        return 2, "install_llm_cachecheck_0_5_1"
+        return 2, "install_llm_cachecheck_0_6_0"
 
     rows = []
     for name, path in zip(("warm", "cold"), args):

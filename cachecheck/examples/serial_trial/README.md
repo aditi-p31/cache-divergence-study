@@ -13,7 +13,7 @@ rate. Testing a subset changes the preceding cache history.
 
 ## Rehearse offline
 
-Use a private directory. Install the preview with `python3 -m pip install ./cachecheck`
+Use a private directory. Install the release with `python3 -m pip install ./cachecheck`
 from the repository root, then change to this directory. With a portable kit,
 install the included wheel and use the copied example directory. The test
 exercises collection, comparison and error handling with invented replies.
@@ -28,7 +28,7 @@ llm-cachecheck-serial validate trial-plan.json
 
 Preparing a plan and running the tests send no requests. Keep every job,
 plan, log and client-side trace private. The example collector uses the
-matching 0.6.0.dev1 package. It refuses to overwrite files and creates
+matching 0.6.0 package. It refuses to overwrite files and creates
 owner-only output on POSIX. Use a protected directory on every platform.
 
 The example checks repeatability. The correct rankings by price are

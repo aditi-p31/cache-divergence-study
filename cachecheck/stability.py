@@ -229,7 +229,8 @@ def _demo():
     report = analyze(plan, rows)
     _require(report["exit_code"] == 1 and report["changed_probes"] == 2
              and report["comparisons"]["all"]["disagreements"] == 6, "demo_failed")
-    return dict(source="synthetic", status="demo", exit_code=0, report=report)
+    return dict(schema_version=1, tool_version=__version__, source="synthetic",
+                status="demo", exit_code=0, report=report)
 
 
 class _Parser(argparse.ArgumentParser):

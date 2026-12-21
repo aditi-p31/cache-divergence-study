@@ -1,12 +1,12 @@
 # CacheCheck changes
 
-## 0.6.0.dev1 (source preview)
+## 0.6.0
 
 - Compare 2–128 passes of complete rankings or categorical verdicts. The offline [stability report](STABILITY.md) separates affected probes from pair counts, including first-pass and later disagreements.
 - For a global cache switch, run the same fixed order in two fresh sessions. The [serial trial](examples/serial_trial/README.md) checks per-request counters and tracks shared-prefix reuse on the first pass.
 - For isolated request-level tests, use a [matched schedule](CONTROLS.md) that reverses condition order between blocks and checks every priming request.
 - [Replay saved chat requests](REPLAY.md) from the start or from a restart point. Validate local cache evidence, repeatability and optional baseline choices before reporting a difference. Tool outputs stay fixed.
-- Existing commands and their exit codes are unchanged. The sample answer-key workflow also accepts this tested preview. Keep plans and receipts from the same version together.
+- Existing commands and their exit codes are unchanged. The sample answer-key workflow also accepts 0.6.0. Keep plans and receipts from the same version together.
 
 ## 0.5.1
 

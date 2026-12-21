@@ -204,6 +204,7 @@ class Command(unittest.TestCase):
     def test_demo_matches_files(self):
         demo = self.run_cli(0, "demo")
         self.assertEqual(demo["source"], "synthetic")
+        self.assertEqual((demo["tool_version"], demo["schema_version"]), (st.__version__, 1))
         self.assertEqual((demo["status"], demo["exit_code"]), ("demo", 0))
         result = self.run_cli(1, "check", EXAMPLE / "plan.json", EXAMPLE / "observations.jsonl")
         self.assertEqual(result, demo["report"])
