@@ -1,5 +1,24 @@
 # CacheCheck changes
 
+## Unreleased
+
+- Check and import one complete [Inspect AI sample](INSPECT.md) offline.
+  The optional reader requires Inspect in the same Python environment.
+- [Compact replay](REPLAY.md) preserves the original message sequence and
+  decoding settings without storing every growing prefix repeatedly.
+  Trim calls after a confirmed difference, then verify a fresh set of runs.
+- [Serial trials](examples/serial_trial/README.md) can check a version 2
+  plan against its private job before collection. Repeated conversations
+  with different decoding defaults no longer count as separate controls.
+- Live replay, serial and [doctor](DOCTOR.md) checks now reject explicit
+  retry indicators and inconsistent attempt or HTTP status metadata.
+  Earlier live checks could accept such replies. Keep original logs and
+  repeat affected trials with isolated, fresh servers.
+
+Use the same CacheCheck version for recording and comparing replay
+receipts. Standard version 1 replay plans remain readable. Compact plans
+need a reader that supports schema 2.
+
 ## 0.7.0
 
 - [Doctor](DOCTOR.md) checks a saved cold, repeat and disabled sequence. Match

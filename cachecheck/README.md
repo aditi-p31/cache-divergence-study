@@ -2,11 +2,25 @@
 
 **Does prompt caching change a model’s answers or an evaluation score?**
 Measure one server, compare builds or check repeated task scores.
-Python 3.8+, standard library only. [Changes](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/CHANGELOG.md)
+Python 3.8+ with no required runtime dependencies. [Released changes](https://github.com/aditi-p31/cache-divergence-study/blob/cachecheck-v0.7.0/cachecheck/CHANGELOG.md)
 
 [Explore interactive examples in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck) · [Rehearse a two-build release check from source](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck/examples/answer_key)
 
 [Inspect and vLLM GPU pilot](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck-inspect-gsm8k) · Two ways of requesting cache off produced three repeatable grade changes on 100 GSM8K questions. The redacted table and checker run offline.
+
+## Development preview
+
+These features require this checkout. Keep the [released 0.7.0
+installation](https://pypi.org/project/llm-cachecheck/0.7.0/) in a separate
+environment. From the repository root, use `python -m pip install ./cachecheck`
+in a fresh virtual environment.
+
+| Question | How to check |
+|---|---|
+| Can I replay one Inspect AI sample after a restart? | [Import the native log](INSPECT.md) with the optional Inspect reader. Check the sample and epoch against an independent request count before saving a plan. |
+| Will a long history fit into a plan? | Use [replay import](REPLAY.md) with `--compact` for append-only histories. It verifies every reconstructed request before any server call. |
+| Which calls do I need to reproduce a difference? | Use `replay trim` to keep all calls through the first difference. [Verify the shorter run](REPLAY.md) with fresh controls and `replay verify-trim`. |
+| Does a private job still match its frozen plan? | Use [serial validate](examples/serial_trial/README.md) with `--job` and the saved plan digest. This also checks for duplicate conversations disguised by different generation options. |
 
 ## New in 0.7.0
 

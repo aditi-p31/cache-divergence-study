@@ -76,7 +76,10 @@ def check_trial_files(archive):
     for path in ("STABILITY.md", "CONTROLS.md", "REPLAY.md", "stability.py",
                  "controls.py", "serial_trial.py", "replay.py", "serial_collect.py",
                  "DOCTOR.md", "STUDY.md", "doctor.py", "study.py", "test_serial_collect.py",
-                 "test_doctor.py", "test_study.py", "test_trace_import.py",
+                 "test_doctor.py", "test_study.py", "test_trace_import.py", "test_long_replay.py",
+                 "test_trim_replay.py",
+                 "INSPECT.md", "inspect_reader.py", "inspect_export.py", "test_inspect_export.py",
+                 "examples/inspect/check_inspect.py",
                  "examples/stability/plan.json", "examples/stability/observations.jsonl",
                  "examples/controls/plan.json", "examples/controls/observations.jsonl",
                  "examples/session_replay/plan.json", "examples/session_replay/tool-plan.json",
@@ -116,6 +119,9 @@ def check_workflows(run, examples, version):
             raise SystemExit("Missing validated key digest")
         pin = prepared["plan_sha256"]
         run("llm-cachecheck", "serial", "validate", plan, "--plan-sha256", pin)
+        verified = json.loads(run("llm-cachecheck", "serial", "validate", plan, "--plan-sha256", pin, "--job", job))
+        if verified["job_verified"] is not True:
+            raise SystemExit("Collector did not verify original job")
         run("llm-cachecheck", "serial", "validate", plan, "--plan-sha256", "0" * 64, expected=2)
         run("llm-cachecheck", "serial", "prepare", job, plan, expected=2)
     run("python", "-IB", "-c", """
@@ -130,6 +136,18 @@ with open("agent.jsonl", "x", encoding="utf-8") as out:
     run("llm-cachecheck", "replay", "import", "agent.jsonl", "--expected", "2", "--target", "2",
         "--out", "agent.json")
     run("llm-cachecheck-replay", "validate", "agent.json", "--history", "append-only")
+    run("llm-cachecheck", "replay", "import", "agent.jsonl", "--expected", "2", "--target", "2",
+        "--compact", "--out", "compact.json")
+    run("llm-cachecheck-replay", "validate", "compact.json", "--history", "append-only")
+    if run("llm-cachecheck-inspect", "--version") != version or not run("llm-cachecheck", "inspect", "--help"):
+        raise SystemExit("Missing Inspect entry point")
+    run("python", "-IB", "-c", "from pathlib import Path; Path('log.json').write_bytes(b'{}')")
+    for command in (["llm-cachecheck", "inspect"], ["llm-cachecheck-inspect"]):
+        missing = json.loads(run(*command, "import", "log.json", "--sample-id", "1", "--epoch", "1",
+                                 "--expected", "2", "--target", "2", expected=2))
+        if missing.get("reason") != "inspect_not_installed":
+            raise SystemExit("Inspect dependency must be optional")
+    print("  OK installed compact plans and optional Inspect import")
     print("  OK installed trial starters, plan binding and replay import")
 
 
