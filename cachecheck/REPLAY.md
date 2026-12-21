@@ -31,6 +31,106 @@ After installing this checkout, substitute `llm-cachecheck-replay` for
 when it reproduces a synthetic difference. The nested `report` has
 `exit_code` 1 and `first_difference` 2. Only `run` sends requests.
 
+## Import a recorded session offline
+
+Suppose a support bot looked up an order, then restarted before answering
+the customer. Replay needs the original requests, including the saved lookup
+result, and the original answers. You can check an ordered export first,
+before provisioning a server.
+
+Export a single session as UTF-8 JSON Lines. Use one object per request with
+exactly these four fields. Keep the export and the resulting plan private.
+
+| Field | What to record |
+|---|---|
+| `session_id` | Same nonempty string on every line |
+| `position` | Original one-based request number, consecutive from 1 |
+| `request` | Full nonstreaming chat completion body, with the original field order |
+| `response` | Completed reply with a unique `id`, matching `model` and a single finished choice in `choices` |
+
+Use the original execution order and get the expected count from the
+independent run record. Exclude headers and transport credentials. Never
+sort, deduplicate, silently drop retries or renumber a partial export. Verify
+separately that the trace includes every model call and no retries, failures
+or truncations. Position checks cannot detect an already edited export.
+
+Retries can warm the cache even if the final answer looks complete. Import
+checks these optional fields directly inside `response` in both history modes.
+Every supplied field must agree with a successful first attempt.
+
+| Field | Required value when present |
+|---|---|
+| `status` | String `"completed"` |
+| `status_code`, `http_status` | Integer `200` |
+| `retry`, `is_retry`, `retried` | Boolean `false` |
+| `retries`, `retry_count`, `num_retries` | Integer `0` |
+| `attempt`, `attempts`, `attempt_count`, `attempt_number`, `num_attempts` | Integer `1` |
+
+Missing fields cannot establish that a call succeeded on its first attempt.
+Check the original run record for any other retry or failure indicators.
+
+For a self-contained rehearsal, run this Python example from `cachecheck/`.
+It wraps the two invented requests and answers from the order lookup example.
+
+```python
+import json
+from pathlib import Path
+
+source = Path("examples/session_replay/tool-plan.json")
+example = json.loads(source.read_text(encoding="utf-8"))
+with open("example.jsonl", "x", encoding="utf-8") as out:
+    for number, request in enumerate(example["requests"], 1):
+        reply = dict(id=f"demo-{number}", model=request["model"],
+                     choices=[example["baseline"][number - 1]])
+        row = dict(session_id="support-demo", position=number,
+                   request=request, response=reply)
+        print(json.dumps(row), file=out)
+```
+
+```sh
+python3 replay.py import example.jsonl --expected 2 --target 2
+python3 replay.py import example.jsonl --expected 2 --target 2 --out plan.json
+python3 replay.py validate plan.json --history append-only
+```
+
+The first command reports `valid_trace` without creating a file. The second
+reports `plan_written` and saves the requests and original `choices[0]` as
+a version 1 plan with a baseline. It preserves request values and key order
+while normalizing JSON whitespace and number formatting. The command
+creates owner-only files on POSIX and refuses overwrites.
+If a row fails, exit 2 includes a fixed `reason` and one-based
+`position`, without the request or response. A missing row at the end points
+to the next expected position. The trace limit is 16 MiB. The normal 2 MiB
+response and 8 MiB plan limits also apply.
+
+If a request number would change value when saved, import stops with
+`request_number_precision_loss`. This includes numbers inside tool schemas.
+For example, `1.000` may be saved as `1.0`, but rounding `0.99999999999999999`
+to `1.0` would change the request. Keep the original trace intact. This
+check applies to imported requests only.
+
+**History checks.** Import defaults to `--history append-only`. Each new
+request must begin with the prior message list, followed by the prior
+recorded assistant turn and new input. The check compares assistant text,
+reasoning, name and ordered tool calls including their original IDs and
+exact argument strings. It rejects skipped assistant turns. `history_status:
+append_only` describes consistency between recorded requests. It cannot
+verify a tool's real result, the first request's prehistory or an agent's
+subsequent actions.
+
+If the original application intentionally summarized or rewrote the history,
+use `--history transformed` on import and retain its `history_status: unverified`
+report. This skips only the check between adjacent requests. It keeps the
+individual requests unchanged and still checks each request's tool linkage.
+Plain `validate` keeps the original plan checks. Add `--history append-only`
+to recheck continuity against a saved baseline. Keep the import report with
+the plan because the plan itself does not store a history verdict.
+
+Historical replies can omit usage or cache readings. If usage or timings
+are supplied, include positive prompt and completion counts in `usage`.
+Any reported fingerprint must remain consistent across the trace. Historical
+readings never stand in for measurements from the new warm and cold runs.
+
 ## Prepare a private plan
 
 Use the [two-request example](examples/session_replay/plan.json) or the
@@ -73,6 +173,8 @@ The supported request subset is intentionally explicit.
   `cache_prompt: true`, `top_p: 1`, zero frequency or presence penalties,
   `stop` (null, a nonempty string or up to four such strings) and
   `response_format` with just `type` equal to `text` or `json_object`.
+- For servers using a thinking switch, `chat_template_kwargs` can contain
+  just `enable_thinking` with a boolean value. Replay preserves that setting.
 - Keep authorization, headers, URLs and runtime settings outside the plan.
   Additional request fields, duplicate JSON keys, nonfinite numbers and
   unsupported content types block the run. Avoid silently dropping options
@@ -127,6 +229,8 @@ The JSON includes `schema_version` and `tool_version`. A supplied baseline
 must match every warm answer. Otherwise `control_changed` gives the first
 mismatch as `first_control_difference`. Without a baseline,
 `baseline_status: unverified` limits the result to comparing the new runs.
+A matched baseline refers to warm answers. Use the separate history check
+above to establish whether the saved inputs carry forward earlier turns.
 
 The comparison checks assistant text, any supplied reasoning text, assistant
 name, finish reason and ordered function names and exact argument strings.

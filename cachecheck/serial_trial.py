@@ -1,10 +1,12 @@
-"""Check paired serial passes from two fresh server sessions, offline."""
+"""Run and compare paired serial passes. Only collect sends requests."""
 
 from collections import Counter
 from collections.abc import Mapping
 from hashlib import sha256
+import http.client
 import json
 from pathlib import Path
+import secrets
 
 if __package__:
     from . import RequestError, controls, replay, stability as st
@@ -21,10 +23,16 @@ def digest(obj):
 
 
 def _prepare(plan):
-    st._require(type(plan) is dict and set(plan) == {
-        "schema_version", "settings_sha256", "passes", "pairs", "order"}
-        and type(plan["schema_version"]) is int and plan["schema_version"] == 1
-        and controls._digest(plan["settings_sha256"]), "invalid_plan")
+    keys = {"schema_version", "settings_sha256", "passes", "pairs", "order"}
+    st._require(type(plan) is dict and type(plan.get("schema_version")) is int
+                and plan["schema_version"] in (1, 2), "invalid_plan")
+    if plan["schema_version"] == 2:
+        keys.add("trial_id")
+        st._require(controls._digest(plan.get("trial_id")), "invalid_trial_id")
+        if "answer_map_sha256" in plan:
+            keys.add("answer_map_sha256")
+            st._require(controls._digest(plan["answer_map_sha256"]), "invalid_answer_digest")
+    st._require(set(plan) == keys and controls._digest(plan["settings_sha256"]), "invalid_plan")
     probes, domains = controls._pairs(plan["pairs"], plan["passes"])
     order = plan["order"]
     st._require(type(order) is list and len(order) == len(probes)
@@ -33,16 +41,52 @@ def _prepare(plan):
     return probes, domains
 
 
+def _plan_digest(plan):
+    # Same bytes as prepare. Whitespace in manually re-serialized JSON is
+    # irrelevant to the row check. A separately pinned file must match exactly.
+    return sha256(replay._encode(plan) + b"\n").hexdigest()
+
+
+def _read_plan(path, expected_sha256=None):
+    """Verify the exact bytes consumed by the decoder, including the final LF."""
+    path = Path(path)
+    st._require(path.is_file(), "cannot_read_file")
+    with path.open("rb") as stream:
+        raw = stream.read(st._PLAN_LIMIT + 1)
+    st._require(len(raw) <= st._PLAN_LIMIT, "plan_too_large")
+    if expected_sha256 is not None:
+        st._require(sha256(raw).hexdigest() == expected_sha256, "plan_digest_mismatch")
+    plan = st._decode(raw)
+    _prepare(plan)
+    return plan
+
+
+def _read_answers(path, expected_sha256=None):
+    path = Path(path)
+    st._require(path.is_file(), "cannot_read_file")
+    with path.open("rb") as stream:
+        raw = stream.read(st._PLAN_LIMIT + 1)
+    st._require(len(raw) <= st._PLAN_LIMIT, "answer_key_too_large")
+    actual = sha256(raw).hexdigest()
+    st._require(expected_sha256 is None or actual == expected_sha256, "answer_key_digest_mismatch")
+    result = st._decode(raw)
+    st._require(type(result) is dict, "invalid_answer_key")
+    return result, actual
+
+
+def _answer_map_digest(answers, domains):
+    st._require(type(answers) is dict and answers.keys() == domains.keys(), "answer_key_mismatch")
+    for key, (kind, choices) in domains.items():
+        st._outcome({"id": key, "pass": 1, kind: answers[key]}, kind, choices)
+    # A plan binds the reference values, independent of file layout or map order.
+    return digest(dict(sorted(answers.items())))
+
+
 def validate_request(request):
     """Allow a fixed thinking switch. Cache policy belongs to the server launch."""
     st._require(type(request) is dict and not {"tools", "cache_prompt"}.intersection(request),
                 "unsupported_request")
-    common = request.copy()
-    if "chat_template_kwargs" in common:
-        options = common.pop("chat_template_kwargs")
-        st._require(type(options) is dict and set(options) == {"enable_thinking"}
-                    and type(options["enable_thinking"]) is bool, "unsupported_template_options")
-    replay._request(common)
+    replay._request(request)
 
 
 def _observe(request, response):
@@ -51,7 +95,16 @@ def _observe(request, response):
     return replay._observe(response, request)
 
 
-def from_chat(*, probe_id, pass_number, condition, settings, request, response, outcome):
+def start_session(plan_path, *, plan_sha256):
+    """Call once per fresh server. Pass **fields into from_chat for every request."""
+    st._require(controls._digest(plan_sha256), "invalid_plan_digest")
+    plan = _read_plan(plan_path, plan_sha256)
+    st._require(plan["schema_version"] == 2, "expected_bound_plan")
+    return {"plan_sha256": _plan_digest(plan), "session_id": secrets.token_hex(32)}
+
+
+def from_chat(*, probe_id, pass_number, condition, settings, request, response, outcome,
+              plan_sha256=None, session_id=None):
     """Build one private observation using a parsed outcome and the original reply."""
     st._require(st._token(probe_id) and replay._integer(pass_number, 1, 128)
                 and condition in controls.ARMS and type(settings) is dict and settings,
@@ -61,13 +114,17 @@ def from_chat(*, probe_id, pass_number, condition, settings, request, response, 
     if "ranking" in outcome:
         st._require(type(outcome["ranking"]) is list, "invalid_ranking")
         outcome = {"ranking": outcome["ranking"][:]}
+    binding = {}
+    if plan_sha256 is not None or session_id is not None:
+        st._require(controls._digest(plan_sha256) and controls._digest(session_id), "invalid_binding")
+        binding = dict(plan_sha256=plan_sha256, session_id=session_id)
     row = _observe(request, response)
     return {"id": probe_id, "pass": pass_number, "condition": condition,
             "settings_sha256": digest(settings), "request_sha256": row["request_sha256"],
             "response_id_sha256": row["response_id_sha256"],
             "fingerprint_sha256": row["fingerprint_sha256"],
             "prompt_tokens": row["prompt_tokens"], "cached_tokens": row["cached_tokens"],
-            **outcome}
+            **binding, **outcome}
 
 
 def preflight(request, first, repeat, off):
@@ -116,6 +173,11 @@ def analyze(plan, on_rows, off_rows):
     passes = plan["passes"]
     ids, fingerprints, first_hits, reasons = set(), set(), set(), set()
     lengths, values = {}, {}
+    bound = plan["schema_version"] == 2
+    row_keys = _KEYS | {"plan_sha256", "session_id"} if bound else _KEYS
+    if bound:
+        plan_sha256 = _plan_digest(plan)
+    sessions = {}
     coverage = {}
     for condition, rows in (("on", on_rows), ("off", off_rows)):
         st._require(not isinstance(rows, (str, bytes, bytearray, Mapping)), "invalid_observations")
@@ -126,9 +188,15 @@ def analyze(plan, on_rows, off_rows):
         expected = ((i, k) for i in range(1, passes + 1) for k in plan["order"])
         counts = Counter()
         for row in rows:
-            st._require(type(row) is dict and row.keys() >= _KEYS and len(row) == len(_KEYS) + 1
+            st._require(type(row) is dict and row.keys() >= row_keys and len(row) == len(row_keys) + 1
                         and row["condition"] == condition,
                         "invalid_row_or_condition")
+            if bound:
+                st._require(row["plan_sha256"] == plan_sha256, "plan_digest_mismatch")
+                session = row["session_id"]
+                st._require(controls._digest(session), "invalid_session_id")
+                st._require(sessions.setdefault(condition, session) == session, "mixed_sessions")
+                st._require(condition == "on" or session != sessions.get("on"), "reused_session")
             number, key = row["pass"], row["id"]
             st._require(type(number) is int and type(key) is str
                         and next(expected, None) == (number, key), "incomplete_or_out_of_order")
@@ -159,7 +227,7 @@ def analyze(plan, on_rows, off_rows):
                 counts["zeros"] += 1
                 if condition == "on" and number > 1:
                     reasons.add("no_reuse_on_later_pass")
-            outcome = {k: row[k] for k in row.keys() - _KEYS}
+            outcome = {k: row[k] for k in row.keys() - row_keys}
             result = st._outcome({"id": key, "pass": number, **outcome}, *domains[key])
             if result is st._INVALID:
                 reasons.add("invalid_outcome")
@@ -228,25 +296,41 @@ def _demo():
                             warnings=["cache_cause_unverified", "accuracy_not_scored"])
 
 
-def main(argv=None):
+def _pin(parser):
+    parser.add_argument("--plan-sha256", action=replay._Once,
+                        help="require the original plan file recorded before collection")
+
+
+def main(argv=None, *, _legacy=False):
+    if __package__:
+        from . import serial_collect
+    else:
+        import serial_collect
     parser = st._Parser(prog="llm-cachecheck-serial", description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=controls.__version__)
     commands = parser.add_subparsers(required=True, dest="command")
     commands.add_parser("demo", help="Recheck local model measurements offline")
     pre = commands.add_parser("preflight", help="Check a test request and three raw chat responses")
     pre.add_argument("files", nargs=4, metavar="FILE")
-    commands.add_parser("validate", help="Check the frozen plan").add_argument("plan")
-    check = commands.add_parser("check", help="Compare two private session logs")
+    validate = commands.add_parser("validate", help="Check the frozen plan", allow_abbrev=False)
+    validate.add_argument("plan")
+    _pin(validate)
+    check = commands.add_parser("check", help="Compare two private session logs", allow_abbrev=False)
+    _pin(check)
     for field in ("plan", "on", "off"):
         check.add_argument(field)
+    serial_collect.add_commands(commands, _pin)
     try:
         args = parser.parse_args(argv)
-        if args.command == "demo":
+        st._require(not _legacy or args.command in ("prepare", "collect"), "invalid_arguments")
+        if args.command in ("init", "prepare", "collect"):
+            result = serial_collect.run(args, legacy=_legacy)
+        elif args.command == "demo":
             result = _demo()
         elif args.command == "preflight":
             result = preflight(*(replay._read(path, replay.REPLY_BYTES) for path in args.files))
         else:
-            plan = st._read_plan(args.plan)
+            plan = _read_plan(args.plan, args.plan_sha256)
             if args.command == "validate":
                 probes, _ = _prepare(plan)
                 result = controls._report("valid_plan", 0, passes=plan["passes"], probes=len(probes))
@@ -254,8 +338,12 @@ def main(argv=None):
                 result = analyze(plan, st._rows(args.on), st._rows(args.off))
     except (st.InvalidInput, replay.InvalidReplay) as exc:
         result = controls._report("inconclusive", 2, reasons=[str(exc)])
-    except (ValueError, OSError, RequestError, TypeError, OverflowError, RecursionError):
-        result = controls._report("inconclusive", 2, reasons=["invalid_data_or_file"])
+    except FileExistsError:
+        result = controls._report("inconclusive", 2, reasons=["output_exists"])
+    except (OSError, RequestError, http.client.HTTPException, ValueError, TypeError,
+            OverflowError, RecursionError):
+        code = "invalid_input_or_transport" if _legacy else "invalid_data_or_file"
+        result = controls._report("inconclusive", 2, reasons=[code])
     print(json.dumps(result, sort_keys=True, allow_nan=False))
     return result["exit_code"]
 

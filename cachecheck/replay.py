@@ -1,6 +1,8 @@
 """Replay fixed chat requests on fresh local servers, then compare receipts offline."""
 
 import argparse
+from contextlib import contextmanager
+from decimal import Decimal
 import hashlib
 import http.client
 from itertools import count
@@ -19,6 +21,7 @@ else:
 
 
 PLAN_BYTES = 8 * 1024 * 1024
+TRACE_BYTES = 2 * PLAN_BYTES
 REPLY_BYTES = 2 * 1024 * 1024
 RECEIPT_BYTES = 256 * 1024
 MAX_REQUESTS = 128
@@ -28,6 +31,8 @@ ARMS = ("warm", "cold")
 
 class InvalidReplay(ValueError):
     """Only fixed reason codes can reach the report."""
+
+    position = None
 
 
 def _require(ok, reason):
@@ -210,9 +215,13 @@ def _request(body):
     allowed = {"model", "messages", "temperature", "max_tokens", "max_completion_tokens",
                "stream", "n", "seed", "tools", "tool_choice", "parallel_tool_calls",
                "cache_prompt", "top_p", "presence_penalty", "frequency_penalty", "stop",
-               "response_format"}
+               "response_format", "chat_template_kwargs"}
     _require(isinstance(body, dict) and set(body) <= allowed and _label(body.get("model")),
              "unsupported_request")
+    if "chat_template_kwargs" in body:
+        options = body["chat_template_kwargs"]
+        _require(type(options) is dict and set(options) == {"enable_thinking"}
+                 and type(options["enable_thinking"]) is bool, "unsupported_template_options")
     _require(body.get("stream", False) is False and body.get("cache_prompt", True) is True
              and _integer(body.get("n", 1), 1, 1) and type(body.get("temperature")) in (int, float)
              and body["temperature"] == 0 and _integer(body.get("seed", 0), -2**63, 2**63 - 1),
@@ -302,7 +311,8 @@ def _post(endpoint, request):
         conn.close()
 
 
-def _observe(response, body):
+def _checked_answer(response, body):
+    _require(isinstance(response, dict), "invalid_response")
     _require(response.get("truncated", False) is False, "truncated_response")
     check_completion(response)
     choices = response.get("choices")
@@ -313,11 +323,21 @@ def _observe(response, body):
     _require(response.get("model") == body["model"] and (fp is None or _label(fp)),
              "invalid_serving_identity")
     _require(_label(response.get("id")), "missing_response_id")
+    return answer
+
+
+def _usage(response, body, *, archived=False):
+    """Historical cache counts may be missing. Fresh replay always requires them."""
     usage = response.get("usage")
     _require(isinstance(usage, dict), "missing_usage")
     prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
     cached = cached_tokens(response)
-    _counts(prompt, completion, cached, body)
+    if archived and cached is None:
+        for data, key in ((usage.get("prompt_tokens_details"), "cached_tokens"),
+                          (response.get("timings"), "cache_n")):
+            _require(data is None or (isinstance(data, dict) and data.get(key) is None),
+                     "invalid_or_missing_cache_count")
+    _counts(prompt, completion, cached, body, allow_unknown=archived)
     check_completion_counts(usage)
     _require(consistent_timings(response), "inconsistent_timings")
     total = prompt + completion
@@ -325,15 +345,150 @@ def _observe(response, body):
     for key in ("prompt_tokens_details", "completion_tokens_details"):
         audio = (usage.get(key) or {}).get("audio_tokens")
         _require(audio is None or _integer(audio, 0, 0), "unexpected_audio")
+    return prompt, completion, cached
+
+
+def _observe(response, body):
+    answer = _checked_answer(response, body)
+    prompt, completion, cached = _usage(response, body)
     return dict(request_sha256=_sha(body), response_id_sha256=_sha(response["id"]),
-                fingerprint_sha256=_sha(fp), answer_sha256=answer,
+                fingerprint_sha256=_sha(response.get("system_fingerprint")), answer_sha256=answer,
                 prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached)
 
 
-def _counts(prompt, completion, cached, body):
+def _counts(prompt, completion, cached, body, *, allow_unknown=False):
     _require(_integer(prompt, 1, 2**31 - 1) and _integer(completion, 1, _limit(body)),
              "invalid_token_counts")
-    _require(_integer(cached, 0, prompt), "invalid_or_missing_cache_count")
+    _require((allow_unknown and cached is None) or _integer(cached, 0, prompt),
+             "invalid_or_missing_cache_count")
+
+
+@contextmanager
+def _at_position(position):
+    """Never put user-controlled values, paths or exception text in trace diagnostics."""
+    try:
+        yield
+        return
+    except InvalidReplay as error:
+        error.position = position
+        raise
+    except RequestError:
+        reason = "invalid_completion"
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        reason = "invalid_data"
+    error = InvalidReplay(reason)
+    error.position = position
+    raise error
+
+
+def _check_extension(previous, recorded, current):
+    """Check archived inputs against each other, never against a generated replay."""
+    prior = previous["messages"]
+    messages = current["messages"]
+    n = len(prior)
+    _require(len(messages) >= n + 2 and _encode(messages[:n]) == _encode(prior),
+             "history_prefix_changed")
+    _require(messages[n]["role"] == "assistant"
+             and all(m["role"] != "assistant" for m in messages[n + 1:]),
+             "unmatched_assistant_turn")
+    # Ignore inert response metadata, but require the *ordered* original call IDs.
+    # This is stricter than comparing newly generated replies across fresh runs.
+    ids, answer = _assistant(recorded["message"])
+    copied_ids, copied_answer = _assistant(messages[n])
+    _require(list(ids) == list(copied_ids) and answer == copied_answer,
+             "history_answer_changed")
+
+
+class _FloatToken(str):
+    """Distinguish original JSON numbers from strings in an already checked trace."""
+
+
+def _check_request_precision(line):
+    # The normal decoder has validated all numbers and ruled out underflow.
+    # Inspect original digits only for values that will be sent to the server.
+    pending = [json.loads(line, parse_float=_FloatToken)["request"]]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, _FloatToken):
+            value = float(item)
+            _require(not value or Decimal(item) == Decimal(str(value)),
+                     "request_number_precision_loss")
+
+
+def _check_trace_attempt(response):
+    # _checked_answer already requires status "completed" when supplied.
+    # A successful final choice can still mask a retry that warmed the cache.
+    for key in ("status_code", "http_status"):
+        _require(_integer(response.get(key, 200), 200, 200), "invalid_http_status")
+    for key in ("retry", "retried", "is_retry"):
+        _require(response.get(key, False) is False, "retry_or_invalid_attempt")
+    for key in ("retries", "retry_count", "num_retries"):
+        _require(_integer(response.get(key, 0), 0, 0), "retry_or_invalid_attempt")
+    for key in ("attempt", "attempts", "attempt_count", "attempt_number", "num_attempts"):
+        _require(_integer(response.get(key, 1), 1, 1), "retry_or_invalid_attempt")
+
+
+def _trace_plan(path, expected, target, history):
+    _require(2 <= target <= expected <= MAX_REQUESTS, "invalid_target_or_request_count")
+    _require(Path(path).is_file(), "expected_regular_file")
+    requests, choices, seen = [], [], set()
+    remaining = TRACE_BYTES
+    with open(path, "rb") as stream:
+        for position in range(1, expected + 1):
+            with _at_position(position):
+                line = stream.readline(remaining + 1)
+                _require(line, "incomplete_trace")
+                remaining -= len(line)
+                _require(remaining >= 0, "trace_too_large")
+                _require(line.strip(), "blank_trace_record")
+                record = _decode(line, TRACE_BYTES)
+                _require(set(record) == {"session_id", "position", "request", "response"}
+                         and _label(record["session_id"]), "invalid_trace_record")
+                _require(_integer(record["position"], position, position),
+                         "unexpected_position")
+                body, response = record["request"], record["response"]
+                _request(body)
+                _check_request_precision(line)
+                if position == 1:
+                    session = record["session_id"]
+                else:
+                    _require(record["session_id"] == session, "mixed_sessions")
+                    _require(body["model"] == requests[0]["model"], "mixed_models")
+                    if history == "append-only":
+                        _check_extension(requests[-1], choices[-1], body)
+                _require(len(_encode(response)) <= REPLY_BYTES, "response_too_large")
+                _checked_answer(response, body)
+                _check_trace_attempt(response)
+                if response.get("usage") is not None or response.get("timings") is not None:
+                    _usage(response, body, archived=True)
+                if position == 1:
+                    fingerprint = response.get("system_fingerprint")
+                _require(response.get("system_fingerprint") == fingerprint, "fingerprint_changed")
+                _require(response["id"] not in seen, "duplicate_response_id")
+                seen.add(response["id"])
+                requests.append(body)
+                choices.append(response["choices"][0])
+        with _at_position(expected + 1):
+            _require(not stream.read(1), "extra_trace_record")
+    return dict(schema_version=1, target=target, requests=requests, baseline=choices)
+
+
+def _import_trace(args):
+    history = args.history or "append-only"
+    plan = _trace_plan(args.trace, args.expected, args.target, history)
+    encoded = _encode(plan) + b"\n"
+    _require(len(encoded) <= PLAN_BYTES, "plan_too_large")
+    if args.out is not None:
+        _require(args.out != "-", "private_output_required")
+        with open(args.out, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
+            out.write(encoded)
+    return dict(status="valid_trace" if args.out is None else "plan_written", exit_code=0,
+                requests=len(plan["requests"]), target=plan["target"], has_baseline=True,
+                history_status="append_only" if history == "append-only" else "unverified")
 
 
 def _start(plan, arm):
@@ -487,7 +642,20 @@ def _cli(argv):
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("demo", help="exercise a synthetic comparison offline")
-    commands.add_parser("validate", help="check a plan offline").add_argument("plan")
+    trace = commands.add_parser("import", help="check an ordered trace offline and optionally save a plan",
+                                allow_abbrev=False)
+    trace.add_argument("trace", help="private JSONL file, one session in request order")
+    trace.add_argument("--expected", type=int, action=_Once, required=True,
+                       help="original number of requests, including the prefix")
+    trace.add_argument("--target", type=int, action=_Once, required=True,
+                       help="first request after restart, numbered from 1")
+    trace.add_argument("--history", choices=("append-only", "transformed"), action=_Once,
+                       help="require append-only history (default) or leave continuity unverified")
+    trace.add_argument("--out", action=_Once, help="new private plan file, omit to check only")
+    validate = commands.add_parser("validate", help="check a plan offline", allow_abbrev=False)
+    validate.add_argument("plan")
+    validate.add_argument("--history", choices=("append-only",), action=_Once,
+                          help="also check prior messages against the archived baseline")
     run = commands.add_parser("run", help="send one arm to a fresh isolated local server",
                               allow_abbrev=False)
     run.add_argument("plan")
@@ -501,13 +669,23 @@ def _cli(argv):
     args = parser.parse_args(argv)
     if args.command == "demo":
         return _demo()
+    if args.command == "import":
+        return _import_trace(args)
     plan = _plan(_read(args.plan, PLAN_BYTES))
     if args.command == "compare":
         _require(4 <= len(args.receipts) <= 32, "need_balanced_repeats")
         return _compare(plan, (_read(path, RECEIPT_BYTES) for path in args.receipts))
     if args.command == "validate":
-        return dict(status="valid_plan", exit_code=0, requests=len(plan["requests"]),
-                    target=plan["target"], has_baseline="baseline" in plan)
+        result = dict(status="valid_plan", exit_code=0, requests=len(plan["requests"]),
+                      target=plan["target"], has_baseline="baseline" in plan)
+        if args.history == "append-only":
+            _require("baseline" in plan, "missing_baseline")
+            requests = plan["requests"]
+            for i in range(1, len(requests)):
+                with _at_position(i + 1):
+                    _check_extension(requests[i - 1], plan["baseline"][i - 1], requests[i])
+            result["history_status"] = "append_only"
+        return result
     endpoint = _endpoint(args.base_url)
     # Reserve the output before making even one request. Failed runs leave no usable receipt.
     with open(args.out, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
@@ -524,6 +702,8 @@ def main(argv=None):
         result = _cli(argv)
     except InvalidReplay as error:
         result = dict(status="inconclusive", exit_code=2, reason=str(error))
+        if error.position is not None:
+            result["position"] = error.position
     except (ValueError, TypeError, RecursionError, OverflowError, RequestError):
         result = dict(status="inconclusive", exit_code=2, reason="invalid_data")
     except (OSError, http.client.HTTPException):

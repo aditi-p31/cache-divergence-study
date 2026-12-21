@@ -74,7 +74,9 @@ def check_trial_files(archive):
     source = Path(__file__).resolve().parents[1]
     members = {m.name.partition("/")[2]: m for m in archive if m.isfile()}
     for path in ("STABILITY.md", "CONTROLS.md", "REPLAY.md", "stability.py",
-                 "controls.py", "serial_trial.py", "replay.py",
+                 "controls.py", "serial_trial.py", "replay.py", "serial_collect.py",
+                 "DOCTOR.md", "STUDY.md", "doctor.py", "study.py", "test_serial_collect.py",
+                 "test_doctor.py", "test_study.py", "test_trace_import.py",
                  "examples/stability/plan.json", "examples/stability/observations.jsonl",
                  "examples/controls/plan.json", "examples/controls/observations.jsonl",
                  "examples/session_replay/plan.json", "examples/session_replay/tool-plan.json",
@@ -89,9 +91,52 @@ def check_trial_files(archive):
                 raise SystemExit(f"Source distribution has a stale {path}")
 
 
+def check_workflows(run, examples, version):
+    for suffix in ("doctor", "study", "serial", "replay"):
+        name = "llm-cachecheck-" + suffix
+        if run(name, "--version") != version or not run(name, "--help"):
+            raise SystemExit(f"Unexpected version or missing help for {name}")
+        demo = json.loads(run(name, "demo"))
+        if json.loads(run("llm-cachecheck", suffix, "demo")) != demo:
+            raise SystemExit(f"Installed alias for {name} differs from its command")
+        if suffix == "doctor" and demo["report"]["cached_tokens"] != [0, 16, 0]:
+            raise SystemExit("Missing verified telemetry in doctor demo")
+        if suffix == "study":
+            m = demo["report"]["sites"]["left"]["metrics"]
+            if [m[x]["disagreements"] for x in ("ranking", "winner", "top_k")] != [3, 0, 3]:
+                raise SystemExit("Installed study demo missed a changed shortlist")
+        print("  OK", name, "and installed alias")
+    for task in ("prices", "routing", "search"):
+        run("llm-cachecheck", "serial", "init", task, "--example", task)
+        job = str(Path(task) / "job.json")
+        plan = str(Path(task) / "plan.json")
+        key = str(Path(task) / "answers.json")
+        prepared = json.loads(run("llm-cachecheck-serial", "prepare", job, plan, "--answers", key))
+        if len(prepared["answers_sha256"]) != 64:
+            raise SystemExit("Missing validated key digest")
+        pin = prepared["plan_sha256"]
+        run("llm-cachecheck", "serial", "validate", plan, "--plan-sha256", pin)
+        run("llm-cachecheck", "serial", "validate", plan, "--plan-sha256", "0" * 64, expected=2)
+        run("llm-cachecheck", "serial", "prepare", job, plan, expected=2)
+    run("python", "-IB", "-c", """
+import sys, json
+with open(sys.argv[1], encoding="utf-8") as source:
+    data = json.load(source)
+with open("agent.jsonl", "x", encoding="utf-8") as out:
+    for n, body in enumerate(data["requests"], 1):
+        reply = dict(id=str(n), model=body["model"], choices=[data["baseline"][n-1]])
+        print(json.dumps(dict(position=n, session_id="test", request=body, response=reply)), file=out)
+""", str(examples / "session_replay" / "tool-plan.json"))
+    run("llm-cachecheck", "replay", "import", "agent.jsonl", "--expected", "2", "--target", "2",
+        "--out", "agent.json")
+    run("llm-cachecheck-replay", "validate", "agent.json", "--history", "append-only")
+    print("  OK installed trial starters, plan binding and replay import")
+
+
 def check_trials(run):
     examples = Path(__file__).resolve().parents[1] / "examples"
     version = run("llm-cachecheck", "--version")
+    check_workflows(run, examples, version)
     for suffix in ("stability", "controls", "serial", "replay"):
         name = "llm-cachecheck-" + suffix
         if run(name, "--version") != version or not run(name, "--help"):

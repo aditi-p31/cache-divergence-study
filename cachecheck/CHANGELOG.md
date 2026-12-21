@@ -1,5 +1,34 @@
 # CacheCheck changes
 
+## 0.7.0.dev1 · Unreleased
+
+- [Doctor](DOCTOR.md) checks a saved cold, repeat and disabled sequence. Match
+  missing readings to independent per-request measurements in a private copy.
+- [Serial trials](examples/serial_trial/README.md) now include starter jobs,
+  preparation and loopback collection in the package. New plans bind roles,
+  order, request hashes, settings and optional reference answers to each run.
+- [Study](STUDY.md) separates complete rankings, winners, shortlists, labels,
+  paired accuracy changes and per-pass reuse. Compare two deployments by
+  probe with optional checks on matching inputs.
+- [Replay](REPLAY.md) can import ordered JSONL with a recorded baseline.
+  Append-only continuation is checked by default. Transformed histories
+  require explicit selection and separate verification.
+
+### Upgrading existing jobs
+
+The original commands keep their exit codes. Version 1 plans and logs remain
+readable. Use the matching example scripts for old jobs. Start new trials
+with `llm-cachecheck serial prepare` and keep both arms on the same version.
+Version 2 adds plan and session identities. Recollect both arms to obtain
+them. Changing the version field on a historical log cannot supply that evidence.
+
+Custom `--probes` messages now require exactly `role` and `content`. Extra
+fields such as `name` previously went missing during conversion. For histories
+that depend on tool calls, use replay. Incomplete replies, explicit truncation
+flags other than `false`, conflicting chat and completion text and inconsistent
+llama.cpp timing counters can now stop a comparison. Existing length-limit
+rules still apply to each workflow. Keep the originals for diagnosis.
+
 ## 0.6.0
 
 - Compare 2–128 passes of complete rankings or categorical verdicts. The offline [stability report](STABILITY.md) separates affected probes from pair counts, including first-pass and later disagreements.

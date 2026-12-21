@@ -8,6 +8,39 @@ Python 3.8+, standard library only. [Changes](https://github.com/aditi-p31/cache
 
 [Inspect and vLLM GPU pilot](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck-inspect-gsm8k) · Two ways of requesting cache off produced three repeatable grade changes on 100 GSM8K questions. The redacted table and checker run offline.
 
+## Development preview · 0.7.0.dev1
+
+Start with the decision your application makes. A reranker can return the
+same winner while changing the two documents sent to a model. A support bot
+can always route to the same queue and still be wrong.
+
+In a fresh virtual environment, install this checkout from the repository
+root. The published 0.6.0 commands are in the next section.
+
+```sh
+python3 -m pip install ./cachecheck
+llm-cachecheck doctor demo
+llm-cachecheck study demo
+```
+
+Both demos run offline. In the recorded price example, three of eight rankings
+changed, the winner stayed the same, and the top-two set changed three times.
+Every full ranking was wrong. The demo exits 0 after reproducing that result.
+Its nested study report exits 1 for review.
+
+| What you need to decide | Next step |
+|---|---|
+| Can we trust the server's reported cache hits and zeros? | [Check three replies or match independent engine readings](DOCTOR.md). |
+| Does switching caching change routing, search results or price order? | [Generate a starter job and run two isolated sessions](examples/serial_trial/README.md#start-with-the-installed-commands). |
+| Did accuracy, the winner or a shortlist change? Did another deployment see the same failures? | [Compare individual decisions, answer keys and reuse](STUDY.md). |
+| Would restarting at a saved step change an agent's next answer? | [Import a private trace and replay fixed requests](REPLAY.md#import-a-recorded-session-offline). No tools are executed. |
+| Can we ship a model or server upgrade? | [Compare baseline and candidate scores](EVALUATION.md) alongside the task-specific checks above. |
+
+Use `llm-cachecheck doctor`, `serial`, `study` or `replay` as shortcuts for
+the corresponding installed `llm-cachecheck-*` commands. The single-file
+diagnostic still runs without installing a package. See the
+[migration notes](CHANGELOG.md) before upgrading an existing job.
+
 ## New in 0.6.0
 
 Four new commands check repeatability, prefix reuse and restarts. The demos
@@ -281,8 +314,9 @@ Each line has one of two forms
   turn-1 user message, so it can carry your system prompt and earlier turns.
   `followup` is the turn-2 user message.
 - `id` is optional and is copied into the report.
-- Text messages only, with the roles system, developer, user and assistant.
-  Tool calls and images are not supported.
+- Each message has only `role` and text `content`. Supported roles are
+  system, developer, user and assistant. This preview rejects extra message
+  fields before sending anything. Use [replay](REPLAY.md) for supported tool histories.
 
 The tool generates the turn-1 answer itself and builds turn 2 on it, as with
 the built-in conversations, and it always decodes greedily. A file that holds

@@ -44,6 +44,8 @@ llm-cachecheck-stability = "llm_cachecheck.stability:main"
 llm-cachecheck-replay = "llm_cachecheck.replay:main"
 llm-cachecheck-controls = "llm_cachecheck.controls:main"
 llm-cachecheck-serial = "llm_cachecheck.serial_trial:main"
+llm-cachecheck-doctor = "llm_cachecheck.doctor:main"
+llm-cachecheck-study = "llm_cachecheck.study:main"
 
 [tool.hatch.version]
 path = "cachecheck.py"
@@ -62,6 +64,10 @@ bypass-selection = true
 "replay.py" = "llm_cachecheck/replay.py"
 "controls.py" = "llm_cachecheck/controls.py"
 "serial_trial.py" = "llm_cachecheck/serial_trial.py"
+"serial_collect.py" = "llm_cachecheck/serial_collect.py"
+"doctor.py" = "llm_cachecheck/doctor.py"
+"study.py" = "llm_cachecheck/study.py"
+"examples/serial_trial/job.json" = "llm_cachecheck/serial_job.json"
 "examples/serial_trial/observed.jsonl" = "llm_cachecheck/serial_observed.jsonl"
 "examples/replay.py" = "llm_cachecheck/demo.py"
 "examples/qwen2.5-3b-q4km_metal_b12138.json" = "llm_cachecheck/qwen2.5-3b-q4km_metal_b12138.json"
@@ -74,5 +80,6 @@ bypass-selection = true
 [tool.hatch.build.targets.sdist]
 include = ["cachecheck.py", "compare.py", "evaluation.py", "stability.py", "replay.py",
            "STABILITY.md", "REPLAY.md", "CONTROLS.md", "controls.py", "serial_trial.py", "test_*.py",
+           "DOCTOR.md", "STUDY.md", "serial_collect.py", "doctor.py", "study.py",
            "README.md", "EVALUATION.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "examples/",
            "scripts/check_install.py"]

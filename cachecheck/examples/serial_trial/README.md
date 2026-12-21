@@ -11,9 +11,83 @@ Keep stable outcomes, differences, exclusions and inconclusive sessions in
 the record. Selecting previously unusual probes cannot estimate a population
 rate. Testing a subset changes the preceding cache history.
 
+## Start with the installed commands
+
+Use the development package in a fresh virtual environment. The following
+commands work outside a checkout. Everything here runs offline except
+`collect`. Protect this directory as you would the original requests.
+
+```sh
+umask 077
+llm-cachecheck serial init trial --example prices --passes 5
+cd trial
+```
+
+Choose one starter at a time. Each creates `job.json` and `answers.json`.
+
+| Example | Question | Reference |
+| --- | --- | --- |
+| `prices` | Are offers ordered from cheapest to most expensive? | Exact numeric order |
+| `routing` | Which team should receive a ticket? | A for billing, B for delivery, C for returns |
+| `search` | Which account article should be shown first, and which two make the shortlist? | Illustrative editorial ordering |
+
+These are invented examples. The group names do not assert prior failures.
+Replace `local-model` in both requests with the served model name. Record the
+actual build, model revision and other fixed settings in `job.json`. Review
+the key independently. Omit the answer options throughout if a unique answer
+is unavailable. For example, two equally irrelevant documents can tie.
+Do not infer a quality score from an arbitrary tie break.
+
+```sh
+llm-cachecheck serial prepare job.json frozen.json --answers answers.json
+```
+
+Save the reported `plan_sha256` and `answers_sha256` outside the data directory
+before collection. Set `PLAN_SHA256` and `ANSWERS_SHA256` to those exact hex
+values in your shell. Each preparation starts a new trial. Keep this one plan
+for both conditions. The checker validates roles, order, choices and pass count.
+The optional key is checked against every probe before a plan is written.
+
+```sh
+llm-cachecheck serial validate frozen.json --plan-sha256 "$PLAN_SHA256"
+```
+
+First [verify the counters](../../DOCTOR.md). Then start a **fresh, isolated**
+server with prefix caching enabled and verify its settings. Set the local
+port below to the actual port. The command sends the job in order, one request
+at a time, with no retries or proxy. It cannot change your server settings.
+
+```sh
+llm-cachecheck serial collect job.json frozen.json on http://127.0.0.1:8000/v1 enabled.jsonl --plan-sha256 "$PLAN_SHA256"
+```
+
+Stop that process. Start another fresh process with caching disabled and
+the remaining settings unchanged. Verify them before continuing.
+
+```sh
+llm-cachecheck serial collect job.json frozen.json off http://127.0.0.1:8000/v1 disabled.jsonl --plan-sha256 "$PLAN_SHA256"
+llm-cachecheck serial check frozen.json enabled.jsonl disabled.jsonl --plan-sha256 "$PLAN_SHA256"
+```
+
+The serial result measures stability. Run [study](../../STUDY.md) for the
+scored decision, even when the serial result is stable. The following
+example evaluates a price or search shortlist. Omit `--top-k 2` for routing.
+
+```sh
+llm-cachecheck study check frozen.json enabled.jsonl disabled.jsonl \
+  --plan-sha256 "$PLAN_SHA256" --answers answers.json --answers-sha256 "$ANSWERS_SHA256" --top-k 2
+```
+
+For study, exit 0 means agreement and, when scored, correct answers. Exit 1
+means a difference or incorrect answer warrants review. Exit 2 withholds
+the verdict. Keep invalid replies and failed attempts. Rerun a failed session
+on a fresh server with a new output file. Never splice in a replacement row.
+
 ## Rehearse offline
 
-Use a private directory. Install the release with `python3 -m pip install ./cachecheck`
+This section exercises the original version 1 example.
+
+Use a private directory. Install this checkout with `python3 -m pip install ./cachecheck`
 from the repository root, then change to this directory. With a portable kit,
 install the included wheel and use the copied example directory. The test
 exercises collection, comparison and error handling with invented replies.
@@ -27,8 +101,8 @@ llm-cachecheck-serial validate trial-plan.json
 ```
 
 Preparing a plan and running the tests send no requests. Keep every job,
-plan, log and client-side trace private. The example collector uses the
-matching 0.6.0 package. It refuses to overwrite files and creates
+plan, log and client-side trace private. Use the example collector from the
+same revision as the installed package. It refuses to overwrite files and creates
 owner-only output on POSIX. Use a protected directory on every platform.
 
 The example checks repeatability. The correct rankings by price are
@@ -151,16 +225,19 @@ Verify it on your actual hardware before collecting data.
 
 ## Collect on an isolated local server
 
+These steps reproduce the version 1 workflow. For a new trial, use the
+[installed commands](#start-with-the-installed-commands) above.
+
 Copy the example to `private-job.json`. Replace both prompts, the served model
 name, settings and IDs. Use a unique opaque ID and a distinct request for each
 probe. Set `order` to a permutation of all IDs. Provide one request body per ID.
 Use complete `candidates` arrays for rankings or `labels` for categorical
 outcomes. Pair members must use the same type and number of choices.
 
-The sample collector accepts greedy chat with an explicit token limit and
+Both collectors accept greedy chat with an explicit token limit and
 optional `chat_template_kwargs` containing only a boolean `enable_thinking`.
-It expects a JSON array of candidate IDs or a single label, trimming only
-outer whitespace. It preserves the original request. If your scorer has a
+They expect a JSON array of candidate IDs or a single label, trimming only
+outer whitespace. They preserve the original request. If your scorer has a
 different parser, use your own runner below. Never change the prompt or
 silently repair an invalid answer to fit this example.
 
@@ -204,10 +281,15 @@ harness can keep control of scheduling and parsing.
 ```python
 from llm_cachecheck import serial_trial
 
+# For a version 2 plan, run this ONCE per fresh process, before requests.
+# Keep these fields with that launch, even when parsing replies later.
+fields = serial_trial.start_session("frozen.json", plan_sha256=trusted_plan_sha256)
+
+# For each observation from this launch
 row = serial_trial.from_chat(
     probe_id=key, pass_number=pass_number, condition=condition,
     settings=fixed_settings, request=original_body, response=raw_reply,
-    outcome={"ranking": ordered_ids},
+    outcome={"ranking": ordered_ids}, **fields,
 )
 ```
 
@@ -215,11 +297,18 @@ Alternatively pass `{"label": value}` or `{"invalid": True}`. For other backends
 follow the row format below and validate completion and truncation upstream.
 Record independent measured values, never fill an unknown count with zero.
 
-- A plan has schema version 1, `passes`, `order`, `settings_sha256` and
+- A plan has `schema_version`, `passes`, `order`, `settings_sha256` and
   [matched pairs](../../CONTROLS.md). The two groups are `affected` and
   `control`. Use `serial_trial.digest(obj)` for the settings, each chat request,
   each response ID and serving fingerprint. It hashes compact UTF-8 JSON with
   field order preserved. Exclude the server launch switch from fixed settings.
+- Version 2 adds a random `trial_id` and optionally `answer_map_sha256` for
+  the validated key in sorted probe ID order. Every row has a matching
+  `plan_sha256` and a `session_id` unique to its arm. Preserve the generated plan
+  bytes, including the final newline. A separately stored digest checks the
+  exact file. The row digest uses compact JSON in field order plus a newline.
+  IDs help detect mixing, without authenticating an operator or proving a
+  server restart. For version 1, skip `start_session` and use `fields = {}`.
 - Each row has `id`, one-based `pass`, `condition` (`on` or `off`),
   `settings_sha256`, `request_sha256`, `response_id_sha256`, `fingerprint_sha256`,
   `prompt_tokens`, `cached_tokens` and exactly one outcome field.
