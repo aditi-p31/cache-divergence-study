@@ -88,7 +88,8 @@ if __name__ == "__main__":
     if not ok:
         print("Self-test failed. Check the original files and package version.", file=sys.stderr)
         sys.exit(2)
-    print("CacheCheck 0.5.1 | Synthetic catalog | Self-test passed")
+    from llm_cachecheck import __version__
+    print(f"CacheCheck {__version__} | Synthetic catalog | Self-test passed")
     print("Warm 9/10 -> 9/10. Cold 10/10 -> 10/10.")
     print("Review the update. The brush lookup broke (line 3) and the hinge lookup recovered (line 7).")
     print("The comparison returned 1. This self-test returns 0 because it reproduced that result.")

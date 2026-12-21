@@ -69,6 +69,60 @@ def check_answer_files(archive):
                 raise SystemExit(f"Source distribution has a stale {path}")
 
 
+def check_trial_files(archive):
+    """The offline guides, plans, collectors and tests must ship together."""
+    source = Path(__file__).resolve().parents[1]
+    members = {m.name.partition("/")[2]: m for m in archive if m.isfile()}
+    for path in ("STABILITY.md", "CONTROLS.md", "REPLAY.md", "stability.py",
+                 "controls.py", "serial_trial.py", "replay.py",
+                 "examples/stability/plan.json", "examples/stability/observations.jsonl",
+                 "examples/controls/plan.json", "examples/controls/observations.jsonl",
+                 "examples/session_replay/plan.json", "examples/session_replay/tool-plan.json",
+                 "examples/serial_trial/README.md", "examples/serial_trial/VLLM_011.md",
+                 "examples/serial_trial/job.json",
+                 "examples/serial_trial/observed.jsonl",
+                 "examples/serial_trial/collect.py", "examples/serial_trial/test_collect.py"):
+        if path not in members:
+            raise SystemExit(f"Source distribution is missing {path}")
+        with archive.extractfile(members[path]) as stream:
+            if stream.read() != (source / path).read_bytes():
+                raise SystemExit(f"Source distribution has a stale {path}")
+
+
+def check_trials(run):
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    version = run("llm-cachecheck", "--version")
+    for suffix in ("stability", "controls", "serial", "replay"):
+        name = "llm-cachecheck-" + suffix
+        if run(name, "--version") != version or not run(name, "--help"):
+            raise SystemExit(f"Unexpected version or missing help for {name}")
+        if suffix == "serial":
+            folder = examples / "serial_trial"
+            measured = json.loads(run(name, "demo"))
+            if measured["requests"] != 64 or measured["source"] != "recorded_local_model_on_synthetic_prompts":
+                raise SystemExit("Missing serial trial measurements")
+            run("python", "-IB", str(folder / "test_collect.py"))
+            run("python", "-IB", str(folder / "collect.py"), "prepare",
+                str(folder / "job.json"), "frozen.json")
+            if json.loads(run(name, "validate", "frozen.json"))["status"] != "valid_plan":
+                raise SystemExit("Serial plan validation failed")
+            run(name, "check", "frozen.json", "absent-on", "absent-off", expected=2)
+        else:
+            demo = json.loads(run(name, "demo"))
+            if demo["source"] != "synthetic" or demo["report"]["exit_code"] != 1:
+                raise SystemExit(f"{name} missed the synthetic difference")
+            if suffix == "replay":
+                for plan in ("plan.json", "tool-plan.json"):
+                    run(name, "validate", str(examples / "session_replay" / plan))
+            else:
+                folder = examples / suffix
+                example = json.loads(run(name, "check", str(folder / "plan.json"),
+                                         str(folder / "observations.jsonl"), expected=1))
+                if example != demo["report"]:
+                    raise SystemExit(f"{name} fixture differs from the offline demo")
+        print("  OK", name, "installed example")
+
+
 def check_install(artifact, example):
     print("Checking", artifact.name, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -123,6 +177,7 @@ def check_install(artifact, example):
                 or codes != {"clean": 0, "regression": 1, "invalid": 2, "incomplete": 3}):
             raise SystemExit("Installed chat demo missed a decision")
         print("  OK llm-cachecheck-chat demo")
+        check_trials(run)
 
         # Top-level unittest discovery skips the nested example. Check its
         # shipped scripts in isolation against each freshly installed package.
@@ -153,6 +208,7 @@ def main():
         files = {name.partition("/")[2] for name in archive.getnames()}
         example = chat_example(archive)
         check_answer_files(archive)
+        check_trial_files(archive)
     missing = {p.name for p in Path(__file__).resolve().parents[1].glob("test*.py")} - files
     if missing:
         raise SystemExit(f"Tests missing from the source distribution: {sorted(missing)}")

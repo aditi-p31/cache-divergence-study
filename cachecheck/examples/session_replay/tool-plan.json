@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "target": 2,
+  "requests": [
+    {
+      "model": "local-model",
+      "temperature": 0,
+      "max_tokens": 64,
+      "messages": [
+        {"role": "user", "content": "Look up order A12 and give its shipping status."}
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "lookup",
+            "parameters": {
+              "type": "object",
+              "properties": {"order": {"type": "string"}},
+              "required": ["order"]
+            }
+          }
+        }
+      ],
+      "tool_choice": "required"
+    },
+    {
+      "model": "local-model",
+      "temperature": 0,
+      "max_tokens": 64,
+      "messages": [
+        {"role": "user", "content": "Look up order A12 and give its shipping status."},
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {"id": "call-1", "type": "function", "function": {"name": "lookup", "arguments": "{\"order\":\"A12\"}"}}
+          ]
+        },
+        {"role": "tool", "tool_call_id": "call-1", "content": "Shipped"}
+      ]
+    }
+  ],
+  "baseline": [
+    {
+      "index": 0,
+      "finish_reason": "tool_calls",
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {"id": "call-1", "type": "function", "function": {"name": "lookup", "arguments": "{\"order\":\"A12\"}"}}
+        ]
+      }
+    },
+    {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Shipped"}}
+  ]
+}

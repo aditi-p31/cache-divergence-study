@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "target": 2,
+  "requests": [
+    {
+      "model": "local-model",
+      "temperature": 0,
+      "max_tokens": 64,
+      "messages": [
+        {"role":"user","content":"Our dispatch board lists orders A12, B21 and C10. The status of A12 is shipped, B21 is pending and C10 is packed. Reply with just the pending order ID."}
+      ]
+    },
+    {
+      "model": "local-model",
+      "temperature": 0,
+      "max_tokens": 64,
+      "messages": [
+        {"role":"user","content":"Our dispatch board lists orders A12, B21 and C10. The status of A12 is shipped, B21 is pending and C10 is packed. Reply with just the pending order ID."},
+        {"role":"assistant","content":"B21"},
+        {"role":"user","content":"Which order is packed? Reply with just the ID."}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{"id":"search","pass":1,"ranking":["A","C","B"]}
+{"id":"route","pass":1,"label":"north"}
+{"id":"search","pass":2,"ranking":["A","B","C"]}
+{"id":"route","pass":2,"label":"north"}
+{"id":"search","pass":3,"ranking":["A","B","C"]}
+{"id":"route","pass":3,"label":"south"}
+{"id":"search","pass":4,"ranking":["A","B","C"]}
+{"id":"route","pass":4,"label":"north"}

@@ -8,6 +8,8 @@ Test whether prompt caching changes LLM answers or task scores. Compare warm and
 
 Both releases get 9/10 with a warm cache. Which answer broke? Inspect the synthetic replies, switch to **Cold loss** and compare the control. No setup or uploads are needed.
 
+**Source preview** · [Check repeated rankings or labels](cachecheck/STABILITY.md) · [Run a serial cache-on/off trial](cachecheck/examples/serial_trial/README.md) · [Test matched controls](cachecheck/CONTROLS.md) · [Replay a chat across a restart](cachecheck/REPLAY.md). The [offline examples](cachecheck/README.md#source-preview) run without a GPU.
+
 Artifact for the paper *Same Request, Different Answer: Quantization Amplifies
 Cache-Induced Divergence in LLM Serving*
 ([IEEE Access, Early Access](https://doi.org/10.1109/ACCESS.2026.3749922); preprint [arXiv:2609.04748](https://arxiv.org/abs/2609.04748)).

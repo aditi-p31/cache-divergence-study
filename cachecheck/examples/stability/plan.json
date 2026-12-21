@@ -1,0 +1,7 @@
+{
+  "passes": 4,
+  "probes": [
+    {"id": "search", "candidates": ["A", "B", "C"]},
+    {"id": "route", "labels": ["north", "south"]}
+  ]
+}

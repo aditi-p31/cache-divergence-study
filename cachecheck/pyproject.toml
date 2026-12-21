@@ -40,6 +40,10 @@ llm-cachecheck-scores = "llm_cachecheck.scores:main"
 llm-cachecheck-collect = "llm_cachecheck.collect:main"
 llm-cachecheck-score-gate = "llm_cachecheck.score_gate:main"
 llm-cachecheck-chat = "llm_cachecheck.recorded_chat:main"
+llm-cachecheck-stability = "llm_cachecheck.stability:main"
+llm-cachecheck-replay = "llm_cachecheck.replay:main"
+llm-cachecheck-controls = "llm_cachecheck.controls:main"
+llm-cachecheck-serial = "llm_cachecheck.serial_trial:main"
 
 [tool.hatch.version]
 path = "cachecheck.py"
@@ -54,6 +58,11 @@ bypass-selection = true
 "cachecheck.py" = "llm_cachecheck/__init__.py"
 "compare.py" = "llm_cachecheck/compare.py"
 "evaluation.py" = "llm_cachecheck/evaluation.py"
+"stability.py" = "llm_cachecheck/stability.py"
+"replay.py" = "llm_cachecheck/replay.py"
+"controls.py" = "llm_cachecheck/controls.py"
+"serial_trial.py" = "llm_cachecheck/serial_trial.py"
+"examples/serial_trial/observed.jsonl" = "llm_cachecheck/serial_observed.jsonl"
 "examples/replay.py" = "llm_cachecheck/demo.py"
 "examples/qwen2.5-3b-q4km_metal_b12138.json" = "llm_cachecheck/qwen2.5-3b-q4km_metal_b12138.json"
 "examples/scored_pairs.py" = "llm_cachecheck/scores.py"
@@ -63,6 +72,7 @@ bypass-selection = true
 "examples/recorded_chat/demo.py" = "llm_cachecheck/chat_demo.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["cachecheck.py", "compare.py", "evaluation.py", "test_*.py",
+include = ["cachecheck.py", "compare.py", "evaluation.py", "stability.py", "replay.py",
+           "STABILITY.md", "REPLAY.md", "CONTROLS.md", "controls.py", "serial_trial.py", "test_*.py",
            "README.md", "EVALUATION.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "examples/",
            "scripts/check_install.py"]

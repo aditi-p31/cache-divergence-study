@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "blocks": 2,
+  "settings_sha256": "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
+  "pairs": [
+    {
+      "affected": {
+        "id": "alpha",
+        "request_sha256": "8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8",
+        "candidates": [
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "control": {
+        "id": "beta",
+        "request_sha256": "f44e64e75f3948e9f73f8dfa94721c4ce8cbb4f265c4790c702b2d41cfbf2753",
+        "candidates": [
+          "A",
+          "B",
+          "C"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "passes": 4,
+  "settings": {"server_build": "replace-with-build", "model_revision": "replace-with-revision", "parser": "json-list-or-exact-label-v1"},
+  "order": ["a1", "c1"],
+  "pairs": [
+    {
+      "affected": {"id": "a1", "candidates": ["A", "B", "C"]},
+      "control": {"id": "c1", "candidates": ["A", "B", "C"]}
+    }
+  ],
+  "requests": {
+    "a1": {
+      "model": "local-model",
+      "temperature": 0,
+      "max_tokens": 64,
+      "messages": [{"role":"user","content":"Rank the offers from lowest to highest price. Output only a JSON array of IDs, e.g. [\"A\",\"B\",\"C\"]. A costs 18, B costs 6, C costs 10."}]
+    },
+    "c1": {
+      "model": "local-model",
+      "temperature": 0,
+      "max_tokens": 64,
+      "messages": [{"role":"user","content":"Rank the offers from lowest to highest price. Output only a JSON array of IDs, e.g. [\"A\",\"B\",\"C\"]. A costs 12, B costs 8, C costs 16."}]
+    }
+  }
+}

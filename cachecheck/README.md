@@ -2,11 +2,47 @@
 
 **Does prompt caching change a model’s answers or an evaluation score?**
 Measure one server, compare builds or check repeated task scores.
-Python 3.8+, standard library only. [Changes in 0.5.1](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CHANGELOG.md)
+Python 3.8+, standard library only. [Changes](CHANGELOG.md)
 
 [Try five synthetic comparisons in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck) · [Rehearse a two-build release check from source](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck/examples/answer_key)
 
 [Inspect and vLLM GPU pilot](https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck-inspect-gsm8k) · Two ways of requesting cache off produced three repeatable grade changes on 100 GSM8K questions. The redacted table and checker run offline.
+
+## Source preview
+
+Version `0.6.0.dev1` adds four commands. Install this checkout in a separate
+environment to try them. The PyPI 0.5.1 instructions below still apply to the
+published release.
+
+| Question | Start here |
+|---|---|
+| Did a ranking or decision change on the first pass, later, or throughout? | [Check saved observations](STABILITY.md) with `llm-cachecheck-stability` |
+| Can I run the same ordered workload with prefix caching enabled and disabled? | [Serial trial and telemetry preflight](examples/serial_trial/README.md) with `llm-cachecheck-serial` |
+| Do previously unstable probes differ from matched controls after deliberate priming? | [Counterbalanced experiment](CONTROLS.md) with `llm-cachecheck-controls` |
+| Would a fresh server answer a saved request differently after a restart? | [Replay fixed chat histories](REPLAY.md) with `llm-cachecheck-replay` |
+
+From the repository root, run these commands in a new virtual environment.
+
+```sh
+python3 -m pip install ./cachecheck
+llm-cachecheck-stability demo
+llm-cachecheck-controls demo
+llm-cachecheck-replay demo
+llm-cachecheck-serial demo
+python3 -IB cachecheck/examples/serial_trial/test_collect.py
+```
+
+The first three demos use invented data. The serial demo rechecks
+[64 local model observations](examples/serial_trial/README.md#recorded-example)
+on invented prompts. All run offline and exit 0 after reproducing their
+expected differences. A real comparison returns 0 for
+agreement, 1 for a difference and 2 for invalid or inconclusive evidence.
+Check the result of the comparison itself. Preparing a plan or collecting
+one run cannot establish agreement.
+
+Keep raw requests, receipts and logs private. Review aggregate output before
+sharing. A repeatable disagreement can motivate an investigation. It does
+not establish its cause, answer quality or the outcome of a live agent task.
 
 ## Try it without a server
 
