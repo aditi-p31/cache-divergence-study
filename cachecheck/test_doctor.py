@@ -82,6 +82,21 @@ class DoctorTest(unittest.TestCase):
             paths[-1].write_text(json.dumps(value), encoding="utf-8")
         return self.cli("preflight", *paths, reason=reason)
 
+    def test_retried_or_failed_attempt_never_establishes_a_cache_hit(self):
+        for field, value in (("retries", 1), ("retried", True), ("attempt", 2),
+                             ("retry", 0), ("http_status", 503), ("status_code", "200")):
+            with self.subTest(field=field):
+                self.captures, self.events = fixture()
+                self.captures[1]["response"][field] = value
+                result = self.preflight("unverified_attempt")
+                self.assertEqual(result["position"], "repeat")
+                self.join("--preflight", "--out", self.out, reason="unverified_attempt")
+                self.assertFalse(self.out.exists())
+        self.captures, self.events = fixture()
+        self.captures[1]["response"].update(status_code=200, retry=False, attempts=1)
+        self.preflight()
+        self.join("--expected", 3)
+
     def test_guidance_and_demo_never_claim_to_test_a_server(self):
         self.assertEqual(self.cli()["status"], "guidance")
         demo = self.cli("demo")

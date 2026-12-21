@@ -40,6 +40,7 @@ each reply. Restart all processes before collecting actual observations.
 | `first_not_cold` or `off_hit` | Check for prior traffic, a shared cache or traffic routed to the wrong process. |
 | `repeat_missed` | Confirm the prefix is long enough for at least one cache block. Check routing, batching and eviction. |
 | `duplicate_response_id`, `order_changed` or `incomplete_coverage` | Inspect retries, skipped requests and interleaved traffic. Preserve every attempt. Repeat on isolated processes if ambiguous. |
+| `unverified_attempt` | The reply reports an unsuccessful HTTP status, a retry or malformed attempt metadata. An earlier attempt may have warmed the cache. Repeat with a fresh process and check the independent request log. |
 | `scope_changed` | Check the run, process and cache policy in both independent exports. |
 
 **vLLM 0.11.0.** The stock nonstreaming chat handler can omit a measured zero

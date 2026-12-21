@@ -22,6 +22,8 @@ else:
 
 PLAN_BYTES = 8 * 1024 * 1024
 TRACE_BYTES = 2 * PLAN_BYTES
+COMPACT_TRACE_BYTES = 256 * 1024 * 1024
+COMPACT_ROW_BYTES = 8 * 1024 * 1024
 REPLY_BYTES = 2 * 1024 * 1024
 RECEIPT_BYTES = 256 * 1024
 MAX_REQUESTS = 128
@@ -89,10 +91,15 @@ def _decode(raw, limit):
     return _object(raw.decode("utf-8"))
 
 
-def _read(path, limit):
+def _read(path, limit, *, replay_plan=False):
     _require(Path(path).is_file(), "expected_regular_file")
     with open(path, "rb") as stream:
-        return _decode(stream.read(limit + 1), limit)
+        raw = stream.read(limit + 1)
+    obj = _decode(raw, limit)
+    if replay_plan and obj.get("schema_version") == 2:
+        # Check original digits before normalizing or verifying reconstructed hashes.
+        _check_request_precision(raw, field="templates")
+    return obj
 
 
 def _function_name(fn):
@@ -268,6 +275,11 @@ def _answer(choice, body):
 
 
 def _plan(obj):
+    if _integer(obj.get("schema_version"), 2, 2):
+        _require(set(obj) == {"schema_version", "target", "templates", "requests",
+                              "baseline", "expanded_sha256"}, "invalid_plan_schema")
+        _require(_compact_digest(obj) == obj["expanded_sha256"], "expanded_digest_mismatch")
+        return obj
     _require(set(obj) in ({"schema_version", "target", "requests"},
                           {"schema_version", "target", "requests", "baseline"})
              and _integer(obj["schema_version"], 1, 1), "invalid_plan_schema")
@@ -314,6 +326,7 @@ def _post(endpoint, request):
 def _checked_answer(response, body):
     _require(isinstance(response, dict), "invalid_response")
     _require(response.get("truncated", False) is False, "truncated_response")
+    _check_trace_attempt(response)
     check_completion(response)
     choices = response.get("choices")
     _require(response.get("object", "chat.completion") == "chat.completion"
@@ -388,13 +401,17 @@ def _check_extension(previous, recorded, current):
     n = len(prior)
     _require(len(messages) >= n + 2 and _encode(messages[:n]) == _encode(prior),
              "history_prefix_changed")
-    _require(messages[n]["role"] == "assistant"
-             and all(m["role"] != "assistant" for m in messages[n + 1:]),
+    _check_append(recorded, messages[n:])
+
+
+def _check_append(recorded, appended):
+    _require(len(appended) >= 2 and appended[0]["role"] == "assistant"
+             and all(m["role"] != "assistant" for m in appended[1:]),
              "unmatched_assistant_turn")
     # Ignore inert response metadata, but require the *ordered* original call IDs.
     # This is stricter than comparing newly generated replies across fresh runs.
     ids, answer = _assistant(recorded["message"])
-    copied_ids, copied_answer = _assistant(messages[n])
+    copied_ids, copied_answer = _assistant(appended[0])
     _require(list(ids) == list(copied_ids) and answer == copied_answer,
              "history_answer_changed")
 
@@ -403,10 +420,10 @@ class _FloatToken(str):
     """Distinguish original JSON numbers from strings in an already checked trace."""
 
 
-def _check_request_precision(line):
+def _check_request_precision(line, *, field="request"):
     # The normal decoder has validated all numbers and ruled out underflow.
     # Inspect original digits only for values that will be sent to the server.
-    pending = [json.loads(line, parse_float=_FloatToken)["request"]]
+    pending = [json.loads(line, parse_float=_FloatToken).get(field)]
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
@@ -432,20 +449,86 @@ def _check_trace_attempt(response):
         _require(_integer(response.get(key, 1), 1, 1), "retry_or_invalid_attempt")
 
 
-def _trace_plan(path, expected, target, history):
+def _bodies(plan):
+    """Yield complete requests without retaining the expanded conversation."""
+    if plan["schema_version"] == 1:
+        yield from plan["requests"]
+        return
+    messages = []
+    for turn in plan["requests"]:
+        # Replacing an existing key preserves its position. A new list also keeps
+        # previously emitted bodies unchanged even when the caller retains them.
+        messages = messages + turn["append"]
+        yield dict(plan["templates"][turn["template"]], messages=messages)
+
+
+def _compact_digest(plan):
+    """Validate and hash the equivalent v1 import without materializing it."""
+    turns, templates, choices = plan["requests"], plan["templates"], plan["baseline"]
+    _require(type(turns) is list and 2 <= len(turns) <= MAX_REQUESTS
+             and _integer(plan["target"], 2, len(turns)), "invalid_target_or_request_count")
+    _require(type(choices) is list and len(choices) == len(turns), "incomplete_baseline")
+    _require(type(templates) is list and 1 <= len(templates) <= len(turns)
+             and all(type(t) is dict and "messages" in t and t["messages"] is None
+                     for t in templates), "invalid_templates")
+    used = set()
+    for i, turn in enumerate(turns, 1):
+        with _at_position(i):
+            _require(type(turn) is dict and set(turn) == {"template", "append", "request_sha256"}
+                     and _integer(turn["template"], 0, len(templates) - 1)
+                     and type(turn["append"]) is list and turn["append"]
+                     and _is_hash(turn["request_sha256"]), "invalid_compact_turn")
+            used.add(turn["template"])
+    _require(len(used) == len(templates), "unused_template")
+
+    # Match _encode on an imported v1 plan, including its field order.
+    digest = hashlib.sha256(b'{"schema_version":1,"target":' + _encode(plan["target"])
+                            + b',"requests":[')
+    remaining = COMPACT_TRACE_BYTES
+    for i, body in enumerate(_bodies(plan), 1):
+        with _at_position(i):
+            encoded = _encode(body)
+            _require(len(encoded) <= COMPACT_ROW_BYTES, "request_too_large")
+            remaining -= len(encoded)
+            _require(remaining >= 0, "expanded_requests_too_large")
+            turn = turns[i - 1]
+            _require(hashlib.sha256(encoded).hexdigest() == turn["request_sha256"],
+                     "request_digest_mismatch")
+            _request(body)
+            if i == 1:
+                model = body["model"]
+            else:
+                _require(body["model"] == model, "mixed_models")
+                _check_append(choices[i - 2], turn["append"])
+                digest.update(b",")
+            _require(len(_encode(choices[i - 1])) <= REPLY_BYTES, "response_too_large")
+            _answer(choices[i - 1], body)
+            digest.update(encoded)
+    digest.update(b'],"baseline":')
+    digest.update(_encode(choices))
+    digest.update(b"}")
+    return digest.hexdigest()
+
+
+def _trace_plan(path, expected, target, history, *, compact=False):
     _require(2 <= target <= expected <= MAX_REQUESTS, "invalid_target_or_request_count")
+    _require(not compact or history == "append-only", "compact_requires_append_only")
     _require(Path(path).is_file(), "expected_regular_file")
     requests, choices, seen = [], [], set()
-    remaining = TRACE_BYTES
+    templates, indexes = [], {}
+    retained, previous = 0, None
+    remaining = COMPACT_TRACE_BYTES if compact else TRACE_BYTES
+    row_limit = COMPACT_ROW_BYTES if compact else TRACE_BYTES
     with open(path, "rb") as stream:
         for position in range(1, expected + 1):
             with _at_position(position):
-                line = stream.readline(remaining + 1)
+                line = stream.readline(min(remaining, row_limit) + 1)
                 _require(line, "incomplete_trace")
                 remaining -= len(line)
                 _require(remaining >= 0, "trace_too_large")
+                _require(len(line) <= row_limit, "trace_record_too_large")
                 _require(line.strip(), "blank_trace_record")
-                record = _decode(line, TRACE_BYTES)
+                record = _decode(line, row_limit)
                 _require(set(record) == {"session_id", "position", "request", "response"}
                          and _label(record["session_id"]), "invalid_trace_record")
                 _require(_integer(record["position"], position, position),
@@ -457,38 +540,65 @@ def _trace_plan(path, expected, target, history):
                     session = record["session_id"]
                 else:
                     _require(record["session_id"] == session, "mixed_sessions")
-                    _require(body["model"] == requests[0]["model"], "mixed_models")
+                    _require(body["model"] == previous["model"], "mixed_models")
                     if history == "append-only":
-                        _check_extension(requests[-1], choices[-1], body)
+                        _check_extension(previous, choices[-1], body)
                 _require(len(_encode(response)) <= REPLY_BYTES, "response_too_large")
                 _checked_answer(response, body)
-                _check_trace_attempt(response)
                 if response.get("usage") is not None or response.get("timings") is not None:
                     _usage(response, body, archived=True)
                 if position == 1:
                     fingerprint = response.get("system_fingerprint")
                 _require(response.get("system_fingerprint") == fingerprint, "fingerprint_changed")
-                _require(response["id"] not in seen, "duplicate_response_id")
-                seen.add(response["id"])
-                requests.append(body)
-                choices.append(response["choices"][0])
+                identifier = _sha(response["id"]) if compact else response["id"]
+                _require(identifier not in seen, "duplicate_response_id")
+                seen.add(identifier)
+                choice = response["choices"][0]
+                if compact:
+                    # Intern only byte-identical settings, preserving tool parameter
+                    # order, nested field types and the location of messages itself.
+                    template = dict(body, messages=None)
+                    key = _encode(template)
+                    if key not in indexes:
+                        indexes[key] = len(templates)
+                        templates.append(template)
+                        retained += len(key)
+                    offset = len(previous["messages"]) if previous else 0
+                    turn = dict(template=indexes[key], append=body["messages"][offset:],
+                                request_sha256=_sha(body))
+                    retained += len(_encode(turn)) + len(_encode(choice))
+                    _require(retained <= PLAN_BYTES, "plan_too_large")
+                    requests.append(turn)
+                else:
+                    requests.append(body)
+                choices.append(choice)
+                previous = body
         with _at_position(expected + 1):
             _require(not stream.read(1), "extra_trace_record")
+    if compact:
+        plan = dict(schema_version=2, target=target, templates=templates,
+                    requests=requests, baseline=choices)
+        plan["expanded_sha256"] = _compact_digest(plan)
+        _require(len(_encode(plan)) + 1 <= PLAN_BYTES, "plan_too_large")
+        return plan
     return dict(schema_version=1, target=target, requests=requests, baseline=choices)
 
 
 def _import_trace(args):
     history = args.history or "append-only"
-    plan = _trace_plan(args.trace, args.expected, args.target, history)
+    plan = _trace_plan(args.trace, args.expected, args.target, history, compact=args.compact)
     encoded = _encode(plan) + b"\n"
     _require(len(encoded) <= PLAN_BYTES, "plan_too_large")
     if args.out is not None:
         _require(args.out != "-", "private_output_required")
         with open(args.out, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
             out.write(encoded)
-    return dict(status="valid_trace" if args.out is None else "plan_written", exit_code=0,
-                requests=len(plan["requests"]), target=plan["target"], has_baseline=True,
-                history_status="append_only" if history == "append-only" else "unverified")
+    result = dict(status="valid_trace" if args.out is None else "plan_written", exit_code=0,
+                  requests=len(plan["requests"]), target=plan["target"], has_baseline=True,
+                  history_status="append_only" if history == "append-only" else "unverified")
+    if args.compact:
+        result["plan_schema_version"] = 2
+    return result
 
 
 def _start(plan, arm):
@@ -506,8 +616,10 @@ def _collect(plan, arm, endpoint, post=None):
     if post is None:
         post = _post
     rows, ids = [], set()
-    for pos in range(_start(plan, arm), len(plan["requests"]) + 1):
-        body = plan["requests"][pos - 1]
+    start = _start(plan, arm)
+    for pos, body in enumerate(_bodies(plan), 1):
+        if pos < start:
+            continue
         row = _observe(post(endpoint, body), body)
         _exposure(arm, pos, plan["target"], row["cached_tokens"])
         _require(row["response_id_sha256"] not in ids, "duplicate_response_id")
@@ -540,9 +652,16 @@ def _checked_rows(receipt, plan, plan_sha):
     ids = set()
     for pos, row in enumerate(rows, start):
         body = plan["requests"][pos - 1]
+        if plan["schema_version"] == 2:
+            # _compact_digest already verified the complete request. Only its
+            # token limit and digest are needed here, even across 32 receipts.
+            expected = body["request_sha256"]
+            body = plan["templates"][body["template"]]
+        else:
+            expected = _sha(body)
         _require(isinstance(row, dict)
                  and set(row) == {*hashes, "prompt_tokens", "completion_tokens", "cached_tokens"}
-                 and all(_is_hash(row[k]) for k in hashes) and row["request_sha256"] == _sha(body),
+                 and all(_is_hash(row[k]) for k in hashes) and row["request_sha256"] == expected,
                  "invalid_observation")
         _counts(row["prompt_tokens"], row["completion_tokens"], row["cached_tokens"], body)
         _exposure(arm, pos, plan["target"], row["cached_tokens"])
@@ -551,14 +670,16 @@ def _checked_rows(receipt, plan, plan_sha):
     return rows
 
 
-def _compare(plan, receipts):
+def _comparison(plan, receipts):
+    """Return a public verdict and the private evidence needed for prefix checks."""
     plan_sha = _sha(plan)
     n, target = len(plan["requests"]), plan["target"]
     seen, response_ids, fingerprints = set(), set(), set()
     counts = dict.fromkeys(ARMS, 0)
-    reference = {}
+    reference, signatures = {}, []
     for receipt in receipts:
         rows = _checked_rows(receipt, plan, plan_sha)
+        signatures.append(receipt["receipt_sha256"])
         _require(receipt["run_id"] not in seen, "duplicate_run")
         seen.add(receipt["run_id"])
         arm = receipt["arm"]
@@ -574,7 +695,7 @@ def _compare(plan, receipts):
                      "unstable_repeats")
     _require(2 <= counts["warm"] == counts["cold"] <= 16, "need_balanced_repeats")
     first, drift = None, None
-    for pos, body in enumerate(plan["requests"], 1):
+    for pos, body in enumerate(_bodies(plan), 1):
         warm = reference["warm", pos]
         if "baseline" in plan:
             expected = _answer(plan["baseline"][pos - 1], body)
@@ -593,11 +714,111 @@ def _compare(plan, receipts):
                    cold_target_cached_tokens=reference["cold", target]["cached_tokens"],
                    target_prompt_tokens=reference["warm", target]["prompt_tokens"])
     if drift is not None:
-        return dict(summary, status="inconclusive", exit_code=2, reason="control_changed",
-                    baseline_status="mismatch", first_control_difference=drift)
-    return dict(summary, status="difference" if first else "agreement", exit_code=int(bool(first)),
-                baseline_status="matched" if "baseline" in plan else "unverified",
-                first_difference=first)
+        report = dict(summary, status="inconclusive", exit_code=2, reason="control_changed",
+                      baseline_status="mismatch", first_control_difference=drift)
+    else:
+        report = dict(summary, status="difference" if first else "agreement", exit_code=int(bool(first)),
+                      baseline_status="matched" if "baseline" in plan else "unverified",
+                      first_difference=first)
+    return report, dict(runs=seen, responses=response_ids, fingerprints=fingerprints,
+                        reference=reference, signatures=sorted(signatures))
+
+
+def _compare(plan, receipts):
+    return _comparison(plan, receipts)[0]
+
+
+def _receipts(paths):
+    _require(4 <= len(paths) <= 32, "need_balanced_repeats")
+    return (_read(path, RECEIPT_BYTES) for path in paths)
+
+
+def _verify_history(plan):
+    _require("baseline" in plan, "missing_baseline")
+    if plan["schema_version"] == 1:  # Version 2 always checks this during validation.
+        requests = plan["requests"]
+        for i in range(1, len(requests)):
+            with _at_position(i + 1):
+                _check_extension(requests[i - 1], plan["baseline"][i - 1], requests[i])
+
+
+def _prefix(plan, end):
+    """Remove only later requests. Retain every warm-up and the original restart."""
+    prefix = dict(plan, requests=plan["requests"][:end], baseline=plan["baseline"][:end])
+    if plan["schema_version"] == 2:
+        # A discarded turn might be the only user of a template.
+        used = sorted({turn["template"] for turn in prefix["requests"]})
+        indices = {old: new for new, old in enumerate(used)}
+        prefix["templates"] = [plan["templates"][i] for i in used]
+        prefix["requests"] = [dict(turn, template=indices[turn["template"]])
+                              for turn in prefix["requests"]]
+        prefix["expanded_sha256"] = _compact_digest(prefix)
+    return prefix
+
+
+def _verify_prefix(candidate, reruns, result, original):
+    """Check fresh observations against both arms of the complete experiment."""
+    repeated, new = _comparison(candidate, _receipts(reruns))
+    _require(original["runs"].isdisjoint(new["runs"]), "duplicate_run")
+    _require(original["responses"].isdisjoint(new["responses"]), "duplicate_response_id")
+    _require(original["fingerprints"] == new["fingerprints"], "fingerprint_changed")
+    _require(repeated["repeats_per_arm"] == result["repeats_per_arm"], "repeat_count_changed")
+    _require(repeated["baseline_status"] == "matched", "control_changed")
+    first_changed = None
+    for (arm, pos), row in new["reference"].items():
+        prior = original["reference"][arm, pos]
+        with _at_position(pos):
+            _require(row["request_sha256"] == prior["request_sha256"], "request_digest_mismatch")
+            _require(row["prompt_tokens"] == prior["prompt_tokens"], "prompt_length_changed")
+            _require(row["cached_tokens"] == prior["cached_tokens"], "cache_exposure_changed")
+            if row["answer_sha256"] != prior["answer_sha256"]:
+                if first_changed is None or pos < first_changed:
+                    first_changed = pos
+            else:
+                _require(row["completion_tokens"] == prior["completion_tokens"],
+                         "completion_count_changed")
+    if first_changed is not None:
+        return dict(result, status="not_reproduced", exit_code=1,
+                    first_changed_answer=first_changed,
+                    candidate_first_difference=repeated["first_difference"])
+    _require(repeated["first_difference"] == result["first_difference"], "difference_changed")
+    return dict(result, status="reproduced", exit_code=0)
+
+
+def _trim(plan, args):
+    _verify_history(plan)
+    source, original = _comparison(plan, _receipts(args.receipts))
+    _require(source["baseline_status"] == "matched", "control_changed")
+    _require(source["status"] == "difference", "no_difference")
+    _require(not args.require_fingerprint or source["fingerprint_status"] == "consistent",
+             "missing_fingerprint")
+    end = source["first_difference"]
+    _require(end < source["requests"], "no_shorter_prefix")
+    candidate = _prefix(plan, end)
+    result = dict(source_requests=source["requests"], requests=end, target=plan["target"],
+                  first_difference=end, repeats_per_arm=source["repeats_per_arm"],
+                  fingerprint_status=source["fingerprint_status"], baseline_status="matched")
+    manifest = dict(result, schema_version=1, tool_version=__version__,
+                    source_plan_sha256=_sha(plan), receipt_sha256=original["signatures"],
+                    candidate_plan_sha256=_sha(candidate))
+    files = {"source.json": _encode(manifest) + b"\n", "plan.json": _encode(candidate) + b"\n"}
+    _require(len(files["plan.json"]) <= PLAN_BYTES, "plan_too_large")
+    if args.command == "trim":
+        _require(args.out != "-", "private_output_required")
+        folder = Path(args.out)
+        folder.mkdir(mode=0o700)
+        for name, data in files.items():
+            with open(folder / name, "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
+                out.write(data)
+        return dict(result, status="candidate_written", exit_code=0)
+    # Re-derive the candidate. Never trust a user-supplied manifest or plan to
+    # describe how the original comparison was shortened.
+    for name, expected in files.items():
+        path = Path(args.candidate) / name
+        _require(path.is_file(), "missing_trim_file")
+        with path.open("rb") as stream:
+            _require(stream.read(len(expected) + 1) == expected, "trim_file_changed")
+    return _verify_prefix(candidate, args.reruns, result, original)
 
 
 def _demo():
@@ -634,7 +855,7 @@ class _Parser(argparse.ArgumentParser):
 class _Once(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         _require(getattr(namespace, self.dest) is None, "duplicate_option")
-        setattr(namespace, self.dest, values)
+        setattr(namespace, self.dest, True if self.nargs == 0 else values)
 
 
 def _cli(argv):
@@ -651,6 +872,8 @@ def _cli(argv):
                        help="first request after restart, numbered from 1")
     trace.add_argument("--history", choices=("append-only", "transformed"), action=_Once,
                        help="require append-only history (default) or leave continuity unverified")
+    trace.add_argument("--compact", action=_Once, nargs=0,
+                       help="store an append-only session as a compact version 2 plan")
     trace.add_argument("--out", action=_Once, help="new private plan file, omit to check only")
     validate = commands.add_parser("validate", help="check a plan offline", allow_abbrev=False)
     validate.add_argument("plan")
@@ -666,24 +889,38 @@ def _cli(argv):
     compare = commands.add_parser("compare", help="check two or more receipts per arm offline")
     compare.add_argument("plan")
     compare.add_argument("receipts", nargs="+")
+    trim = commands.add_parser("trim", help="keep the prefix through the first difference",
+                               allow_abbrev=False)
+    verify = commands.add_parser("verify-trim", help="check fresh prefix runs against the full replay",
+                                 allow_abbrev=False)
+    for command in (trim, verify):
+        command.add_argument("plan", help="original full plan with an append-only history and baseline")
+        command.add_argument("receipts", nargs="+", help="all original warm and cold receipts")
+        command.add_argument("--require-fingerprint", action=_Once, nargs=0,
+                             help="hold if the server omitted its fingerprint")
+    trim.add_argument("--out", action=_Once, required=True,
+                      help="new private directory for plan.json and source.json")
+    verify.add_argument("--candidate", action=_Once, required=True,
+                        help="directory created by trim")
+    verify.add_argument("--reruns", action=_Once, nargs="+", required=True,
+                        help="all new warm and cold receipts for the shorter plan")
     args = parser.parse_args(argv)
     if args.command == "demo":
         return _demo()
     if args.command == "import":
         return _import_trace(args)
-    plan = _plan(_read(args.plan, PLAN_BYTES))
+    plan = _plan(_read(args.plan, PLAN_BYTES, replay_plan=True))
     if args.command == "compare":
-        _require(4 <= len(args.receipts) <= 32, "need_balanced_repeats")
-        return _compare(plan, (_read(path, RECEIPT_BYTES) for path in args.receipts))
+        return _compare(plan, _receipts(args.receipts))
+    if args.command in ("trim", "verify-trim"):
+        return _trim(plan, args)
     if args.command == "validate":
         result = dict(status="valid_plan", exit_code=0, requests=len(plan["requests"]),
                       target=plan["target"], has_baseline="baseline" in plan)
-        if args.history == "append-only":
-            _require("baseline" in plan, "missing_baseline")
-            requests = plan["requests"]
-            for i in range(1, len(requests)):
-                with _at_position(i + 1):
-                    _check_extension(requests[i - 1], plan["baseline"][i - 1], requests[i])
+        if plan["schema_version"] == 2:
+            result.update(plan_schema_version=2, history_status="append_only")
+        elif args.history == "append-only":
+            _verify_history(plan)
             result["history_status"] = "append_only"
         return result
     endpoint = _endpoint(args.base_url)
