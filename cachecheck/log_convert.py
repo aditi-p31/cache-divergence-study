@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Turn a private LiteLLM request log into a trace for llm-cachecheck-replay import.
+
+Works offline and sends nothing. Every request in the trace is the body that
+LiteLLM handed to its HTTP client, and every answer is the one it got back. If
+the log does not hold them, the command stops. It never fills in a missing part.
+See CONVERT.md in the CacheCheck repository.
+"""
+
+from contextlib import contextmanager
+from itertools import count
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import sys
+
+if __package__:
+    from . import __version__, replay
+else:
+    from cachecheck import __version__
+    import replay
+
+
+LOG_BYTES = 16 * replay.TRACE_BYTES
+# Providers whose logged body was compared with the body a server received.
+PROVIDERS = ("openai", "hosted_vllm")
+REDACTED = "redacted-by-litellm"
+
+_require = replay._require
+
+
+def _payload(record):
+    """Return LiteLLM's payload, or name the reason why this row has no sent body."""
+    attributes = record.get("attributes")
+    _require("resourceSpans" not in record and not (
+        isinstance(attributes, dict) and any(k.startswith("gen_ai.") for k in attributes)),
+        "opentelemetry_spans_lose_request_parts")
+    # The standard payload on its own, as many LiteLLM integrations store it.
+    _require(not {"call_type", "model_parameters"} <= set(record), "sent_body_not_recorded")
+    payload = record.get("standard_logging_object")
+    _require(isinstance(payload, dict) and "call_type" in payload, "unrecognized_log_format")
+    return payload
+
+
+def _check_call(record, payload):
+    """One completed chat call that LiteLLM sent once, as far as the log shows."""
+    _require(payload["call_type"] in ("completion", "acompletion"), "not_a_chat_completion")
+    _require(payload.get("status") == "success", "failed_call")
+    _require(payload.get("cache_hit") in (None, False), "answer_from_litellm_cache")
+    for key in ("attempted_retries", "attempted_fallbacks"):
+        _require(record.get(key) in (None, 0), "retried_call")
+    _require(record.get("attempts") in (None, 1), "retried_call")
+    _require(not payload.get("stream"), "streamed_call")
+    _require(payload.get("custom_llm_provider") in PROVIDERS, "provider_not_tested")
+    body, answer = record.get("sent_body"), record.get("answer")
+    _require(REDACTED not in json.dumps([body, answer]), "content_redacted")
+    _require(isinstance(body, dict), "sent_body_not_recorded")
+    _require(isinstance(answer, str), "answer_not_recorded")
+    _require(not body.get("stream"), "streamed_call")
+
+
+def _body(record, payload):
+    body = dict(record["sent_body"])
+    if payload["custom_llm_provider"] == "openai" and "extra_body" in body:
+        # The OpenAI client adds these fields to the body, over equal names.
+        extra = body.pop("extra_body")
+        _require(extra is None or isinstance(extra, dict), "invalid_data")
+        body.update(extra or {})
+    return body
+
+
+@contextmanager
+def _at_line(number):
+    """Like replay._at_position, for a line of the log instead of a request."""
+    try:
+        with replay._at_position(number):
+            yield
+    except replay.InvalidReplay as error:
+        error.line, error.position = number, None
+        raise
+
+
+def _rows(stream, session):
+    """Yield (session id, record, payload) for one session, in log order."""
+    size, chosen, kinds = 0, session, set()
+    for number in count(1):
+        with _at_line(number):
+            line = stream.readline(replay.TRACE_BYTES + 1)
+            size += len(line)
+            _require(size <= LOG_BYTES, "log_too_large")
+            if not line:
+                return
+            record = replay._decode(line, replay.TRACE_BYTES)
+            payload = _payload(record)
+            # LiteLLM fills session_id only when request correlation is on.
+            # Otherwise the caller's session id is in trace_id.
+            own, trace = payload.get("session_id"), payload.get("trace_id")
+            name = own or trace
+            _require(replay._label(name), "missing_session_id")
+            chosen = name if chosen is None else chosen
+            if name != chosen:
+                _require(session is not None, "mixed_sessions")
+                _require(trace != chosen, "ambiguous_session")
+                continue
+            kinds.add(bool(own))
+            _require(len(kinds) == 1, "ambiguous_session")
+            _check_call(record, payload)
+            # The next step writes numbers again, so check the digits here.
+            replay._check_request_precision('{"request":%s}' % line.decode("utf-8"))
+        yield name, record, payload
+
+
+def _convert(path, session, expected):
+    _require(Path(path).is_file(), "expected_regular_file")
+    trace, end, no_retry_seen = [], None, True
+    with open(path, "rb") as stream:
+        for name, record, payload in _rows(stream, session):
+            position = len(trace) + 1
+            with replay._at_position(position):
+                _require(position <= expected, "more_calls_than_expected")
+                start, stop = payload.get("startTime"), payload.get("endTime")
+                _require(all(type(t) in (int, float) for t in (start, stop)) and start <= stop,
+                         "invalid_times")
+                _require(end is None or end <= start, "calls_overlap_or_out_of_order")
+                end = stop
+                # The client below LiteLLM can repeat a call unseen, unless max_retries is 0.
+                no_retry_seen = (no_retry_seen and replay._integer(record.get("attempts"), 1, 1)
+                                 and replay._integer(record.get("max_retries"), 0, 0))
+                trace.append(dict(session_id=name, position=position,
+                                  request=_body(record, payload),
+                                  response=replay._object(record["answer"])))
+    _require(trace, "session_not_found")
+    _require(len(trace) == expected, "fewer_calls_than_expected")
+    return trace, no_retry_seen
+
+
+def _replay_import(trace, expected, target, history):
+    """Run the replay import check through the argument parser of replay.py.
+
+    An options object built here would lack any option that replay.py adds later.
+    """
+    trace = str(trace)
+    words = ["import", "./" + trace if trace.startswith("-") else trace,
+             "--expected", str(expected), "--target", str(target)]
+    if history is not None:
+        words += ["--history", history]
+    return replay._cli(words)
+
+
+def _write(trace, args):
+    """Keep the new file only if the replay import accepts it."""
+    try:
+        out = open(args.out, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
+    except FileExistsError:
+        raise replay.InvalidReplay("output_file_exists") from None
+    try:
+        with out:
+            out.writelines(replay._encode(row) + b"\n" for row in trace)
+        return _replay_import(args.out, args.expected, args.target, args.history)
+    except BaseException:
+        os.unlink(args.out)
+        raise
+
+
+def _command(args):
+    if not __package__:
+        words = ["python3", str(Path(__file__).resolve().with_name("replay.py"))]
+    elif shutil.which("llm-cachecheck-replay"):
+        words = ["llm-cachecheck-replay"]
+    else:       # started by its path, from an environment that is not active
+        words = [sys.executable, "-m", "llm_cachecheck.replay"]
+    path = args.out
+    if path.startswith("-"):        # or it is read as an option
+        path = os.path.join(".", path)
+    words += ["import", path, "--expected", str(args.expected), "--target", str(args.target)]
+    if args.history:
+        words += ["--history", args.history]
+    return " ".join(map(shlex.quote, words))
+
+
+def _cli(argv):
+    parser = replay._Parser(prog="llm-cachecheck-convert", description=__doc__, allow_abbrev=False)
+    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("log", help="private JSONL log written by the RequestLog callback")
+    parser.add_argument("--session", action=replay._Once,
+                        help="session id to convert, needed if the log holds more than one")
+    parser.add_argument("--expected", type=int, action=replay._Once, required=True,
+                        help="number of model calls in the session, from your own run record")
+    parser.add_argument("--target", type=int, action=replay._Once, required=True,
+                        help="first request after the restart, numbered from 1")
+    parser.add_argument("--history", choices=("append-only", "transformed"), action=replay._Once,
+                        help="passed to the import check (default append-only)")
+    parser.add_argument("--out", action=replay._Once, required=True, help="new private trace file")
+    args = parser.parse_args(argv)
+    _require(2 <= args.target <= args.expected <= replay.MAX_REQUESTS,
+             "invalid_target_or_request_count")
+    _require(args.out != "-", "private_output_required")
+    trace, no_retry_seen = _convert(args.log, args.session, args.expected)
+    checked = _write(trace, args)
+    return dict(status="trace_written", exit_code=0, requests=len(trace),
+                import_status=checked["status"], history_status=checked["history_status"],
+                hidden_retries="none_seen" if no_retry_seen else "possible"), _command(args)
+
+
+def main(argv=None):
+    command = None
+    try:
+        result, command = _cli(argv)
+    except replay.InvalidReplay as error:
+        result = dict(status="refused", exit_code=2, reason=str(error))
+        for where in ("line", "position"):
+            if getattr(error, where, None) is not None:
+                result[where] = getattr(error, where)
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        result = dict(status="refused", exit_code=2, reason="invalid_data")
+    except OSError:
+        result = dict(status="refused", exit_code=2, reason="file_error")
+    result.update(schema_version=1, tool_version=__version__)
+    print(json.dumps(result, sort_keys=True))
+    if command:
+        print("Next: " + command)
+    return result["exit_code"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

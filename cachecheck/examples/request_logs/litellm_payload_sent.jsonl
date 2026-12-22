@@ -1,0 +1,3 @@
+{"model":"made-up-model","messages":[{"role":"user","content":"PRIVATE question"}],"temperature":0,"max_tokens":32,"chat_template_kwargs":{"enable_thinking":false}}
+{"model":"made-up-model","messages":[{"role":"user","content":"PRIVATE question"}],"temperature":0,"max_tokens":32}
+{"model": "made-up-model", "messages": [{"role": "user", "content": "PRIVATE question"}], "temperature": 0, "max_tokens": 32, "tools": [{"type": "function", "function": {"name": "lookup_order", "description": "Look up a made-up order.", "parameters": {"type": "object", "properties": {"order": {"type": "string"}}, "required": ["order"]}}}]}
