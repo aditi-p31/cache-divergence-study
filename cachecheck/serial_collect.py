@@ -16,6 +16,26 @@ else:
     import stability as st
 
 
+def _conversation(messages):
+    """Compare validated histories only. Hash and send the untouched request."""
+    turns = []
+    positions = {}
+    for msg in messages:
+        role = msg["role"]
+        if role == "assistant":
+            ids, (name, content, reasoning, functions) = replay._assistant(msg)
+            # A generated call ID only links a result to a call within this turn.
+            # The function name and exact argument string stay in call order.
+            positions = {key: index for index, key in enumerate(ids)}
+            turns.append((role, name, content, reasoning, tuple(functions)))
+        elif role == "tool":
+            # Validation already checked the optional name against the call.
+            turns.append((role, positions[msg["tool_call_id"]], msg["content"]))
+        else:
+            turns.append((role, msg.get("name"), msg["content"]))
+    return tuple(turns)
+
+
 def prepare(job, *, trial_id=None):
     fields = {"schema_version", "passes", "settings", "pairs", "order", "requests"}
     st._require(type(job) is dict and set(job) == fields
@@ -29,12 +49,7 @@ def prepare(job, *, trial_id=None):
         trial.validate_request(body)
         models.add(body["model"])
         if trial_id is not None:
-            # A different generation setting or explicit default cannot make
-            # the same conversation a separate control. Ignore object key
-            # order here only. Preserve the full request for hashing and I/O.
-            chat = json.dumps(body["messages"], ensure_ascii=False, sort_keys=True,
-                              separators=(",", ":"))
-            signature = body["model"], chat
+            signature = body["model"], _conversation(body["messages"])
             st._require(signature not in unique, "duplicate_request")
             unique.add(signature)
     st._require(len(models) == 1, "mixed_models")

@@ -70,8 +70,11 @@ is separate. Use `study` with both answer options to check it.
 Version 2 preparation, collection and validation with `--job` require a
 distinct ordered message history for every probe. A shared prefix is fine.
 Changing only the seed, token limit, decoding defaults or object key order
-cannot turn the same chat into a control. The actual request and its digest
-retain all fields and their order. If you get `duplicate_request`, select a
+cannot turn the same chat into a control. The check also ignores empty
+assistant defaults such as `"refusal": null` and the spelling of generated
+tool call IDs. It keeps the call order, argument strings and links between
+calls and results. The actual request and its digest retain all fields and
+their order. If you get `duplicate_request`, select a
 different control. If you get `plan_changed`, recover the original job or
 prepare a new trial and collect both conditions again. Without `--job`, the
 plan contains only request digests and cannot reveal equivalent histories.
