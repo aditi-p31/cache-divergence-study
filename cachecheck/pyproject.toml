@@ -49,6 +49,7 @@ llm-cachecheck-study = "llm_cachecheck.study:main"
 llm-cachecheck-local = "llm_cachecheck.local_runtime:main"
 llm-cachecheck-convert = "llm_cachecheck.log_convert:main"
 llm-cachecheck-record = "llm_cachecheck.record:main"
+llm-cachecheck-hosted = "llm_cachecheck.hosted:main"
 
 [tool.hatch.version]
 path = "cachecheck.py"
@@ -73,6 +74,7 @@ bypass-selection = true
 "local_runtime.py" = "llm_cachecheck/local_runtime.py"
 "log_convert.py" = "llm_cachecheck/log_convert.py"
 "record.py" = "llm_cachecheck/record.py"
+"hosted.py" = "llm_cachecheck/hosted.py"
 "examples/request_logs/litellm_logger.py" = "llm_cachecheck/litellm_logger.py"
 "examples/serial_trial/job.json" = "llm_cachecheck/serial_job.json"
 "examples/serial_trial/observed.jsonl" = "llm_cachecheck/serial_observed.jsonl"
@@ -89,6 +91,6 @@ include = ["cachecheck.py", "compare.py", "evaluation.py", "stability.py", "repl
            "STABILITY.md", "REPLAY.md", "CONTROLS.md", "controls.py", "serial_trial.py", "test_*.py",
            "DOCTOR.md", "STUDY.md", "serial_collect.py", "doctor.py", "study.py",
            "LOCAL.md", "local_runtime.py", "CONVERT.md", "log_convert.py",
-           "RECORD.md", "record.py",
+           "RECORD.md", "record.py", "HOSTED.md", "hosted.py",
            "README.md", "EVALUATION.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "examples/",
            "scripts/check_install.py"]
