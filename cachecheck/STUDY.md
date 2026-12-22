@@ -151,12 +151,45 @@ unknown, this mode exits 2 and returns reasons and `detail.input_coverage`.
 It withholds the outcome comparison. Each trial must first pass its own
 evidence checks.
 
-Matching positive counts here means both requests reported some reuse.
-For example, 1 and 75 cached tokens are both hits. Use `--min-reuse-percent`
-separately to set a floor for later passes. Matching lengths and reported
-fingerprints cannot establish identical token sequences, cache contents
-or effective server configuration. Different settings digests are allowed
-in both modes. Review `comparison.settings_differ` when interpreting results.
+The first-pass check treats 1 and 75 cached tokens as two hits. Use
+`--min-reuse-percent` separately to set a floor for later passes.
+
+### Require the same measured reuse on every request
+
+For a replication where both sites should reuse the same number of tokens
+on each request, choose `--require-matched-cache-counts` before collecting
+data. This development option includes all `--require-matched-inputs`
+checks. In Python, pass `require_matched_cache_counts=True` to
+`study.analyze` with `other`.
+
+```sh
+llm-cachecheck-study compare site-a/frozen.json site-a/on.jsonl site-a/off.jsonl \
+  site-b/frozen.json site-b/on.jsonl site-b/off.jsonl \
+  --plan-sha256 "$A_SHA256" --other-plan-sha256 "$B_SHA256" \
+  --require-matched-cache-counts
+```
+
+CacheCheck compares integer counts by probe and pass, including the first
+pass. For example, if two probes reuse 60 and 80 tokens on pass two at
+one site and 80 and 60 at the other, both sites report 140 tokens. The
+comparison finds two mismatches and exits 2 with
+`cross_site_cache_count_changed`. It withholds all outcome comparisons.
+
+Read `comparison.input_coverage.cache_counts` after a successful match,
+or `detail.input_coverage.cache_counts` for a cross-site mismatch.
+`enabled_requests` counts paired enabled requests. `mismatched_requests`
+counts differing positions and `mismatched_probes` counts the distinct
+probes involved. `mismatches_by_pass` begins with pass one.
+`first_pass_hits` gives the number of enabled requests with positive reuse
+on pass one at each site. The first request must be cold. Later probes on
+pass one may reuse a shared prefix if the counts agree across sites.
+Disabled requests must all report zero. Missing readings or invalid trials
+stop the study before any cross-site check.
+
+Matching counts, lengths and reported fingerprints cannot establish identical
+token sequences, cache contents or effective server configuration. The
+settings digests may differ. Review `comparison.settings_differ` when
+interpreting results.
 
 ### Read outcome agreement
 
