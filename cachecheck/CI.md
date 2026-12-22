@@ -97,7 +97,7 @@ Complete workflows, to copy into `.github/workflows/`:
 | `model` | hosted, local, offline | The model. Needed for hosted and local |
 | `runtime` | local | As `--runtime` of the local command. Empty: `ollama` |
 | `unload-call` | local | As `--unload-call`, for the runtime `openai-compatible` |
-| `preflight` | local | `true` or `false`. Empty: `true`, the run starts with the first check. `false` is `--no-preflight` |
+| `preflight` | local | `true` or `false`. Empty: `true`, the run starts with the first check, which stops it only if its outcome is "no". `false` is `--no-preflight` |
 | `base-url` | hosted, local | Address of the API or of the local server |
 | `key-env` | hosted, local | Name of the variable that holds the key. Not the key: inputs can show in the log |
 | `isolation-field` | hosted, offline | As `--isolation-field`, for `compatible` |
@@ -199,6 +199,10 @@ command has no `--repeats`. If the answers of the server vary by themselves, cha
 3.8% of runs with 5 probes and 14.5% with the 20 built-in ones, also with the second test. For a gate give
 `--n 5` or the input `n`, and run it again before you act on exit 1. See [Chance](LOCAL.md#chance).
 
+One probe that is not valid already brings a run of 5 to the 80% line, 4 of 5. One more, without a confirmed
+difference, gives no verdict (exit 2), and `fail-on: divergence-or-no-verdict` turns that into a failed step. In the
+[real runs](LOCAL.md#what-was-run) of 2026-12-22 one of the first 5 probes was not valid each time.
+
 ### A server of your own
 
 For an internal server with an OpenAI-compatible API, and a script of yours that restarts it:
@@ -212,7 +216,13 @@ CACHECHECK_COMMAND=llm-cachecheck-local CACHECHECK_STRICT=1 sh gate.sh \
 This fails on a difference that a second test confirmed, and also if there is no verdict. The log and the
 three files hold no prompt, no answer, no key and nothing that your script prints. Use a server that nobody
 else uses at that time. If it is on another computer, add `--allow-remote`. `test_ci.py` runs such a command with a made-up
-server and a made-up script. `LOCAL.md` says what the first check looks at.
+server and a made-up script. The local command itself was run by hand on Ollama and on `llama-server` of
+llama.cpp, see [What was run](LOCAL.md#what-was-run). `gate.sh` was not used in those runs.
+
+The run starts with the [first check](LOCAL.md#the-first-check). If its outcome is "no", the run ends after at most 9
+requests with exit 2. If it is "not clear", the log has one warning line, and the full run goes on and decides.
+In a script of your own, read the first line of `--preflight`: `First check: yes.`, `First check: not clear.`
+or `First check: no.` The exit code is 0, 0 and 2.
 
 ### Jenkins
 
@@ -287,7 +297,8 @@ without a new version number. A field is not removed or changed without one.
 | passed | The probe is valid and does not differ, and the run has a verdict |
 
 A probe that differed once is skipped and not passed, because the run gives no verdict on it. The names
-start with the number of the probe, because GitLab keeps only the first of two tests with one name [6].
+start with the number of the probe, because GitLab keeps only the first of two tests with one name [6]. After it
+comes the `id` of the probe, if it has one. The names are the same in every outcome, also for a probe that was not run.
 The suite has the properties `outcome`, `exit_code`, `tool`, `tool_version` and the counts. GitLab does not read
 them. A report without a failure can still be exit 2, so do not use the JUnit file alone as the gate.
 

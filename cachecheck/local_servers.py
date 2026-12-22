@@ -5,8 +5,9 @@ make the server drop its state: a documented call of the server, or a program of
 Whether that worked is read from the next reply, never from the time it took.
 
 Every path, port and field name of a server is from its own pages. LOCAL.md has the
-addresses and the date they were read. The presets were run only against stand-ins that were
-written from these pages, in test_local_servers.py.
+addresses and the date they were read, and the list of real runs. The presets lemonade and
+tabbyapi were run only against stand-ins that were written from these pages, in
+test_local_servers.py.
 
 Standard library only. Python 3.8 or newer.
 """
@@ -151,6 +152,7 @@ class OpenAICompatible:
         self.args, self.url = args, args.base_url
         self.setup_change = None
         self.identity = {}
+        self.fingerprints = []          # each different value, in the order of the replies
         self.unload_note = None
         handlers = [hosted.NoRedirect]          # a redirect could take the text or the key away
         if hosted.loopback(urllib.parse.urlsplit(self.url).hostname):
@@ -319,6 +321,8 @@ class OpenAICompatible:
         now = {k: data.get(k) for k in ("model", "system_fingerprint")}
         if any(v is not None and not isinstance(v, str) for v in now.values()):
             raise cc.RequestError("malformed model name or server fingerprint")
+        if now["system_fingerprint"] not in self.fingerprints:
+            self.fingerprints.append(now["system_fingerprint"])
         self.identity = self.identity or now
         if now != self.identity:
             self.setup_change = self.setup_change or {"first": self.identity, "changed": now}
@@ -326,6 +330,12 @@ class OpenAICompatible:
 
     def finish(self):
         """Leave the server as the last request left it. A model may stay loaded."""
+
+    def reported(self):
+        """The fingerprint that the replies carried, for the head of the report. Not checked."""
+        names = [name for name in self.fingerprints if name]
+        return {"fingerprint_reported_not_checked": names[0],
+                "reported_fingerprint_constant": len(self.fingerprints) == 1} if names else {}
 
     def settings(self):
         """What was sent and done, so that the run can be repeated from the report."""

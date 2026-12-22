@@ -23,7 +23,7 @@ inputs:
     description: "local, runtime openai-compatible: the server whose documented unload call is used"
     default: ""
   preflight:
-    description: "local: true or false. true, also if empty, checks first if a verdict is possible"
+    description: "local: true or false. true, also if empty, starts with the first check, which stops the run only if its outcome is no"
     default: ""
   base-url:
     description: "hosted: API root, for azure and compatible. local: root of the server"

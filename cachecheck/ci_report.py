@@ -25,9 +25,22 @@ def plain(value):
     return NOT_XML.sub("?", str(value))
 
 
-def names(report):
-    """One name for each probe. GitLab ignores a second test with the same name."""
-    out = {}
+def fingerprint(server):
+    """The fingerprint that the replies of a local server carried, or None. One line."""
+    value = server.get("fingerprint_reported_not_checked")
+    if value is None:
+        return None
+    text = " ".join("".join(c if c.isprintable() else " " for c in value).split())[:100]
+    return "%s (reported by the server, not checked%s)" % (
+        text, "" if server["reported_fingerprint_constant"] else ", and it changed during the run")
+
+
+def names(report, planned):
+    """One name for each probe. GitLab ignores a second test with the same name.
+
+    planned: the ids of all planned probes, for those that are not in the report."""
+    out = {k: "probe %d: %s" % (k, plain(name)) for k, name in enumerate(planned, 1)
+           if name is not None}
     entries = (report["probes"] + report.get("failed_probes", [])
                + report.get("not_run_probes", []))
     for entry in sorted(entries, key=lambda e: e["probe"]):
@@ -79,13 +92,13 @@ def skip_reason(entry, report):
     return "The answers differed, but the run has no verdict. This is no finding."
 
 
-def junit(report):
+def junit(report, planned=()):
     """JUnit XML with one test case for each planned probe.
 
     failure: a valid probe that differs, in a run whose outcome is divergence. With a second
     test only if that confirmed it. passed: a valid probe that does not differ, in a run with a
     verdict. skipped: the rest, so a run without a verdict has no passed test."""
-    summary, shown = report["summary"], names(report)
+    summary, shown = report["summary"], names(report, planned)
     kind = "cachecheck.%s" % (("hosted." + report["provider"]) if "provider" in report
                               else "local." + report["runtime"])
     entries = {e["probe"]: e for e in report["probes"]}
@@ -153,7 +166,10 @@ def local_markdown(report):
         lines += [cell(text), ""] if text else []
     lines += ["| | |", "|---|---|",
               "| Runtime | %s |" % cell(report["server"]["build_info"] or report["runtime"]),
-              "| Model | %s |" % cell(report["model"]),
+              "| Model | %s |" % cell(report["model"])]
+    shown = fingerprint(report["server"])
+    lines += ["| Fingerprint | %s |" % cell(shown)] if shown else []
+    lines += [
               "| Date (UTC) | %s |" % report["date_utc"],
               "| Probes | %d planned, %d valid, %d different, %d failed |" % (
                   s["probes_planned"], s["probes_valid"], s["probes_diverged"],
@@ -165,8 +181,9 @@ def local_markdown(report):
                   if s["probes_differed_first"] else "not needed, no valid probe differed")]
     first = report["preflight"]
     lines.append("| First check | %s |" % (
-        "off" if first is None else "a verdict is possible" if first["possible"] else
-        "a verdict is not possible"))
+        "off" if first is None else {
+            "yes": "a verdict is possible", "no": "a verdict is not possible",
+            "not clear": "not clear if a verdict is possible"}[first["outcome"]]))
 
     def shown(entry, path):
         return ", ".join("unknown" if x["cached_tokens"] is None else str(x["cached_tokens"])

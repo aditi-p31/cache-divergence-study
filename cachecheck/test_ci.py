@@ -241,6 +241,42 @@ class JUnitTest(Case):
             self.assertIn("A call of this probe failed", reasons[1])
             self.assertEqual(reasons[3:], ["Not run. The run stopped early."] * 2)
 
+    def test_the_names_are_the_same_in_every_outcome(self):
+        """A test history splits if the name of a case depends on the result."""
+        path = self.probes("one", "two", "three")
+        names = ["probe 1: one", "probe 2: two", "probe 3: three"]
+
+        def found():
+            return [c.get("name") for c in self.suite().findall("testcase")]
+
+        def run(server, *argv):
+            return self.command("--provider", "anthropic", "--base-url", server.url, "--key-env",
+                                test_hosted.ENV, "--model", "m", "--probes", path, "--pause", 0,
+                                "--out", self.out, "--junit", self.junit, "--yes", *argv)
+
+        stop = {2: test_hosted.error("anthropic", 401, "x", "No")}
+        for kind, scripted, code in (("same", {}, 0), ("differs", {}, 1), ("differs-once", {}, 2),
+                                     ("same", stop, 2)):
+            with self.subTest((kind, code)), StandIn("anthropic", kind) as server:
+                server.scripted = scripted
+                folder = os.path.join(self.dir, "calls-%s-%d" % (kind, len(scripted)))
+                self.assertEqual(run(server, "--save", folder), code, self.text)
+                self.assertEqual(found(), names)
+                if scripted:
+                    self.assertEqual(self.read(self.out)["summary"]["probes_not_run"], 2)
+                # Offline the ids are the names of the folders.
+                self.offline("anthropic", folder, "--junit", self.junit)
+                self.assertEqual(found(), ["probe %d: probe-%03d" % (k, k) for k in (1, 2, 3)])
+        # The first two outcomes, no verdict, each probe failed, and an early stop.
+        for kind in ("reuses", "differs", "differs-once", "no-reuse", "fails", "no-signal"):
+            for argv in ([], ["--no-preflight"]):
+                with self.subTest((kind, argv)):
+                    server = self.ollama("reuses" if kind == "fails" else kind)
+                    if kind == "fails":
+                        server.chat = lambda body: (500, {"error": "x"})
+                    self.local(server, "--probes", path, "--junit", self.junit, *argv)
+                    self.assertEqual(found(), names)
+
     def test_a_difference_without_a_verdict_is_no_failure(self):
         with StandIn("anthropic") as server:
             server.answers = {2: "no", 4: "yes", 5: "no", 6: "yes", 8: "a", 11: "b"}
@@ -470,7 +506,7 @@ class SchemaTest(Case):
                 self.assertNotEqual(problems(dict(good, **change), schema), [])
 
     def test_local_reports_of_other_servers(self):
-        schema, seen = self.schema("local"), set()
+        schema, seen, checks = self.schema("local"), set(), set()
         for shape in test_local_servers.SHAPES:
             for kind in test_local_servers.KINDS if shape != "ollama" else (
                     test_local_runtime.KINDS):
@@ -480,6 +516,8 @@ class SchemaTest(Case):
                         self.local(server, *(self.options(shape) + argv + ["--n", 1]))
                         self.assertEqual(problems(self.report, schema), [])
                         seen.add(self.report["verdict"])
+                        checks.add((self.report["preflight"] or {}).get("outcome"))
+        self.assertEqual(checks, {None, "yes", "no", "not clear"})
         self.assertLessEqual({
             "divergence", "no_difference_detected", "no_verdict_difference_not_confirmed",
             "no_verdict_first_check_failed", "no_verdict_no_cold_path", "no_verdict_setup_changed",

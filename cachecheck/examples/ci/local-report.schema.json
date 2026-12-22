@@ -86,6 +86,14 @@
       "string",
       "null"
      ]
+    },
+    "fingerprint_reported_not_checked": {
+     "type": "string",
+     "description": "The first system_fingerprint in the replies. The server reports it. It is not checked, and it is no product name. Left out if no reply had one"
+    },
+    "reported_fingerprint_constant": {
+     "type": "boolean",
+     "description": "false if the replies did not all carry the same one"
     }
    },
    "required": [
@@ -174,8 +182,17 @@
    ],
    "description": "The first check. null with --no-preflight",
    "properties": {
+    "outcome": {
+     "enum": [
+      "yes",
+      "no",
+      "not clear"
+     ],
+     "description": "yes: every conversation tried was valid. no: a ground for no verdict in the conversations tried, and the full run is not started. not clear: the full run decides"
+    },
     "possible": {
-     "type": "boolean"
+     "type": "boolean",
+     "description": "false only if the outcome is no"
     },
     "tries": {
      "type": "integer",
@@ -252,7 +269,7 @@
      "items": {
       "type": "string"
      },
-     "description": "Why the last conversation was not valid"
+     "description": "Why conversations were not valid. If the outcome is not clear, for all that were tried"
     },
     "message": {
      "type": [
@@ -267,6 +284,7 @@
     "expected_shape",
     "first_prompt_tokens",
     "message",
+    "outcome",
     "possible",
     "problem",
     "problems",

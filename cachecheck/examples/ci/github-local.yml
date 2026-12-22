@@ -29,3 +29,5 @@ jobs:
           mode: local
           base-url: http://127.0.0.1:11500
           model: TAG
+          # Why 5: "Chance in the local command" in CI.md
+          n: 5

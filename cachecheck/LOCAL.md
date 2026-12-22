@@ -15,26 +15,52 @@ llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:123
   --model MODEL --unload-call lmstudio --preflight                               # LM Studio
 ```
 
-It exits 0 if a verdict is possible and 2 if not, and says what to do next. [Install it](#install-it)
-first. For the MLX LM server and ten others see [Other local servers](#other-local-servers). **Only Ollama
-was ever run for real.**
+The first line of its output is `First check: yes.`, `First check: not clear.` or `First check: no.` It exits
+2 for "no" and 0 for the other two, and says what to do next. See [The first check](#the-first-check).
+[Install it](#install-it) first. For the MLX LM server and ten others see
+[Other local servers](#other-local-servers). **Only Ollama and `llama-server` of llama.cpp were ever run for
+real.**
 
 ## What was run
 
-Two real runs, made on the maintainer's side. Both used one Mac with
-Apple Silicon (macOS), one small model (`qwen2.5-coder:0.5b-instruct-q4_K_M`, 398 MB), the
-20 built-in probes and the default settings.
+These are all real runs. They were made on the maintainer's side, on one Mac with Apple Silicon (macOS),
+with one small model (`qwen2.5-coder:0.5b-instruct-q4_K_M`, 398 MB), built-in probes and the default settings.
+A first check is a run with `--preflight`.
 
 | Date | Server | `--runtime` | Reports reused tokens | Result |
 |---|---|---|---|---|
-| 2026-12-21 | Ollama 0.32.6 | `ollama` | No | `NO VERDICT`, exit 2 |
-| 2026-12-21 | Ollama 0.40.25 | `ollama` | Yes | 19 of 20 probes valid, 1 of these differed. Verdict `divergence`, exit 1 |
+| 2026-12-21 | Ollama 0.32.6 | `ollama` | No | 20 probes: `NO VERDICT`, exit 2 |
+| 2026-12-21 | Ollama 0.40.25 | `ollama` | Yes | 20 probes: 19 valid, 1 of these differed. Verdict `divergence`, exit 1. There was no second test yet |
+| 2026-12-22 | Ollama 0.40.25 | `ollama` | Yes | 5 probes with `--markdown` and `--junit`: 4 valid, 0 differed, exit 0 |
+| 2026-12-22 | Ollama 0.40.25 | `ollama` | Yes | The same with `--no-text`: 4 valid, 0 differed, exit 0 |
+| 2026-12-22 | Ollama 0.40.25 | `ollama-openai` | Yes | First check: a verdict is possible, exit 0. 121 of 121 tokens reused, 0 on the cold requests |
+| 2026-12-22 | Ollama 0.40.25 | `ollama` | Yes | First check: the same answers and numbers, exit 0 |
+| 2026-12-22 | Ollama 0.40.25 | `ollama-openai` | Yes | 5 probes: 4 valid, 0 differed, exit 0 |
+| 2026-12-22 | Ollama 0.40.25 | `ollama` | Yes | 5 probes: 4 valid, 0 differed, exit 0. Token counts and answers equal those of the run before |
+| 2026-12-22 | Ollama 0.40.25 | `ollama` | Yes | 9 probes: 8 valid, 1 differed (probe 9). The second test confirmed it. Verdict `divergence`, exit 1 |
+| 2026-12-22 | `llama-server` of llama.cpp, build b10434 | `openai-compatible`, no cold path | Yes | First check: a verdict is not possible without a cold path, exit 2 |
+| 2026-12-22 | `llama-server` of llama.cpp, build b10434 | `openai-compatible` with `--cold-command` | Yes | First check: a verdict is possible, exit 0 |
+| 2026-12-22 | `llama-server` of llama.cpp, build b10434 | `openai-compatible` with `--cold-command` | Yes | 5 probes: 4 valid, 0 differed, exit 0 |
 
-No other version, model, computer or server was tried. Both runs were made before the first check, the
-second test and the other runtimes were added. Everything else in this file was tested only against
-stand-in servers in `test_local_runtime.py` and `test_local_servers.py`.
+The cold command was the [restart script](#three-ways-to-a-cold-request) of this guide, and no cold path failed.
+Only `llama-server` was run, and no other program that is built on llama.cpp.
 
-In both runs:
+No other version, model, computer or server was tried. Not tried on a real server: the presets `lemonade` and
+`tabbyapi`, `--unload-call`, `--extra-body`, `--key-env`, `--allow-remote`, a `--hit-tolerance` above 1, a
+second test that does not confirm a difference, models that send thinking text, and remote tags.
+
+After the runs in the table the first check got its three outcomes, its first conversation got the full
+`--max-tokens` (before, its answers were cut at 64 tokens), and the report got the fingerprint of the server. The
+steps of 2026-12-22 were then run once more with that code, on the same two servers, with the same results as in
+the table. The first check said "yes" on Ollama through both APIs and on `llama-server` with the cold command (300
+of 300 tokens reused, 0 on the cold requests), and "no" on `llama-server` without a cold path. The 9 probes on
+Ollama gave the same finding again: probe 9 differed and the second test confirmed it. The block for sharing
+showed `fp_ollama` for `ollama-openai` and `b10434-7e4c0a968` for `llama-server`. The outcome "not clear" has
+not been seen on a real server: a run with `--max-tokens 8` on Ollama, made to get it, still said "yes". That
+outcome was tested only against stand-in servers in `test_local_runtime.py` and `test_local_servers.py`, like
+everything that is not in the table.
+
+In both runs of 2026-12-21:
 
 - No request failed, so the unload request and the wait on `/api/ps` worked in all
   20 probes.
@@ -42,8 +68,8 @@ In both runs:
 - The loaded size, GPU share and context length stayed the same. The command checks
   them after every reply.
 
-On 0.40.25 the default `--hit-tolerance 1` fitted 19 of the 20 probes. Not tried on a
-real server: models that send thinking text, and remote tags.
+On 0.40.25 the default `--hit-tolerance 1` fitted 19 of the 20 probes. Probe 5 fell short. It also did so in
+the runs of 2026-12-22 that had it, on both servers with the same numbers: 148 tokens reused, about 192 needed.
 
 ## Install it
 
@@ -91,31 +117,60 @@ not run it on a server that other people or programs are using.
 ### The first check
 
 A full run starts with the exchange that `--preflight` makes alone: one first turn, one warm and one cold
-second turn. That is 3 requests and 2 model loads, with answers of at most 64 tokens. If a
-reply falls short, up to two more exchanges follow with other probes and the full `--max-tokens`. It answers:
+second turn. That is 3 requests and 2 model loads, with the settings of the full run. If that conversation is not
+valid, up to two more follow with other probes. With a `--hit-tolerance` above 1 it tries three, unless one of the
+first two ends the check. That is at most 9 requests and 6 model loads. It answers:
 
 1. Does the server answer in the expected shape?
 2. Does it report reused prompt tokens, and how many of the expected ones on the warm path?
 3. Does the cold path reuse nothing?
 
-**A server that keeps its cache in blocks** reuses only whole blocks, so the reuse falls short by up to the
-block size minus 1. How much changes with the length of each conversation. Set `--hit-tolerance` to the block
-size minus 1, from the settings of your server. The number that the check prints is only the lowest value for
-one conversation. With a `--hit-tolerance` above 1 the check sends three conversations, and all three must be
-valid. That is at most 9 requests and 6 model loads. Three valid conversations do not show that the number is
-large enough for all.
+It has three outcomes:
 
-If a verdict is not possible, the run stops there with exit 2 and advice, and the reports say why. Before
-this check existed, such a run went through all 80 loads and could only end in `NO VERDICT`.
-`--no-preflight` skips the check and restores the long run with its observations.
+| Outcome | When | `--preflight` | A full run |
+|---|---|---|---|
+| yes | Every conversation that it tried was valid | exit 0 | goes on |
+| not clear | Anything else, for example a reuse of 0 or a short reuse | exit 0 | goes on with one warning line |
+| no | One of the grounds below | exit 2 | does not start, exit 2, and the reports say why |
 
-The check does not compare answers, and it does not see if they repeat. It looks at three conversations at
-most. So it can be wrong in both directions. A full run can still end without a verdict. And the check can
-stop a run that would have had just enough valid probes, for example if only the first three conversations
-fall short. It then says that a verdict is "not to be expected". Use `--no-preflight` to start that run
-anyway.
+**"No" has a closed list of grounds.** In a full run each of them makes the probes that have it not valid:
 
-With `--preflight` no report file is written. If a verdict is possible, it also prints what the full run
+- No reply of a conversation has a usable count of reused tokens. One such conversation is enough.
+- In every conversation tried the count is missing in some replies, for example because the server leaves it out
+  when it is 0.
+- A cold request reused tokens although the cold path ran. This was so in every conversation tried.
+- A request or the cold path failed in every conversation tried. If the first two fail, the third is the
+  shortest one, in case the others are too long.
+- The model or the setup changed between two requests. Then a full run has no verdict at all.
+- No cold path was given. Then a full run has no verdict either.
+
+**The check looks at up to three conversations.** If a ground shows in these but not in the others, it can stop
+a run that would give a verdict. Examples are a server that leaves the count out only in the first conversation,
+three conversations that are too long for the context length, and a server that fails only during its
+first requests. If you think that this is so, use `--no-preflight`. That option skips the check and starts the full
+run.
+
+**"Not clear" is no finding about your server.** The check asks for a few replies and cannot foresee the 80%
+rule of a full run. It names the causes that it knows and how to tell them apart:
+
+- **The cache is off.** The reuse is then 0 in every conversation, also in a long one. The check names this cause
+  only if no conversation that it tried reused a token on the warm path.
+- **The server keeps its cache in blocks.** It then reuses only whole blocks, so the reuse falls short by up to
+  the block size minus 1, and a conversation shorter than a block shows 0. Set `--hit-tolerance` to the block size
+  minus 1, from the settings of your server.
+- **The answers are short, or the model sends thinking text.** The reuse then ends near the end of the first
+  prompt. It must reach into the first answer.
+- **The tolerance does not fit the server.** Compare it with the block size minus 1.
+- **A reply is not complete.** It has no finish reason, one other than `stop` and `length`, or no token counts. A
+  probe with such a reply is not valid.
+- **The cold path does not always work, or a request failed.** The report of the full run shows which.
+
+The check does not compare answers, and it does not see if they repeat. So a full run can end without a
+verdict also after "yes". `test_local_servers.py` runs 300 made-up servers with and without the check, and no
+verdict (exit 0 or 1) is lost or changed there. Each of these servers treats all conversations by the same rules. A
+real server may not.
+
+With `--preflight` no report file is written. After "yes" and "not clear" it also prints what the full run
 would cost.
 
 This is from a stand-in that behaves like Ollama 0.32.6, **not from a real run**:
@@ -191,13 +246,14 @@ After this run one line was added to the message:
 ## Other local servers
 
 `--runtime` can also be `openai-compatible`, for a server on your own computer that answers
-`POST /v1/chat/completions`. **Of the servers in this table none was run.** The table was made only from
-their own pages and source files, read on 2026-12-22. The numbers lead to the [pages](#pages). A row
+`POST /v1/chat/completions`. **Of the servers in this table only the last one was run**, Ollama 0.40.25 on
+2026-12-22. The other cells were made only from the servers' own pages and source files, read on 2026-12-22. The numbers lead to the [pages](#pages). A row
 says what these pages say about one version. Your version can be another one, and `--preflight` tells you
 in one short exchange.
 
 For **llama.cpp, vLLM and SGLang** do not use this command. Use `llm-cachecheck`, see
-[Run it](README.md#run-it) in the main guide.
+[Run it](README.md#run-it) in the main guide. One `llama-server` was run here only to try `--runtime openai-compatible`
+and `--cold-command` on a real server other than Ollama.
 
 | Server | Does a reply report reused prompt tokens? | Documented call to unload or reload | What this command can give | Command to try first | Run by us |
 |---|---|---|---|---|---|
@@ -212,11 +268,11 @@ For **llama.cpp, vLLM and SGLang** do not use this command. Use `llm-cachecheck`
 | text-generation-webui [9] | No. By the source, a reply has three counts and this is none of them | `POST /v1/internal/model/load` | Observations only | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:5000 --model MODEL --preflight` | not run |
 | Lemonade [10] | Yes, when the engine reports it: `usage.prompt_tokens_details.cached_tokens`, `timings.cache_n` and `x_lemonade_context.cached_prompt_tokens` | `POST /v1/unload`. A chat request loads the model again | A verdict, if the engine reports it. Preset | `llm-cachecheck-local --runtime lemonade --model MODEL --preflight` | not run |
 | GPT4All [11] | No. By the source, a reply has three counts and this is none of them | The page does not say | Nothing. By the source (`server.cpp`, lines 174 to 176) the server refuses the field `seed`, which this command always sends. Every request then fails | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:4891 --model MODEL --preflight` | not run |
-| Ollama, its OpenAI-compatible API [12] | Yes by the source of 0.40.25: `usage.prompt_tokens_details.cached_tokens`. The page of this API does not say | `keep_alive` 0 on Ollama's own API | A verdict. Preset | `llm-cachecheck-local --runtime ollama-openai --model TAG --preflight` | not run |
+| Ollama, its OpenAI-compatible API [12] | Yes by the source of 0.40.25: `usage.prompt_tokens_details.cached_tokens`. The page of this API does not say | `keep_alive` 0 on Ollama's own API | A verdict. Preset | `llm-cachecheck-local --runtime ollama-openai --model TAG --preflight` | [run](#what-was-run) |
 
 Put your own values in place of `MODEL`, `TAG`, `NAME` and `SERVER ARGS`. Use the model name that your
-server lists at `/v1/models`. If the first check says that a verdict is possible, run the same command
-without `--preflight`.
+server lists at `/v1/models`. If the first check says yes or not clear, run the same command without
+`--preflight`.
 
 - **A reload can change the settings of your server.** Options that you gave when you loaded the model by hand
   can be lost at the first cold request. The run then measures another setup than yours, and the server stays that
@@ -285,13 +341,15 @@ llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:808
 ```
 
 Wait until the server answers before you run the second line. After each restart the command waits
-by itself. A test runs this script with a stand-in server. It was not run with MLX or on Windows.
+by itself. The script was run for real with `llama-server` build b10434 on macOS, and a test runs it with a
+stand-in server. It was not run with MLX or on Windows.
 `server.log` holds what your server writes, and that can include prompts.
 
 ### Presets
 
-A preset fills in the port and the unload call. **Each was built from the documentation and the source
-of the server and tested against a stand-in only.**
+A preset fills in the port and the unload call. Each was built from the documentation and the source
+of the server. `ollama-openai` was run with Ollama 0.40.25. **`lemonade` and `tabbyapi` were tested against a
+stand-in only.**
 
 | Preset | Default address | Unload |
 |---|---|---|
@@ -322,7 +380,8 @@ the last request left them.
 This is the screen output of the run on Ollama 0.40.25. It took 231 seconds. The
 probes are the built-in ones, with made-up content. The server ran on a spare port.
 The command was run from a copy of the folder `cachecheck/`, without an install. It was made
-before the second test was added. Today probe 9 would be tested once more, and the verdict would depend on that:
+before the second test was added. Today probe 9 is tested once more, and the verdict depends on that. In a run of
+the first 9 probes on 2026-12-22 the screen then said `probe  9/9, second test: CONFIRMED, the same two answers again`:
 
 ```sh
 python3 -B local_runtime.py --base-url http://127.0.0.1:11500 --model qwen2.5-coder:0.5b-instruct-q4_K_M --out report_full.json
@@ -393,7 +452,11 @@ Method: Patodiya, A. Same Request, Different Answer: Quantization Amplifies Cach
   (`probes_truncated` in the report). In 5 of them, probes 2, 4, 11, 15 and 17, it was
   the second-turn answer. There `same` covers only the part up to the limit. Raise it
   with `--max-tokens`. Probe 9 was not cut.
-- `median prompt time`: a hint only.
+- `median prompt time`: a hint only. This line appears only with the runtime `ollama`. The other runtimes
+  read no time from the replies, and their report has null for both medians.
+- `engine build`: with the other runtimes it can also show a fingerprint, "reported by the server, not
+  checked". That is the field `system_fingerprint` of the replies. `llama-server` put its build there
+  (`b10434-7e4c0a968`). It is no product name, so fill in the engine and its version yourself.
 - `GPU or CPU: (fill in)`: the command does not fill this in. Do it before you share the
   block.
 
@@ -410,7 +473,7 @@ Method: Patodiya, A. Same Request, Different Answer: Quantization Amplifies Cach
 | 0 | `no_difference_detected` | At least 80% of the probes were valid and no valid probe differed. |
 | 1 | `divergence` | At least one valid probe gave a different answer on the warm path, and the second test gave the same two answers. |
 | 2 | `no_verdict_difference_not_confirmed` | A valid probe differed in the first test, and no difference was confirmed. |
-| 2 | `no_verdict_first_check_failed` | The first check found that no verdict is possible, or that too few probes would be valid. The full run was not started. |
+| 2 | `no_verdict_first_check_failed` | The first check ended with "no". The full run was not started. |
 | 2 | `no_verdict_no_cold_path` | No unload call and no cold command was given. Observations only. |
 | 2 | `no_verdict_reuse_not_reported` | The server did not report reuse. Observations only. |
 | 2 | `no_verdict_too_few_valid_probes` | For example, the server reported no reuse on the warm path. |
@@ -419,8 +482,8 @@ Method: Patodiya, A. Same Request, Different Answer: Quantization Amplifies Cach
 | 2 | no verdict name, no report | The command could not start, could not write the report, met a remote model or failed itself. |
 
 A probe is valid when each request repeats, the warm request reused the first
-turn and its answer, and the cold request reused nothing. With `--preflight` the exit code is 0 if a
-verdict is possible and 2 if not.
+turn and its answer, and the cold request reused nothing. With `--preflight` the exit code is 0 for "yes" and
+"not clear", and 2 for "no".
 
 ## What it cannot conclude
 
@@ -447,6 +510,10 @@ test of a probe has the same fields under `second_test`, with a `status`: `confi
 `other_answers`, `not_valid` or `failed`. `probes_diverged` counts the confirmed probes, and
 `probes_differed_first` those that differed in the first test.
 
+`preflight` holds the first check, with its `outcome`: `yes`, `no` or `not clear`. If the replies carried a
+`system_fingerprint`, `server` has it as `fingerprint_reported_not_checked`, and `reported_fingerprint_constant` is
+false if it changed.
+
 To repeat a run, take these fields: `model`, `runtime` and `base_url` for the options of the same names,
 `probes_planned` in `summary` for `--n`, and from
 `settings` `max_tokens`, `seed`, `hit_tolerance`, `timeout`, `no_think`, `num_ctx`, `extra_body` and
@@ -465,7 +532,8 @@ report does not hold the name of the variable with the key. Of the cold command 
   still says which kind of no verdict it was. Its schema is
   [local-report.schema.json](examples/ci/local-report.schema.json).
 
-These options were run only against stand-ins, not in the two real runs above. [CI.md](CI.md) has
+These options were also run on Ollama 0.40.25 on 2026-12-22, and `--markdown` and `--junit` with `llama-server` too.
+See [What was run](#what-was-run). [CI.md](CI.md) has
 a GitHub action, an example workflow and a gate for a server of your own.
 
 ## Pages

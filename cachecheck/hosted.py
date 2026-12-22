@@ -2120,7 +2120,9 @@ def run(argv):
         write_text(args.out, json.dumps(report, indent=1) + "\n")
         write_text(args.markdown, markdown(report))
         if args.junit:
-            write_text(args.junit, ci_report.junit(report))
+            ids = (["probe-%03d" % k for k in range(1, planned + 1)] if args.from_responses
+                   else [p.get("id") for p in probes])
+            write_text(args.junit, ci_report.junit(report, secrets.clean(ids)))
     except OSError as exc:
         say("NO VERDICT. The report could not be written: %s" % exc)
         return 2

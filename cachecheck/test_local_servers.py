@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import random
 import re
 import sys
 import tempfile
@@ -135,8 +136,10 @@ class StandIn(Quiet):
                     break
                 cached += 1
         words = ["answer", "to", str(len(prompt)), "words", "ok"]
+        key = json.dumps([body["max_tokens"], body["messages"]])
+        if not cached and self.warm.get(key) == 1:
+            del self.warm[key]      # the first check: one warm request and then a cold one
         if cached:
-            key = json.dumps([body["max_tokens"], body["messages"]])
             self.warm[key] = self.warm.get(key, 0) + 1
             if self.kind == "differs" or self.kind == "differs-once" and self.warm[key] <= 2:
                 words[-1] = "changed"
@@ -279,7 +282,6 @@ class FirstCheckTest(Case):
                 ("plain", "no-signal", "No. No reply has a usable count", "reuse_not_reported"),
                 ("plain", "too-many", "Only in some replies", "reuse_not_always_reported"),
                 ("localai", "reuses", "Only in some replies", "reuse_not_always_reported"),
-                ("plain", "no-reuse", "The warm request reused 0 tokens", "no_reuse"),
                 ("lemonade", "leaks", "No. A cold request reused", "cold_path_reuses")):
             with self.subTest((shape, kind)):
                 server = self.serve(shape, kind)
@@ -287,6 +289,7 @@ class FirstCheckTest(Case):
                 runtime = "lemonade" if shape == "lemonade" else "openai-compatible"
                 self.assertEqual(self.tool(server, "--preflight", *cold, runtime=runtime), 2)
                 self.assertIn(words, self.text)
+                self.assertTrue(self.text.startswith("First check: no.\n"))
                 self.assertIn("A verdict is NOT possible", self.text)
                 self.assertIn("What to do next: ", self.text)
                 self.assertIsNone(self.report)
@@ -302,6 +305,18 @@ class FirstCheckTest(Case):
                 self.assertIsNone(self.report["preflight"])
                 self.assertEqual(len(self.report["probes"]), 2)
 
+    def test_no_advice_to_skip_the_check_when_no_cold_path_was_given(self):
+        # Without a cold path a full run has no verdict either, whatever the first check saw.
+        for shape, kind in (("localai", "reuses"), ("plain", "no-signal")):
+            with self.subTest((shape, kind)):
+                server = self.serve(shape, kind)
+                self.assertEqual(self.tool(server, runtime="openai-compatible"), 2)
+                self.assertIn("What to do next: ", self.text)
+                self.assertNotIn("--no-preflight", self.text)
+                # With a cold path the sentence is there, because the full run can then be tried.
+                self.assertEqual(self.tool(server, *self.cold(server), runtime="openai-compatible"), 2)
+                self.assertIn("To start the full run anyway, add --no-preflight.", self.text)
+
     def test_another_shape(self):
         def without(*names):
             def change(reply):
@@ -312,15 +327,23 @@ class FirstCheckTest(Case):
 
         for change, words in ((lambda reply: {"text": "hello"}, "expected exactly one completion"),
                               (lambda reply: ["x"], "expected exactly one completion"),
-                              (without("completion_tokens", "total_tokens"), "What to do next"),
+                              (without("completion_tokens", "total_tokens"),
+                               "The server leaves a number out of some replies"),
                               (lambda reply: dict(reply, choices=[dict(
-                                  reply["choices"][0], finish_reason=None)]), "What to do next")):
+                                  reply["choices"][0], finish_reason=None)]),
+                               "A reply had no finish reason, or one other")):
             server = self.serve("lemonade")
             server.patch = change
             with self.subTest(words):
-                self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 2)
+                # A reply that is not complete is no ground for "no". See the closed list in LOCAL.md.
+                unclear = "completion" not in words
+                self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"),
+                                 0 if unclear else 2)
+                self.assertTrue(self.text.startswith("First check: %s.\n" % (
+                    "not clear" if unclear else "no")), self.text)
                 self.assertIn("expected shape? No.", self.text)
                 self.assertIn(words, self.text)
+                self.assertEqual(self.tool(server, runtime="lemonade"), 2)
 
     def test_an_answer_that_falls_short_gets_two_more_tries(self):
         server = self.serve("lemonade")
@@ -337,15 +360,17 @@ class FirstCheckTest(Case):
 
         server.patch = short
         self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 0, self.text)
-        self.assertEqual([r["max_tokens"] for r in server.requests], [64] * 3 + [256] * 3)
-        self.assertIn("But 1 of 2 conversations were not valid. The full run needs 80%", self.text)
+        self.assertEqual([r["max_tokens"] for r in server.requests], [256] * 6)
+        self.assertTrue(self.text.startswith("First check: not clear.\n"))
+        self.assertIn("1 of 2 conversations tried were not valid: cache hit covered", self.text)
 
         def always(reply):
             return short(reply, [0])
 
         server.patch = always
-        self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 2)
-        self.assertRegex(self.text, r"The reuse (fell short by 5 tokens|ends inside)")
+        self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 0)
+        self.assertIn("3 of 3 conversations tried were not valid", self.text)
+        self.assertNotIn("The cache is off", self.text)     # some tokens were reused
 
     def blocks(self, size):
         """A server that reuses only whole blocks, with first answers of different lengths."""
@@ -381,25 +406,31 @@ class FirstCheckTest(Case):
         self.assertEqual(self.report["summary"]["probes_valid"], 20)
         self.assertEqual((self.report["preflight"]["tries"], len(server.requests)), (3, 9 + 120))
         self.assertIn("at most 9 requests and 6 model loads", self.notes)
-        # Every smaller number: exit 0 of the check without a warning only if a run gives a verdict.
+        # Every smaller number: the check says yes without a warning only if a run gives a verdict.
         for tolerance in range(7):
             with self.subTest(tolerance):
                 check = self.tool(server, "--hit-tolerance", tolerance, "--preflight", *argv,
                                   runtime="lemonade", n=20)
                 first, warned = self.text, "end without a verdict" in self.text
+                unclear = first.startswith("First check: not clear.\n")
+                self.assertEqual(check, 0)
                 full = self.tool(server, "--hit-tolerance", tolerance, "--no-preflight", *argv,
                                  runtime="lemonade", n=20)
-                self.assertTrue(check == 2 or warned or full == 0, first)
-                if check == 2:
-                    self.assertIn("is not to be expected", first)
+                self.assertTrue(unclear or warned or full == 0, first)
+                if unclear:
                     self.assertIn("--no-preflight", first)
                     self.assertIn("to the block size minus 1", first)
-                    self.assertIn("only the lowest value for this one", first)
+                    self.assertIn("--hit-tolerance is %d." % tolerance, first)
                 elif tolerance > 1:
                     self.assertIn("in blocks of more than %d tokens" % (tolerance + 1), first)
 
-    def test_a_stop_that_was_too_early_names_the_way_out(self):
-        """The first three conversations fall short and the other 17 do not."""
+    def test_no_stop_if_only_the_first_conversations_fall_short(self):
+        """The first three conversations fall short, or reuse nothing, and the other 17 do not."""
+        for shortfall in (3, 99):
+            with self.subTest(shortfall):
+                self.first_three_short(shortfall)
+
+    def first_three_short(self, shortfall):
         server = self.serve("lemonade")
         early = [p["messages"][0]["content"] for p in cachecheck.builtin_probes()[:3]]
 
@@ -408,14 +439,15 @@ class FirstCheckTest(Case):
             if server.requests[-1]["messages"][0]["content"] in early:
                 for part, name in ((reply["usage"]["prompt_tokens_details"], "cached_tokens"),
                                    (reply["x_lemonade_context"], "cached_prompt_tokens")):
-                    part[name] = max(0, cached - 3)
+                    part[name] = max(0, cached - shortfall)
             return reply
 
         server.patch = short
-        self.assertEqual(self.tool(server, runtime="lemonade", n=20), 2)
+        self.assertEqual(self.tool(server, runtime="lemonade", n=20), 0)
         self.assertEqual(self.report["preflight"]["tries_not_valid"], 3)
-        self.assertIn("will probably not give enough valid probes", self.text)
-        self.assertIn("add --no-preflight", self.text)
+        self.assertEqual(self.report["preflight"]["outcome"], "not clear")
+        self.assertEqual(self.report["summary"]["probes_valid"], 17)
+        self.assertIn("add --no-preflight", self.notes)
         self.assertEqual(self.tool(server, "--no-preflight", runtime="lemonade", n=20), 0)
         self.assertEqual(self.report["summary"]["probes_valid"], 17)
 
@@ -431,6 +463,8 @@ class FirstCheckTest(Case):
         self.assertEqual(self.tool(server, "--hit-tolerance", 2, "--preflight", runtime="lemonade"),
                          0, self.text)
         self.assertNotIn("were not valid", self.text)
+        self.assertTrue(self.text.startswith("First check: not clear.\n"))
+        self.assertIn("the cold path failed: HTTP 500", self.text)
 
     def test_the_same_text_with_two_finish_reasons(self):
         server = self.serve("lemonade")
@@ -441,12 +475,14 @@ class FirstCheckTest(Case):
             return reply
 
         server.patch = cut
-        self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 2)
-        self.assertIn("The exchange was not valid: same text with different finish reasons",
-                      self.text)
+        self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 0)
+        self.assertIn("tried were not valid: same text with different finish reasons", self.text)
         self.assertNotIn("--hit-tolerance", self.text)
         self.assertEqual(self.tool(server, runtime="lemonade"), 2)
         self.assertEqual(self.report["preflight"]["problem"], "answers_not_comparable")
+        self.assertEqual(self.report["verdict"], "no_verdict_too_few_valid_probes")
+        self.assertIn("What to do next: The first check was not clear.", self.notes)
+        self.assertNotIn("What to do next", self.text)
 
     def test_no_advice_that_cannot_help(self):
         """A server that leaves the count out for 0 gets no advice to add a cold path."""
@@ -476,7 +512,7 @@ class FirstCheckTest(Case):
             return reply
 
         server.patch = think
-        self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 2)
+        self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 0)
         self.assertIn("The model sent no visible answer", self.text)
         self.assertIn("--extra-body", self.text)
 
@@ -493,15 +529,519 @@ class FirstCheckTest(Case):
         server.chat = lambda body: (404, {"error": "no model of this name"})
         self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 2)
         self.assertIn("HTTP 404 from /v1/chat/completions", self.text)
-        self.assertEqual(len([p for p in server.paths if p.endswith("completions")]), 7)
+        # 2 and 3 requests, and then one in each of the three conversations.
+        self.assertEqual(len([p for p in server.paths if p.endswith("completions")]), 8)
 
-    def test_the_settings_of_the_run_come_back_after_the_check(self):
+    def test_the_check_uses_the_settings_of_the_run(self):
         server = self.serve("lemonade")
         self.assertEqual(self.tool(server, "--max-tokens", 99, runtime="lemonade", n=1), 0)
-        self.assertEqual([r["max_tokens"] for r in server.requests], [64] * 3 + [99] * 6)
+        self.assertEqual([r["max_tokens"] for r in server.requests], [99] * 9)
         self.assertEqual(self.report["preflight"]["cold_reused_tokens"], 0)
         self.assertIn("First check: a verdict is possible", self.notes)
         self.assertNotIn("irst check", self.text)
+
+    def test_the_case_of_large_blocks_and_a_tolerance(self):
+        """Blocks of 64 and the tolerance 63: 17 of 20 are valid, but only 2 of the first 3."""
+        argv = ["--max-tokens", 100, "--hit-tolerance", 63]
+        for differs in (False, True):
+            with self.subTest(differs):
+                server = self.blocks(64)
+
+                def chat(body, chat=server.chat):
+                    status, reply = chat(body)
+                    if differs and reply["usage"]["prompt_tokens_details"]["cached_tokens"]:
+                        reply["choices"][0]["message"]["content"] += " changed"
+                    return status, reply
+
+                server.chat = chat
+                self.assertEqual(self.tool(server, "--preflight", *argv, runtime="lemonade", n=20),
+                                 0)
+                self.assertTrue(self.text.startswith("First check: not clear.\n"))
+                for words in ("caches in blocks", "answers of this model are short",
+                              "--hit-tolerance is 63", "add --no-preflight",
+                              "1 of 3 conversations tried were not valid",
+                              "The warm request reused 0 tokens",
+                              "The cache is on: the warm request of another conversation reused"):
+                    self.assertIn(words, self.text)
+                self.assertNotIn("The cache is off", self.text)     # the check saw it work
+                self.assertNotIn("NOT possible", self.text)
+                found = []
+                for flags in ([], ["--no-preflight"]):
+                    found.append((self.tool(server, *(argv + flags), runtime="lemonade", n=20),
+                                  self.report["verdict"], self.report["summary"]["probes_valid"]))
+                    self.assertEqual(self.notes.count("the first check is not clear"),
+                                     0 if flags else 1)
+                self.assertEqual(found, [(int(differs), "divergence" if differs else
+                                          "no_difference_detected", 17)] * 2)
+
+    def same_result(self, server, *argv):
+        """The plain run ends as the run with --no-preflight. Returns (exit code, valid probes)."""
+        found = []
+        for flags in (["--no-preflight"], []):
+            server.held = None
+            code = self.tool(server, *(argv + tuple(flags)), runtime="lemonade", n=20)
+            found.append((code, self.report["verdict"], self.report["summary"]["probes_valid"]))
+        self.assertEqual(found[1], found[0], self.report["preflight"])
+        self.assertEqual(self.report["preflight"]["outcome"], "not clear")
+        return found[0][0], found[0][2]
+
+    def test_a_prefix_that_stays_and_two_conversations_shorter_than_a_block(self):
+        """The first is never cold, the next two show 0, and the other 17 are as they should be."""
+        early = [p["messages"][0]["content"] for p in cachecheck.builtin_probes()[:3]]
+        for differs in (False, True):
+            with self.subTest(differs):
+                server = self.blocks(8)
+
+                def chat(body, chat=server.chat):
+                    status, reply = chat(body)
+                    details = reply["usage"]["prompt_tokens_details"]
+                    first = body["messages"][0]["content"]
+                    if first in early:
+                        details["cached_tokens"] = 7 if first == early[0] else 0
+                    elif differs and details["cached_tokens"]:
+                        reply["choices"][0]["message"]["content"] += " changed"
+                    return status, reply
+
+                server.chat = chat
+                self.assertEqual(self.same_result(server, "--max-tokens", 100,
+                                                  "--hit-tolerance", 63), (int(differs), 17))
+                self.assertEqual(self.report["preflight"]["problem"], "cold_path_reuses")
+
+    def test_a_count_that_is_left_out_of_answers_that_were_cut(self):
+        """The check sends the --max-tokens of the run, so it cuts no answer that the run does not."""
+        server = self.serve("lemonade")
+
+        def chat(body, chat=server.chat):
+            status, reply = chat(body)
+            if body["max_tokens"] < 100:        # each answer has 100 tokens
+                reply["choices"][0]["finish_reason"] = "length"
+                for name in ("timings", "x_lemonade_context"):
+                    del reply[name]
+                del reply["usage"]["prompt_tokens_details"]
+            return status, reply
+
+        server.chat = chat
+        for flags in (["--no-preflight"], []):
+            self.assertEqual(self.tool(server, *flags, runtime="lemonade", n=20), 0, self.text)
+            self.assertEqual(self.report["summary"]["probes_valid"], 20)
+        self.assertEqual(self.report["preflight"]["outcome"], "yes")
+
+    def test_no_finish_reason_in_the_first_conversations_only(self):
+        server = self.serve("lemonade")
+        early = [p["messages"][0]["content"] for p in cachecheck.builtin_probes()[:3]]
+
+        def unfinished(reply):
+            if server.requests[-1]["messages"][0]["content"] in early:
+                reply["choices"][0]["finish_reason"] = None
+            return reply
+
+        server.patch = unfinished
+        self.assertEqual(self.same_result(server), (0, 17))
+        self.assertEqual(self.report["preflight"]["problem"], "incomplete_reply")
+
+    def test_a_ground_that_only_the_first_conversation_has(self):
+        """The limit that LOCAL.md names: "no" can be wrong, and the output says what to do."""
+        server = self.serve("lemonade")
+        first = cachecheck.builtin_probes()[0]["messages"][0]["content"]
+
+        def silent(reply):
+            if server.requests[-1]["messages"][0]["content"] == first:
+                for name in ("timings", "x_lemonade_context"):
+                    del reply[name]
+                del reply["usage"]["prompt_tokens_details"]
+            return reply
+
+        server.patch = silent
+        self.assertEqual(self.tool(server, runtime="lemonade", n=20), 2)
+        self.assertEqual(self.report["verdict"], "no_verdict_first_check_failed")
+        self.assertIn("The check tried 1 conversation. To start the full run anyway, add "
+                      "--no-preflight.", self.text)
+        self.assertEqual(self.tool(server, "--no-preflight", runtime="lemonade", n=20), 0)
+        self.assertEqual(self.report["summary"]["probes_valid"], 19)
+
+    def test_a_cache_that_is_off_is_not_clear(self):
+        server = self.serve("lemonade", "no-reuse")
+        for tolerance in (1, 63):
+            argv = ["--hit-tolerance", tolerance]
+            self.assertEqual(self.tool(server, "--preflight", *argv, runtime="lemonade"), 0)
+            self.assertTrue(self.text.startswith("First check: not clear.\n"))
+            self.assertIn("The cache is off.", self.text)
+            self.assertNotIn("The cache is on", self.text)
+            self.assertEqual(self.tool(server, *argv, runtime="lemonade"), 2)
+            self.assertEqual((self.report["verdict"], self.report["preflight"]["problem"]),
+                             ("no_verdict_too_few_valid_probes", "no_reuse"))
+            self.assertEqual(self.report["preflight"]["tries"], 3)
+
+    def test_a_server_without_a_count_is_stopped_after_three_requests(self):
+        for tolerance in (1, 63):
+            server = self.serve("plain", "no-signal")
+            self.assertEqual(self.tool(server, *(self.cold(server) + ["--hit-tolerance",
+                                                                      tolerance]), n=20), 2)
+            self.assertEqual(len(server.requests), 3)
+            self.assertEqual(self.report["preflight"]["outcome"], "no")
+
+    def test_failures_that_not_every_conversation_has(self):
+        """The first conversations are too long for the server, or a cold path fails once."""
+        path = os.path.join(self.dir, "probes.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            for i in range(20):
+                fh.write(json.dumps({"id": "p%d" % i, "turn1": "word " * (90 if i < 4 else 9),
+                                     "turn2": "and %d" % i}) + "\n")
+        server = self.serve("lemonade")
+
+        def chat(body, chat=server.chat):
+            if len(body["messages"][0]["content"].split()) > 50:
+                return 400, {"error": "too long"}
+            return chat(body)
+
+        server.chat = chat
+        self.assertEqual(self.tool(server, "--probes", path, runtime="lemonade", n=20), 0)
+        self.assertEqual(self.report["preflight"]["outcome"], "not clear")
+        self.assertIn("the cold path failed: HTTP 400", self.notes)
+        server, count = self.serve("tabbyapi"), []
+
+        def load(path, body, load=server.at_tabbyapi):
+            count.append(path)
+            return (500, {}) if len(count) == 2 else load(path, body)
+
+        server.at_tabbyapi = load
+        self.assertEqual(self.tool(server, runtime="tabbyapi"), 0, self.text)
+        self.assertEqual(self.report["preflight"]["outcome"], "not clear")
+
+    def test_the_first_line_of_a_check_that_cannot_start(self):
+        server = StandIn("plain")
+        server.server_close()
+        self.assertEqual(self.tool(server, "--preflight"), 2)
+        self.assertTrue(self.text.startswith("First check: no.\nNO VERDICT. Cannot start"))
+
+
+class ProblemTextTest(Case):
+    """The first check depends on the words of cachecheck.run_probe. A change must fail here."""
+
+    def test_every_text_in_the_source_is_known(self):
+        with open(cachecheck.__file__, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        functions = {f.name: f for f in tree.body if isinstance(f, ast.FunctionDef)}
+
+        def text(node):
+            """The fixed start of a text."""
+            node = node.left if isinstance(node, ast.BinOp) else node
+            return node.value if isinstance(node, ast.Constant) else None
+
+        found = []
+        for node in ast.walk(functions["run_probe"]):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ("append", "extend", "insert")
+                    and getattr(node.func.value, "id", "") in ("problems", "inconsistent")):
+                self.assertEqual(node.func.attr, "append")
+                if not (isinstance(node.args[0], ast.Name) and node.args[0].id == "note"):
+                    found.append(text(node.args[0]))
+        for node in ast.walk(functions["hit_check"]):
+            if isinstance(node, ast.Return) and node.value.elts[0].value is False:
+                found.append(text(node.value.elts[1]))
+        self.assertEqual(len(found), 20, found)
+        for words in found:
+            with self.subTest(words):
+                self.assertIsNotNone(words)
+                self.assertIsNotNone(local_runtime.problem_kind(words))
+        # And no text is listed that run_probe does not write any more.
+        for start, _ in local_runtime.PROBLEM_KINDS:
+            self.assertTrue(any(words.startswith(start) for words in found), start)
+
+    def probe(self, change, once=True):
+        """run_probe on six good replies, each changed by change(name, count, reply)."""
+        class Fixed:
+            cold_path = "command"
+            seen = {}
+
+            def send(self, messages, cold):
+                second = len(messages) > 1
+                name = "cold" if cold and second else "warm" if second else "turn1"
+                self.seen[name] = self.seen.get(name, 0) + 1
+                reply = {"content": "an answer", "reasoning": "", "finish_reason": "stop",
+                         "prompt_tokens": 40 if second else 20, "completion_tokens": 10,
+                         "cached_tokens": 29 if name == "warm" else 0}
+                reply.update(change(name, self.seen[name]) or {})
+                return reply
+
+        args = mock.Mock(mode="llamacpp", skip_hit_check=False, hit_tolerance=1, max_tokens=50,
+                         serving_identity_changed=change == "setup")
+        if change == "setup":
+            def change(name, count):
+                return {}
+        runtime = Fixed()
+        runtime.seen = {}
+        result = local_runtime.bind_probe(local_runtime.Once(runtime) if once else runtime)(
+            cachecheck.builtin_probes()[0], 1, args, "local")
+        return result, local_runtime.look(result, runtime)
+
+    def test_each_problem_gets_its_class(self):
+        def on(where, first_only=False, **fields):
+            return lambda name, count: fields if name in where and (
+                count == 1 or not first_only) else {}
+
+        every = ("turn1", "warm", "cold")
+        self.assertEqual(self.probe(on(()))[1], None)
+        for once, change, words, kind in (
+                (True, "setup", "reported model or server fingerprint changed", "setup_changed"),
+                (True, on(every, content=" "), "empty answer", "empty_answer"),
+                (True, on(every, finish_reason=None), "missing or unsupported finish",
+                 "incomplete_reply"),
+                (True, on(every, completion_tokens=None), "missing or invalid token counts",
+                 "incomplete_reply"),
+                (True, on(every, completion_tokens=None), "cache hit not confirmed",
+                 "incomplete_reply"),
+                (True, on(("warm",), finish_reason="length"), "same text with different finish",
+                 "answers_not_comparable"),
+                (True, on(("warm",), prompt_tokens=41), "turn 2 prompt length changed",
+                 "answers_not_comparable"),
+                (True, on(every, completion_tokens=51), "completion exceeds requested",
+                 "reuse_out_of_range"),
+                (True, on(("cold",), completion_tokens=51), "completion exceeds requested",
+                 "answers_not_comparable"),
+                (True, on(("cold",), cached_tokens=5), "recompute path reused", "cold_path_reuses"),
+                (True, on(("cold",), cached_tokens=None), "recompute path not confirmed",
+                 "reuse_not_always_reported"),
+                (True, on(("warm",), cached_tokens=None), "cache hit not confirmed",
+                 "reuse_not_always_reported"),
+                (True, on(every, cached_tokens=None), "missing or invalid token counts",
+                 "reuse_not_reported"),
+                (True, on(("turn1",), cached_tokens=5), "turn 1 reused cached", "cold_path_reuses"),
+                (True, on(("warm",), cached_tokens=31), "cache hit extends beyond",
+                 "reuse_out_of_range"),
+                (True, on(("warm",), cached_tokens=25), "cache hit covered 25",
+                 "reuse_out_of_range"),
+                (True, on(("warm",), cached_tokens=0), "cache hit covered 0", "no_reuse"),
+                (True, on(("turn1",), completion_tokens=2, prompt_tokens=29),
+                 "turn-1 answer too short", "reuse_out_of_range"),
+                # The first check sends each request once, so it cannot see the next ones.
+                (False, on(("turn1",), True, content="x"), "turn 1 did not repeat",
+                 "answers_not_comparable"),
+                (False, on(("warm",), True, content="x"), "cache path did not repeat",
+                 "answers_not_comparable"),
+                (False, on(("cold",), True, content="x"), "recompute path did not repeat",
+                 "answers_not_comparable"),
+                (False, on(("cold",), True, finish_reason="length"), "finish reason did not repeat",
+                 "answers_not_comparable"),
+                (False, on(("cold",), True, completion_tokens=9), "completion token count did not",
+                 "answers_not_comparable"),
+                (False, on(("turn1",), True, prompt_tokens=21), "turn 1 prompt length changed",
+                 None)):
+            with self.subTest((words, kind)):
+                result, found = self.probe(change, once)
+                self.assertTrue(any(p.startswith(words) for p in result["problems"]),
+                                result["problems"])
+                for text in result["problems"]:
+                    self.assertIsNotNone(local_runtime.problem_kind(text), text)
+                if kind:
+                    self.assertEqual(found, kind)
+
+
+class Direct(local_servers.OpenAICompatible):
+    """The runtime without a network. The model is in the server object below."""
+    unload_call = "lemonade"
+    server = None
+
+    def _call(self, path, body=None, timeout=None, post=False):
+        status, reply = self.server.answer(path, body)
+        return status, json.dumps(reply).encode()
+
+
+class AnyServer:
+    """A server that treats all conversations by the same rules, whatever the time."""
+
+    def __init__(self, dice):
+        self.block = dice.choice((1, 8, 16, 32, 48, 64, 128))
+        self.tolerance = dice.choice((1, self.block - 1))
+        self.shortest, self.spread = dice.randint(2, 130), dice.randint(1, 90)
+        self.differs = dice.choice(("always", "never", "never", "sometimes"))
+        self.count = dice.choice(("yes",) * 7 + ("above 0", "none", "always 0"))
+        self.cold = dice.choice(("works",) * 5 + ("does nothing",))
+        self.limit = dice.choice((10 ** 6,) * 7 + (24, 17, 8))    # words of a first turn
+        self.n = dice.choice((5, 10, 20))
+        self.held, self.requests = [], 0
+
+    def answer(self, path, body):
+        if path == "/v1/models":
+            return 200, {}
+        if path == "/v1/unload":
+            if self.cold == "works":
+                self.held = []
+            return 200, {}
+        self.requests += 1
+        prompt = [w for m in body["messages"] for w in m["content"].split()]
+        first = len(body["messages"][0]["content"].split())
+        if first > self.limit:
+            return 400, {"error": "too long"}
+        cached = 0
+        for old, new in zip(self.held, prompt[:-1]):
+            if old != new:
+                break
+            cached += 1
+        cached = cached // self.block * self.block
+        length = min(body["max_tokens"], self.shortest + 7 * first % self.spread)
+        words = ["w%d" % (k % 7) for k in range(length)]
+        if cached and (self.differs == "always" or self.differs == "sometimes" and first % 3 == 0):
+            words[-1] = "changed"
+        self.held = prompt + words[:-1]
+        usage = {"prompt_tokens": len(prompt), "completion_tokens": length}
+        shown = 0 if self.count == "always 0" else cached
+        if self.count != "none" and (shown or self.count != "above 0"):
+            usage["prompt_tokens_details"] = {"cached_tokens": shown}
+        return 200, {"model": MODEL, "usage": usage, "choices": [{
+            "index": 0, "message": {"role": "assistant", "content": " ".join(words)},
+            "finish_reason": "length" if length == body["max_tokens"] else "stop"}]}
+
+
+class NeverLosesAVerdictTest(Case):
+    """The first check can make a run shorter. No verdict of these servers is lost.
+
+    A server that treats its first conversations by other rules can still be stopped. See
+    test_a_ground_that_only_the_first_conversation_has."""
+
+    def compare(self, seed, servers):
+        """Runs each server with and without the first check. Returns what was counted."""
+        dice, tally = random.Random(seed), {}
+
+        def add(name):
+            tally[name] = tally.get(name, 0) + 1
+
+        for number in range(servers):
+            server = AnyServer(dice)
+            place = mock.Mock(spec=["url"], url="http://127.0.0.1:9")
+            found, sent = [], []
+            with mock.patch.dict(local_runtime.RUNTIMES, {"openai-compatible": Direct}), \
+                    mock.patch.object(Direct, "server", server):
+                for flags in (["--no-preflight"], []):
+                    server.held, server.requests = [], 0
+                    code = self.tool(place, "--hit-tolerance", server.tolerance, *flags, n=server.n)
+                    found.append((code, self.report["verdict"]))
+                    sent.append(server.requests)
+            check = self.report["preflight"]
+            about = (seed, number, vars(server), found, check)
+            if found[0][0] != 2:
+                self.assertEqual(found[1], found[0], about)
+                self.assertNotEqual(check["outcome"], "no", about)
+                add("exit %d" % found[0][0])
+                add("exit 0 or 1 after " + check["outcome"])
+            self.assertEqual(found[1][0], found[0][0], about)
+            self.assertEqual(found[1][1] == "no_verdict_first_check_failed",
+                             check["outcome"] == "no", about)
+            add(check["outcome"])
+            if check["outcome"] == "no":
+                self.assertLessEqual(sent[1], 9)
+                add("stopped: " + check["problem"])
+                add("shortened" if sent[1] < sent[0] else "not shortened")
+        return tally
+
+    def test_300_servers(self):
+        tally = self.compare(20261222, 300)
+        # The servers are not all of one kind.
+        for name in ("exit 0", "exit 1", "yes", "no", "not clear", "shortened",
+                     "exit 0 or 1 after not clear", "stopped: reuse_not_reported",
+                     "stopped: reuse_not_always_reported", "stopped: cold_path_reuses",
+                     "stopped: request_failed"):
+            self.assertGreaterEqual(tally.get(name, 0), 5, (name, tally))
+
+
+class RealRunTest(Case):
+    """Stand-ins that behave as the servers did in the real runs of 2026-12-22."""
+
+    def like_llama_server(self):
+        """Each reply has the build in system_fingerprint. Probe 5 falls short: 148 of 192."""
+        server = self.serve("plain")
+        fifth = cachecheck.builtin_probes()[4]["messages"][0]["content"]
+
+        def patch(reply):
+            reply["system_fingerprint"] = server.build
+            details = reply["usage"]["prompt_tokens_details"]
+            if server.requests[-1]["messages"][0]["content"] == fifth and details["cached_tokens"]:
+                details["cached_tokens"] -= 3
+            return reply
+
+        server.build, server.patch = "b10434-7e4c0a968", patch
+        return server
+
+    def test_the_report_says_which_build_the_server_reported(self):
+        server, summary = self.like_llama_server(), os.path.join(self.dir, "r.md")
+        argv = self.cold(server) + ["--markdown", summary]
+        self.assertEqual(self.tool(server, *argv, n=5), 0, self.text)
+        self.assertEqual(self.report["server"], {
+            "build_info": None, "model_digest": None, "reported_fingerprint_constant": True,
+            "fingerprint_reported_not_checked": "b10434-7e4c0a968"})
+        self.assertIn("\nengine build: (fill in engine and version), fingerprint b10434-7e4c0a968 "
+                      "(reported by the server, not checked)\n", self.text)
+        with open(summary, encoding="utf-8") as fh:
+            self.assertIn("\n| Fingerprint | b10434-7e4c0a968 (reported by the server, not checked) "
+                          "|\n", fh.read())
+        self.assertEqual(server.paths.count("/v1/models"), 1 + server.restarts)   # nothing new
+
+        def restarted(reply, patch=server.patch):
+            if len(server.requests) > 9:
+                server.build = "b1|2\n::warning::x"
+            return patch(reply)
+
+        server.requests.clear()
+        server.patch = restarted
+        self.assertEqual(self.tool(server, *argv, n=2), 2)
+        self.assertEqual(self.report["verdict"], "no_verdict_setup_changed")
+        self.assertFalse(self.report["server"]["reported_fingerprint_constant"])
+        self.assertIn("not checked, and it changed during the run)", self.text)
+        # A server that names no build, and Ollama's own API: nothing is added.
+        server = self.serve("plain")
+        server.patch = lambda reply: dict(reply, system_fingerprint=None)
+        self.assertEqual(self.tool(server, *self.cold(server)), 0)
+        self.assertEqual(self.report["server"], {"build_info": None, "model_digest": None})
+        self.assertIn("\nengine build: (fill in engine and version)\n", self.text)
+        self.assertEqual(self.tool(self.serve("ollama"), runtime="ollama"), 0)
+        self.assertEqual(set(self.report["server"]), {"build_info", "model_digest"})
+
+    def test_a_fingerprint_is_one_line_without_the_key(self):
+        server = self.like_llama_server()
+        server.build = "b1|2\n::warning::x " + KEY + "y" * 200
+        summary = os.path.join(self.dir, "r.md")
+        with mock.patch.dict(os.environ, {KEY_NAME: KEY}):
+            self.assertEqual(self.tool(server, *(self.cold(server) + [
+                "--key-env", KEY_NAME, "--markdown", summary])), 0)
+        with open(summary, encoding="utf-8") as fh:
+            shown = self.text + fh.read() + json.dumps(self.report)
+        self.assertNotIn("PLANTED", shown)
+        self.assertNotIn("\n::warning", self.text)
+        self.assertIn("fingerprint b1|2 ::warning::x ", self.text)
+        self.assertIn("| Fingerprint | b1&#124;2 ::warning::x ", shown)
+
+    def test_the_timing_line_is_only_for_ollamas_own_api(self):
+        line = "median prompt time: warm"
+        self.assertEqual(self.tool(self.serve("ollama"), runtime="ollama"), 0)
+        self.assertIn(line, self.text)
+        for shape, runtime in (("ollama", "ollama-openai"), ("lemonade", "lemonade")):
+            self.assertEqual(self.tool(self.serve(shape), runtime=runtime), 0)
+            self.assertNotIn(line, self.text)
+            self.assertIsNone(self.report["observations"]["median_prompt_ms_warm"])
+        with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:
+            self.assertIn("This line appears only with the runtime `ollama`",
+                          " ".join(fh.read().split()))
+
+    def test_five_probes_and_the_80_percent_line(self):
+        server = self.like_llama_server()
+        self.assertEqual(self.tool(server, *self.cold(server), n=5), 0, self.text)
+        self.assertEqual(self.report["summary"]["probes_valid"], 4)
+        self.assertFalse(self.report["probes"][4]["valid"])
+        third = cachecheck.builtin_probes()[2]["messages"][0]["content"]
+
+        def one_more(reply, patch=server.patch):
+            reply = patch(reply)
+            if server.requests[-1]["messages"][0]["content"] == third:
+                reply["usage"]["prompt_tokens_details"]["cached_tokens"] = 0
+            return reply
+
+        server.patch = one_more
+        self.assertEqual(self.tool(server, *self.cold(server), n=5), 2)
+        self.assertEqual((self.report["verdict"], self.report["summary"]["probes_valid"]),
+                         ("no_verdict_too_few_valid_probes", 3))
+        with open(os.path.join(HERE, "CI.md"), encoding="utf-8") as fh:
+            self.assertIn("One probe that is not valid already brings a run of 5 to the 80% line",
+                          " ".join(fh.read().split()))
 
 
 class RuntimeTest(Case):
@@ -948,6 +1488,8 @@ class FilesTest(unittest.TestCase):
             row = [r for r in rows if r.startswith("| %s" % name)]
             self.assertEqual(len(row), 1, name)
             self.assertRegex(row[0], r"\[\d+\]")
+            # Only one server of the table is in the list of real runs.
+            self.assertEqual("[run](#what-was-run)" in row[0], name.startswith("Ollama"), name)
 
     def test_the_commands_of_the_table_are_accepted(self):
         with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:

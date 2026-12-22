@@ -70,8 +70,10 @@ class FakeOllama(ThreadingHTTPServer):
                     break
                 cached += 1
         answer = ["answer", "to", str(len(prompt)), "words", "ok"]
+        key = json.dumps([body["options"]["num_predict"], body["messages"]])
+        if not cached and self.warm.get(key) == 1:
+            del self.warm[key]      # the first check: one warm request and then a cold one
         if cached:
-            key = json.dumps([body["options"]["num_predict"], body["messages"]])
             self.warm[key] = self.warm.get(key, 0) + 1
             # differs-once: only in the first test, which sends each warm request twice.
             if self.kind == "differs" or self.kind == "differs-once" and self.warm[key] <= 2:
@@ -189,13 +191,19 @@ class LocalRuntimeTest(unittest.TestCase):
 
     def test_help_states_the_real_runs(self):
         text = io.StringIO()
-        with contextlib.redirect_stdout(text), self.assertRaises(SystemExit):
+        with contextlib.redirect_stdout(text), self.assertRaises(SystemExit), \
+                mock.patch.dict(os.environ, {"COLUMNS": "9999"}):       # no break inside a word
             local_runtime.main(["--help"])
         words = " ".join(text.getvalue().split())
         self.assertIn("With Ollama a verdict needs 0.33.3 or newer", words)
         self.assertIn("1 a difference that a second test confirmed", words)
         self.assertIn("Ollama 0.32.6 gave no verdict", words)
         self.assertIn("Ollama 0.40.25 gave the verdict divergence", words)
+        self.assertIn("llama-server of llama.cpp, build b10434, with openai-compatible and "
+                      "--cold-command, gave no difference on 5 probes, 4 of them valid", words)
+        self.assertIn("gave the verdict divergence, confirmed by the second test", words)
+        self.assertIn("No other version and no other server was run", words)
+        self.assertIn("The presets lemonade and tabbyapi were tested only against stand-ins", words)
         self.assertNotIn("supported", words)
 
     def test_signal_missing_and_answers_differ_is_still_no_verdict(self):
