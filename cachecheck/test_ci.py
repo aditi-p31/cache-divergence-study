@@ -1,7 +1,7 @@
 """Tests for the CI side: JUnit files, JSON Schemas, the GitHub action and the examples of CI.md.
 
-Everything runs against the stand-ins of test_hosted.py and test_local_runtime.py. No
-provider is called, and nothing runs on GitHub or GitLab.
+Everything runs against the stand-ins of test_hosted.py, test_local_runtime.py and
+test_local_servers.py. No provider is called, and nothing runs on GitHub or GitLab.
 """
 
 import ast
@@ -26,6 +26,7 @@ import hosted
 import local_runtime
 import test_hosted
 import test_local_runtime
+import test_local_servers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CI = os.path.join(HERE, "examples", "ci")
@@ -128,6 +129,19 @@ class Case(test_hosted.Case):
         self.text = out.getvalue()
         self.report = self.read(self.out) if os.path.exists(self.out) else None
         return code
+
+    def other(self, shape, kind="reuses"):
+        """A stand-in for a server other than Ollama's own API."""
+        return test_local_servers.Case.serve(self, shape, kind)
+
+    @staticmethod
+    def options(shape):
+        if shape == "ollama":
+            return ["--runtime", "ollama-openai"]
+        if shape in ("lemonade", "tabbyapi"):
+            return ["--runtime", shape, "--model", test_local_servers.MODEL]
+        return ["--runtime", "openai-compatible", "--model", test_local_servers.MODEL] + (
+            ["--unload-call", "lmstudio"] if shape == "lmstudio" else [])
 
     def ollama(self, kind):
         server = test_local_runtime.FakeOllama(kind)
@@ -275,18 +289,34 @@ class JUnitTest(Case):
         self.assertEqual(self.results(suite), ["failure"] * 2)
         self.assertIsNone(suite.get("time"))        # the files do not say when a call was sent
         for kind, code, expected in (("reuses", 0, "passed"), ("differs", 1, "failure"),
-                                     ("no-signal", 2, "skipped")):
+                                     ("differs-once", 2, "skipped"), ("no-signal", 2, "skipped")):
             with self.subTest(kind):
                 self.assertEqual(self.local(self.ollama(kind), "--junit", self.junit), code)
                 suite = self.suite()
                 self.assertEqual(self.results(suite), [expected] * 3)
                 self.assertEqual(self.properties(suite)["outcome"], self.report["outcome"])
                 self.assertEqual(self.properties(suite)["command"], "llm-cachecheck-local")
+                if kind == "differs":
+                    self.assertIn("A second test gave the same two answers", read(self.junit))
+                if kind == "differs-once":
+                    self.assertIn("seen once and was not confirmed. Second test: no difference",
+                                  read(self.junit))
+        # A run that stops at the first check says why in each case, and keeps the names.
+        path = self.probes("one", "two")
+        self.assertEqual(self.local(self.ollama("no-signal"), "--n", 2, "--probes", path, "--junit",
+                                    self.junit), 2)
+        cases = self.suite().findall("testcase")
+        self.assertEqual([c.get("name") for c in cases], ["probe 1: one", "probe 2: two"])
+        for case in cases:
+            self.assertEqual(case.find("skipped").text, "Not run. The first check found that this "
+                             "server cannot give a verdict, so the full run was not started (reuse "
+                             "not reported).")
         server = self.ollama("reuses")
         server.cut_reply = 3
-        self.assertEqual(self.local(server, "--junit", self.junit), 2)
+        self.assertEqual(self.local(server, "--junit", self.junit, "--no-preflight"), 2)
         self.assertEqual(self.results(self.suite()), ["skipped"] * 3)
-        self.assertIn("but the run has no verdict. The JSON report has the reason.",
+        self.assertIn("but the run has no verdict. Only 2 of 3 probes were valid, and 80% are "
+                      "needed.",
                       read(self.junit))
         self.assertIn("A request of this probe failed", read(self.junit))
 
@@ -364,7 +394,16 @@ class LocalFilesTest(Case):
         warm, cold = (self.report["probes"][0][k][0] for k in ("cache_path", "recompute_path"))
         self.assertNotEqual(warm["answer_sha256"], cold["answer_sha256"])
         self.assertIn("**divergence** (exit 1)", read(summary))
-        self.assertIn("| one | different | first difference at character", read(summary))
+        self.assertRegex(read(summary), r"\| one \| different \| (\d+), \1 \| 0, 0 \| "
+                                        r"first difference at character")
+        self.assertRegex(read(summary), r"\| one \| confirmed \| (\d+), \1 \| 0, 0 \|")
+        self.assertIn("| Second test | 2 of 2 probes that differed were confirmed |",
+                      read(summary))
+        self.assertEqual(self.local(self.ollama("differs-once"), "--n", 2, "--probes", path,
+                                    "--markdown", summary), 2)
+        self.assertIn("A difference was seen once and did not come back.", read(summary))
+        self.assertIn("| one | different once, not confirmed |", read(summary))
+        self.assertIn("| one | no difference |", read(summary))
         self.assertEqual(self.local(server, "--n", 2, "--probes", path), 1)
         self.assertIn("changed", read(self.out))        # the default keeps every answer
 
@@ -373,6 +412,12 @@ class LocalFilesTest(Case):
         server.chat = lambda body: (500, {"error": "cannot read " + PROMPT})
         for argv, there in ((["--no-text"], False), ([], True)):
             self.assertEqual(self.local(server, "--n", 2, "--probes", path, *argv), 2)
+            self.assertIn("   HTTP 500", self.text)
+            self.assertEqual(PROMPT in self.text + read(self.out), there)
+            self.assertEqual(self.report["preflight"]["problem"], "request_failed")
+            self.assertEqual(self.report["probes"] + self.report["failed_probes"], [])
+            self.assertEqual(self.local(server, "--n", 2, "--probes", path, "--no-preflight",
+                                        *argv), 2)
             self.assertIn("request failed: HTTP 500", self.text)
             self.assertEqual(PROMPT in self.text, there)
         self.assertEqual(self.report["failed_probes"], [{"probe": 1, "probe_id": "one"},
@@ -407,14 +452,38 @@ class SchemaTest(Case):
     def test_local_reports(self):
         schema = self.schema("local")
         for kind in test_local_runtime.KINDS:
-            for argv in ([], ["--no-text"]):
+            for argv in ([], ["--no-text"], ["--no-preflight"], ["--no-confirm"]):
                 with self.subTest((kind, argv)):
                     self.local(self.ollama(kind), *argv)
                     self.assertEqual(problems(self.report, schema), [])
-        server = self.ollama("reuses")
-        server.cut_reply = 3
-        self.local(server)
-        self.assertEqual(problems(self.report, schema), [])
+        for cut in (3, 14):         # in the first test, and in the second test of probe 2
+            server = self.ollama("differs")
+            server.cut_reply = cut
+            self.local(server, "--n", 2, "--no-preflight")
+            self.assertEqual(problems(self.report, schema), [])
+            if cut == 14:
+                self.assertEqual(self.report["probes"][0]["second_test"]["status"], "failed")
+        good = self.report
+        for change in ({"confirm": None}, {"reason": 1}, {"preflight": {}}, {"settings": {}},
+                       {"extra": 1}, {"verdict": "fine"}):
+            with self.subTest(change):
+                self.assertNotEqual(problems(dict(good, **change), schema), [])
+
+    def test_local_reports_of_other_servers(self):
+        schema, seen = self.schema("local"), set()
+        for shape in test_local_servers.SHAPES:
+            for kind in test_local_servers.KINDS if shape != "ollama" else (
+                    test_local_runtime.KINDS):
+                with self.subTest((shape, kind)):
+                    server = self.other(shape, kind)
+                    for argv in ([], ["--no-text", "--no-preflight", "--extra-body", '{"x": 1}']):
+                        self.local(server, *(self.options(shape) + argv + ["--n", 1]))
+                        self.assertEqual(problems(self.report, schema), [])
+                        seen.add(self.report["verdict"])
+        self.assertLessEqual({
+            "divergence", "no_difference_detected", "no_verdict_difference_not_confirmed",
+            "no_verdict_first_check_failed", "no_verdict_no_cold_path", "no_verdict_setup_changed",
+            "no_verdict_reuse_not_reported", "no_verdict_too_few_valid_probes"}, seen)
 
     def test_a_wrong_report_is_found(self):
         with StandIn("anthropic", "differs") as server:
@@ -515,6 +584,27 @@ class ActionTest(Case):
             self.assertEqual(self.outputs["outcome"], "inconclusive")
             self.assertEqual(server.connections, 0)
 
+    def test_the_strict_value(self):
+        """It fails the step on exit 2 too, and changes nothing else."""
+        strict = "divergence-or-no-verdict"
+        for kind, code in (("same", 0), ("differs", 1), ("differs-once", 2), ("misses-vary", 2)):
+            with self.subTest(kind), StandIn("anthropic", kind) as server:
+                server.once = 3
+                self.assertEqual(self.hosted(server, fail_on=strict), code)
+                self.assertEqual(self.outputs["exit-code"], str(code))
+                self.assertEqual("\n::error title=CacheCheck::No verdict (exit 2)" in self.log,
+                                 code == 2)
+                self.assertEqual("\n::error title=CacheCheck::2 of 2 valid" in self.log, code == 1)
+                self.assertNotIn("::warning", self.log)
+                self.assertEqual("**Warning: no verdict.**" in self.summary, code == 2)
+        with StandIn("anthropic") as server:        # no report at all
+            self.assertEqual(self.hosted(server, args="--dry-run", fail_on=strict), 2)
+            self.assertIn("::error title=CacheCheck::No verdict", self.log)
+        for kind, code in (("reuses", 0), ("differs", 1), ("differs-once", 2), ("no-signal", 2)):
+            with self.subTest(kind):
+                self.assertEqual(self.act(mode="local", model=test_local_runtime.TAG, n=1,
+                                          fail_on=strict, base_url=self.ollama(kind).url), code)
+
     def test_a_provider_without_a_provable_miss_needs_two_repeats(self):
         """As action.yml and CI.md say."""
         for given in (dict(provider="gemini"), dict(provider="compatible"),
@@ -549,6 +639,54 @@ class ActionTest(Case):
                 self.assertEqual(result, code % 2, self.log)
                 self.check(outcome, code, 2, valid, 2 * (code % 2))
                 self.assertEqual("::warning" in self.log, code == 2)
+        server = self.ollama("differs-once")
+        given = dict(mode="local", model=test_local_runtime.TAG, n=1, base_url=server.url)
+        self.assertEqual(self.act(confirm="false", preflight="false", **given), 1)
+        self.assertEqual(len(server.bodies), 6)
+        self.assertEqual(self.read(self.outputs["report"])["preflight"], None)
+
+    def test_local_mode_with_other_servers(self):
+        for shape, given in (("lemonade", dict(runtime="lemonade")),
+                             ("tabbyapi", dict(runtime="tabbyapi")),
+                             ("ollama", dict(runtime="ollama-openai")),
+                             ("lemonade", dict(runtime="openai-compatible",
+                                               unload_call="lemonade"))):
+            for kind, code in (("reuses", 0), ("differs", 1)):
+                with self.subTest((given, kind)):
+                    server = self.other(shape, kind)
+                    server.key = KEY
+                    self.assertEqual(self.act(
+                        mode="local", base_url=server.url, n=2, key_env="ANTHROPIC_API_KEY",
+                        model=test_local_runtime.TAG if shape == "ollama" else
+                        test_local_servers.MODEL, **given), code, self.log)
+                    self.check("divergence" if code else "no_difference_detected", code, 2, 2,
+                               2 * code)
+
+    def test_the_action_never_starts_a_cold_command(self):
+        """Not as an input, and not through args, also if the option is shortened."""
+        self.assertNotIn("cold", " ".join(self.script.read_action()[0]))
+        path = os.path.join(self.dir, "started")
+        server = self.other("plain")
+        for option in ("--cold-command", "--cold-com", "--cold-command="):
+            with self.subTest(option):
+                args = "%s%s\"touch '%s'\"" % (option, "" if option[-1] == "=" else " ", path)
+                self.assertEqual(self.act(mode="local", runtime="openai-compatible", model="m",
+                                          base_url=server.url, args=args), 0)
+                self.assertIn("--cold-command is switched off here", self.log)
+                self.assertEqual(self.outputs, {"outcome": "inconclusive", "exit-code": "2"})
+                self.assertFalse(os.path.exists(path))
+                self.assertEqual(server.paths, [])
+
+    def test_inputs_of_the_local_mode_reach_no_shell(self):
+        path = os.path.join(self.dir, "started")
+        bad = "x'; touch '%s'; $(touch '%s') `touch '%s'` #" % (path, path, path)
+        for name in ("runtime", "unload_call", "key_env", "model", "base_url", "probes", "n",
+                     "preflight", "confirm"):
+            with self.subTest(name):
+                given = dict(mode="local", runtime="lemonade", model="m", base_url="http://127.0.0.1:9")
+                self.assertIn(self.act(**dict(given, **{name: bad})), (0, 2))
+                self.assertEqual(self.outputs["outcome"], "inconclusive")
+                self.assertFalse(os.path.exists(path))
 
     def test_no_key_and_no_text_anywhere(self):
         path = self.probes("one", "two")
@@ -575,6 +713,23 @@ class ActionTest(Case):
                      probes=path)
             for word in ("PLANTED", "words ok"):
                 self.assertNotIn(word, self.shown)
+        for kind in ("differs", "differs-once", "no-signal", "error", "wrong key"):
+            with self.subTest(kind):
+                shutil.rmtree(self.dir)
+                os.mkdir(self.dir)
+                path = self.probes("one", "two")
+                server = self.other("lemonade", kind if kind in test_local_servers.KINDS else
+                                    "reuses")
+                server.key = "another-key-0000" if kind == "wrong key" else KEY
+                if kind == "error":
+                    server.chat = lambda body: (500, {"error": PROMPT + KEY})
+                self.act(mode="local", runtime="lemonade", model=test_local_servers.MODEL, n=2,
+                         base_url=server.url, key_env="ANTHROPIC_API_KEY", probes=path)
+                self.assertEqual(set(server.keys), {"Bearer " + KEY})
+                for text in [self.shown] + [read(p) for p in glob.glob(
+                        os.path.join(self.dir, "cachecheck-*", "*"))]:
+                    for word in ("PLANTED", "words ok", KEY[:12], KEY[-12:]):
+                        self.assertNotIn(word, text)
 
     def test_args_cannot_turn_the_text_on_or_move_the_files(self):
         other = os.path.join(self.dir, "other.json")
@@ -589,6 +744,9 @@ class ActionTest(Case):
         for change, words in ((dict(mode="live"), "mode must be"), (dict(model=""), "needs the"),
                               (dict(fail_on="always"), "fail-on must be"),
                               (dict(confirm="yes"), "confirm must be"),
+                              (dict(preflight="true"), "does not use the input preflight"),
+                              (dict(runtime="lemonade"), "does not use the input runtime"),
+                              (dict(mode="local", preflight="1", provider=""), "preflight must be"),
                               (dict(responses="x"), "does not use the input responses"),
                               (dict(args="'open"), "a quote that is not closed")):
             with self.subTest(change):
@@ -659,6 +817,11 @@ class ActionTest(Case):
             code = self.script.main(["--stand-in", "differs", "mode=hosted", "provider=anthropic",
                                      "model=made-up", "n=1", "repeats=2"])
             local = self.script.main(["--stand-in", "reuses", "mode=local", "model=x", "n=1"])
+            for given in (["runtime=lemonade"], ["runtime=ollama-openai"], ["runtime=tabbyapi"],
+                          ["runtime=openai-compatible", "unload-call=tabbyapi"]):
+                self.assertEqual(self.script.main(["--stand-in", "differs-once", "mode=local",
+                                                   "model=x", "n=1",
+                                                   "fail-on=divergence-or-no-verdict"] + given), 2)
         self.assertEqual((code, local), (1, 0))
         self.assertIn("outcome=divergence", out.getvalue())
         self.assertIn("---- the step exits 1", out.getvalue())
@@ -674,10 +837,11 @@ class ExampleTest(Case):
         self.work = os.path.join(self.dir, "work")
         os.makedirs(place)
         os.makedirs(self.work)
-        command = os.path.join(place, "llm-cachecheck-hosted")
-        hosted.write_text(command, '#!/bin/sh\nexec "%s" -B "%s" "$@"\n' % (
-            sys.executable, os.path.join(HERE, "hosted.py")))
-        os.chmod(command, 0o755)
+        for name, script in (("hosted", "hosted.py"), ("local", "local_runtime.py")):
+            command = os.path.join(place, "llm-cachecheck-" + name)
+            hosted.write_text(command, '#!/bin/sh\nexec "%s" -B "%s" "$@"\n' % (
+                sys.executable, os.path.join(HERE, script)))
+            os.chmod(command, 0o755)
         self.env = dict(os.environ, PATH=place + os.pathsep + os.environ["PATH"],
                         ANTHROPIC_API_KEY=KEY, PYTHONDONTWRITEBYTECODE="1")
 
@@ -724,6 +888,31 @@ class ExampleTest(Case):
                          0)
         self.assertIn("WARNING", self.text)
         self.assertFalse(os.path.exists(self.junit))
+
+    def test_shell_gate_with_a_server_of_your_own(self):
+        """The commands of CI.md: a restart script, a key, the strict gate and a JUnit file."""
+        path = self.probes("one", "two")
+        script = os.path.join(self.work, "restart.sh")
+        for kind, code in (("reuses", 0), ("differs", 1), ("differs-once", 2), ("no-signal", 2)):
+            with self.subTest(kind):
+                server = self.other("plain", kind)
+                server.key = KEY
+                hosted.write_text(script, "echo '%s'\nexec '%s' -c \"%s\" %s\n" % (
+                    KEY, sys.executable, test_local_servers.RESTART, server.url))
+                self.assertEqual(self.start([
+                    "sh", os.path.join(CI, "gate.sh"), "--runtime", "openai-compatible",
+                    "--base-url", server.url, "--model", "MODEL", "--key-env",
+                    "ANTHROPIC_API_KEY", "--cold-command", "sh restart.sh", "--probes", path,
+                    "--n", "2"], CACHECHECK_COMMAND="llm-cachecheck-local", CACHECHECK_STRICT="1"),
+                    code, self.text)
+                self.junit = os.path.join(self.work, "cachecheck-junit.xml")
+                self.assertEqual(self.results(self.suite()), [
+                    ["passed", "failure", "skipped"][code]] * 2)
+                self.assertGreater(server.restarts, 1)
+                for text in [self.text] + [read(os.path.join(self.work, "cachecheck" + end))
+                                           for end in (".json", ".md", "-junit.xml")]:
+                    for word in ("PLANTED", "words ok", KEY[:12], "restart.sh"):
+                        self.assertNotIn(word, text)
 
     # Commands that end with 0 or 1 but check nothing.
     NOTHING = ("--dry-run", "--version", "--help")
@@ -808,7 +997,9 @@ class ExampleTest(Case):
                     break
                 given[found.group(1)] = found.group(2)
             self.assertEqual(given["mode"], name)
-            for kind, code in (("same", 0), ("differs", 1)):
+            strict = [("misses-vary", 2)] if name == "offline" else []
+            self.assertEqual("fail-on" in given, name == "offline")
+            for kind, code in [("same", 0), ("differs", 1)] + strict:
                 with self.subTest((name, kind)):
                     if name == "local":
                         server = self.ollama("reuses" if kind == "same" else kind)
@@ -827,7 +1018,8 @@ class ExampleTest(Case):
 
 class FilesTest(unittest.TestCase):
     def files(self):
-        names = ["ci_report.py", "test_ci.py", "CI.md", "local_runtime.py", "LOCAL.md"]
+        names = ["ci_report.py", "test_ci.py", "CI.md", "local_runtime.py", "LOCAL.md",
+                 "test_local_runtime.py", "local_servers.py", "test_local_servers.py"]
         return ([os.path.join(HERE, n) for n in names] + glob.glob(os.path.join(CI, "*.*"))
                 + glob.glob(os.path.join(HERE, "action", "*.*")))
 
@@ -849,6 +1041,7 @@ class FilesTest(unittest.TestCase):
         defaults, _, _, outputs = load("run_action_locally").read_action()
         for name in list(defaults) + outputs:
             self.assertIn("`%s`" % name, guide)
+        self.assertIn("`divergence-or-no-verdict`", guide)
         for name in ("--junit", "--markdown", "--no-text"):
             self.assertIn(name, read(os.path.join(HERE, "LOCAL.md")))
 

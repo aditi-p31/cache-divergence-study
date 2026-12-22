@@ -1,7 +1,8 @@
 # Checks a local Ollama that an earlier step started. Needs a runner of your own that has Ollama
 # 0.33.3 or newer and the model. The command never downloads a model. It unloads and loads the
 # model many times, so nothing else may use this server. Put the full commit of the version you
-# want in place of REF, and the tag from "ollama list" in place of TAG.
+# want in place of REF, and the tag from "ollama list" in place of TAG. For another server set
+# runtime, and unload-call if it has one. LOCAL.md has a table.
 # This file was not run on GitHub.
 name: CacheCheck local
 on: workflow_dispatch

@@ -1056,18 +1056,7 @@ def explain(planned, results, issues, seen, steadier, stopped, live, planned_kno
     if "difference_not_confirmed" in issues:
         found = Counter(r["second_test"]["status"] for r in results if r["valid"]
                         and r["paths_differ"])
-        text += ("A difference was seen once and did not come back. "
-                 if set(found) == {"no_difference"} else
-                 "A difference was seen once and was not confirmed. ")
-        n = sum(found.values())
-        text += "%d of %d valid probes differed in the first test. In the second test: %s." % (
-            n, sum(r["valid"] for r in results), ", ".join("%d %s" % (found[key], words)
-                                                           for key, words in (
-                ("no_difference", "without a difference"),
-                ("other_answers", "with other answers than before"),
-                ("not_valid", "not valid"), ("failed", "with a failed call"),
-                ("not_run", "not run")) if found[key]))
-        return text + " This is no finding and no pass.", second_step(
+        return text + ci_report.not_confirmed(results), second_step(
             found["not_run"], stopped, live, planned_known)
     if text and "low_coverage" not in issues:
         return text.strip(), None

@@ -21,7 +21,7 @@ import local_runtime
 
 TAG = "fake-model:1b"
 DIGEST = "ab" * 32
-KINDS = ("reuses", "no-reuse", "no-signal", "differs")
+KINDS = ("reuses", "no-reuse", "no-signal", "differs", "differs-once")
 
 
 class FakeOllama(ThreadingHTTPServer):
@@ -35,6 +35,7 @@ class FakeOllama(ThreadingHTTPServer):
         self.loaded = None       # words held by the loaded process
         self.loads = 0
         self.bodies = []
+        self.warm = {}           # how often each request was answered from the cache
         self.patch = {}          # fields to override in a generated reply
         self.tag_patch = {}      # fields to add to the /api/tags entry
         self.cut_reply = None    # number of the generated reply to cut short
@@ -69,8 +70,12 @@ class FakeOllama(ThreadingHTTPServer):
                     break
                 cached += 1
         answer = ["answer", "to", str(len(prompt)), "words", "ok"]
-        if self.kind == "differs" and cached:
-            answer[-1] = "changed"
+        if cached:
+            key = json.dumps([body["options"]["num_predict"], body["messages"]])
+            self.warm[key] = self.warm.get(key, 0) + 1
+            # differs-once: only in the first test, which sends each warm request twice.
+            if self.kind == "differs" or self.kind == "differs-once" and self.warm[key] <= 2:
+                answer[-1] = "changed"
         # The last sampled token is never evaluated.
         self.loaded = prompt + answer[:-1]
         reply = dict(base, message={"role": "assistant", "content": " ".join(answer)},
@@ -122,11 +127,13 @@ class LocalRuntimeTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return server
 
-    def run_tool(self, server, *extra):
-        text = io.StringIO()
-        with contextlib.redirect_stdout(text):
+    def run_tool(self, server, *extra, first_check=False):
+        """Without the first check, which test_local_servers.py covers, unless asked for."""
+        text, self.notes = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(text), contextlib.redirect_stderr(self.notes):
             code = local_runtime.main(["--base-url", server.url, "--model", TAG,
-                                       "--n", "3", "--out", self.out] + list(extra))
+                                       "--n", "3", "--out", self.out] + list(extra)
+                                      + ([] if first_check else ["--no-preflight"]))
         report = None
         if os.path.exists(self.out):
             with open(self.out, encoding="utf-8") as fh:
@@ -185,7 +192,8 @@ class LocalRuntimeTest(unittest.TestCase):
         with contextlib.redirect_stdout(text), self.assertRaises(SystemExit):
             local_runtime.main(["--help"])
         words = " ".join(text.getvalue().split())
-        self.assertIn("A verdict needs Ollama 0.33.3 or newer", words)
+        self.assertIn("With Ollama a verdict needs 0.33.3 or newer", words)
+        self.assertIn("1 a difference that a second test confirmed", words)
         self.assertIn("Ollama 0.32.6 gave no verdict", words)
         self.assertIn("Ollama 0.40.25 gave the verdict divergence", words)
         self.assertNotIn("supported", words)
@@ -202,6 +210,134 @@ class LocalRuntimeTest(unittest.TestCase):
         self.assertEqual((code, report["verdict"]), (1, "divergence"))
         self.assertEqual(report["summary"]["probes_diverged"], 3)
         self.assertIn("DIFFERENT", text)
+
+    def test_a_difference_is_tested_twice(self):
+        server = self.serve("differs")
+        code, text, report = self.run_tool(server)
+        self.assertEqual((code, report["outcome"]), (1, "divergence"))
+        self.assertEqual(server.loads, 24)
+        self.assertEqual([report["summary"][k] for k in (
+            "probes_differed_first", "probes_confirmed", "probes_diverged")], [3, 3, 3])
+        self.assertEqual(text.count("second test: CONFIRMED, the same two answers again"), 3)
+        self.assertIn("Second test: 3 of 3 probes that differed gave the same two answers again",
+                      text)
+        for r in report["probes"]:
+            self.assertEqual(r["second_test"]["status"], "confirmed")
+            for path in ("turn1", "cache_path", "recompute_path"):
+                self.assertEqual([x["content"] for x in r[path]],
+                                 [x["content"] for x in r["second_test"][path]])
+
+    def test_a_difference_that_does_not_come_back_is_no_finding(self):
+        server = self.serve("differs-once")
+        code, text, report = self.run_tool(server)
+        self.assertEqual((code, report["outcome"], report["verdict"]),
+                         (2, "inconclusive", "no_verdict_difference_not_confirmed"))
+        self.assertEqual([report["summary"][k] for k in (
+            "probes_differed_first", "probes_confirmed", "probes_diverged")], [3, 0, 0])
+        words = ("A difference was seen once and did not come back. 3 of 3 valid probes differed "
+                 "in the first test. In the second test: 3 without a difference. This is no "
+                 "finding and no pass.")
+        self.assertIn("NO VERDICT. " + words, text)
+        self.assertEqual(report["reason"], words)
+        self.assertEqual({r["second_test"]["status"] for r in report["probes"]},
+                         {"no_difference"})
+        self.assertIn("probes: 3 planned, 3 valid, 0 differed", text)
+
+    def test_no_confirm(self):
+        server = self.serve("differs-once")
+        code, text, report = self.run_tool(server, "--no-confirm")
+        self.assertEqual((code, report["verdict"], report["confirm"]), (1, "divergence", False))
+        self.assertEqual(server.loads, 12)
+        self.assertNotIn("econd test", text)
+        self.assertIn("Second test: off", self.notes.getvalue())
+        self.assertIsNone(report["summary"]["probes_confirmed"])
+
+    def test_a_second_test_that_proves_nothing(self):
+        """Other answers, a failed request and a cold request that reused something."""
+        def other(server, reply):
+            if reply["message"]["content"].endswith("changed"):
+                reply["message"]["content"] += " again"
+
+        def leak(server, reply):
+            reply["prompt_eval_cached_count"] = reply["prompt_eval_cached_count"] or 3
+
+        def model(server, reply):
+            server.vram_by_load = lambda n: 50
+
+        for change, status, verdict in (
+                (other, "other_answers", "no_verdict_difference_not_confirmed"),
+                (leak, "not_valid", "no_verdict_difference_not_confirmed"),
+                (None, "failed", "no_verdict_difference_not_confirmed"),
+                (model, "not_valid", "no_verdict_setup_changed")):
+            with self.subTest(status):
+                server = self.serve("differs")
+                chat = server.chat
+
+                def changed(body):
+                    if len(server.bodies) >= 6 and body["messages"]:    # the second test
+                        if change is None:
+                            return 500, {"error": "x"}
+                        code, reply = chat(body)
+                        change(server, reply)
+                        return code, reply
+                    return chat(body)
+
+                server.chat = changed
+                code, text, report = self.run_tool(server, "--n", "1")
+                self.assertEqual((code, report["verdict"]), (2, verdict), text)
+                self.assertEqual(report["probes"][0]["second_test"]["status"], status)
+                self.assertEqual(report["summary"]["probes_diverged"], 0)
+
+    def test_one_confirmed_probe_is_enough_and_the_rest_do_not_count(self):
+        server = self.serve("differs-once")
+        first = cachecheck.builtin_probes()[0]["messages"][0]["content"]
+        chat = server.chat
+
+        def mixed(body):
+            server.kind = "differs" if body["messages"] and (
+                body["messages"][0]["content"] == first) else "differs-once"
+            return chat(body)
+
+        server.chat = mixed
+        code, _, report = self.run_tool(server)
+        self.assertEqual((code, report["summary"]["probes_diverged"]), (1, 1))
+        self.assertEqual([r["second_test"]["status"] for r in report["probes"]],
+                         ["confirmed", "no_difference", "no_difference"])
+
+    def test_the_loads_are_stated_first(self):
+        server = self.serve("differs")
+        self.run_tool(server, "--n", "3", first_check=True)
+        notes = self.notes.getvalue().splitlines()
+        self.assertEqual(notes[0], "3 probes: 18 requests and about 12 model loads.")
+        self.assertEqual(notes[1], "Second test: a probe that differs is tested once more. That "
+                         "adds at most 18 requests and 12 model loads, and none if no probe "
+                         "differs.")
+        self.assertEqual(server.loads, 2 + 12 + 12)
+
+    def test_a_run_without_a_difference_prints_what_it_printed_before(self):
+        """The text is from the command at the commit before the second test was added."""
+        with mock.patch.object(local_runtime.time, "strftime", return_value="DATE"):
+            code, text, _ = self.run_tool(self.serve("reuses"), first_check=True)
+        self.assertEqual(code, 0)
+        # The block for sharing below this line is text of cachecheck.py.
+        head, mark, block = text.replace(self.out, "OUT").partition("---- llm-cachecheck result ")
+        self.assertEqual(head, """\
+ollama 0.0.0-fake, model fake-model:1b
+model digest: %s
+probe  1/3: same
+probe  2/3: same
+probe  3/3: same
+
+0 of 3 valid probes gave a different turn-2 answer on the warm path.
+  median prompt time: warm 12.0 ms, cold 32.0 ms (timing does not prove reuse)
+verdict: no_difference_detected (exit 0)
+Report written to OUT. It holds every answer.
+
+""" % DIGEST)
+        self.assertTrue(mark)
+        self.assertIn("mode: local (ollama)\n", block)
+        self.assertIn("probes: 3 planned, 3 valid, 0 differed\n", block)
+        self.assertNotIn("econd test", block)
 
     def test_request_settings(self):
         server = self.serve("reuses")
@@ -313,20 +449,18 @@ class LocalRuntimeTest(unittest.TestCase):
     def test_report_that_fails_to_write_at_the_end_gives_no_verdict(self):
         server, text = self.serve("differs"), io.StringIO()
         with mock.patch.object(local_runtime.json, "dump", side_effect=OSError("disk full")), \
-                contextlib.redirect_stdout(text):
+                contextlib.redirect_stdout(text), contextlib.redirect_stderr(io.StringIO()):
             code = local_runtime.main(["--base-url", server.url, "--model", TAG,
                                        "--n", "1", "--out", self.out])
         self.assertEqual(code, 2)
         self.assertIn("NO VERDICT. The report could not be written: disk full", text.getvalue())
 
     def test_unexpected_error_does_not_exit_1(self):
-        err = io.StringIO()
-        with mock.patch.object(local_runtime, "judge", side_effect=KeyError("bug")), \
-                contextlib.redirect_stderr(err):
+        with mock.patch.object(local_runtime, "judge", side_effect=KeyError("bug")):
             code, _, _ = self.run_tool(self.serve("reuses"), "--n", "1")
         self.assertEqual(code, 2)
-        self.assertIn("KeyError", err.getvalue())
-        self.assertIn("NO VERDICT", err.getvalue())
+        self.assertIn("KeyError", self.notes.getvalue())
+        self.assertIn("NO VERDICT", self.notes.getvalue())
 
     def test_remote_tag_is_rejected_before_any_conversation(self):
         for key in ("remote_model", "remote_host"):

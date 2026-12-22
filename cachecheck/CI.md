@@ -8,6 +8,7 @@ ways to run them:
 | A hosted model and a key | mode `hosted` | A key. Each run sends paid calls |
 | Saved requests and responses | mode `offline` | Nothing. No key and no network |
 | Ollama on a runner of your own | mode `local` | Ollama 0.33.3 or newer, and the model |
+| Another OpenAI-compatible server of your own | mode `local` with `runtime`, or [gate.sh](#a-server-of-your-own) | A server that reports reused tokens, see [LOCAL.md](LOCAL.md#other-local-servers) |
 
 Every file named here is in [examples/ci/](examples/ci/). **No example has run on GitHub, on GitLab or in
 Jenkins, and no real provider was called.** `test_ci.py` runs parts of them on one computer against
@@ -26,7 +27,7 @@ A server log such as an export from llama.cpp or vLLM is another case. For that 
 | 2 | `inconclusive` | Show it. It is no finding and no pass. Do not count it as a success |
 
 Exit 2 also comes from a missing key, a plan over a limit and a wrong option. Then there may be no
-report file. Exit 1 of the hosted command means that a second test gave the same two answers again.
+report file. Exit 1 means that a second test gave the same two answers again, unless it was switched off.
 
 **An exit code counts only with a report.** `--dry-run`, `--version` and `--help` exit 0 and check
 nothing. A broken install can exit 1. None of them writes a report. So a step of your own must remove
@@ -84,7 +85,7 @@ Complete workflows, to copy into `.github/workflows/`:
 
 - [github-hosted.yml](examples/ci/github-hosted.yml): once a week and by hand, with a key
 - [github-offline.yml](examples/ci/github-offline.yml): on each pull request, with saved calls and
-  without a key
+  without a key. It also fails when there is no verdict
 - [github-local.yml](examples/ci/github-local.yml): on a runner of your own, with Ollama
 
 **Inputs**
@@ -94,19 +95,32 @@ Complete workflows, to copy into `.github/workflows/`:
 | `mode` | | `hosted`, `offline` or `local`. Always needed |
 | `provider` | hosted, offline | As `--provider`. Needed |
 | `model` | hosted, local, offline | The model. Needed for hosted and local |
-| `base-url` | hosted, local | Address of the API or of the Ollama server |
-| `key-env` | hosted | Name of the variable that holds the key. Not the key: inputs can show in the log |
+| `runtime` | local | As `--runtime` of the local command. Empty: `ollama` |
+| `unload-call` | local | As `--unload-call`, for the runtime `openai-compatible` |
+| `preflight` | local | `true` or `false`. Empty: `true`, the run starts with the first check. `false` is `--no-preflight` |
+| `base-url` | hosted, local | Address of the API or of the local server |
+| `key-env` | hosted, local | Name of the variable that holds the key. Not the key: inputs can show in the log |
 | `isolation-field` | hosted, offline | As `--isolation-field`, for `compatible` |
 | `probes` | hosted, local | File with your own conversations |
 | `n` | hosted, local | Number of probes. Empty: as the command |
 | `repeats` | hosted, offline | Misses and hits for each probe. Empty: 3 in mode hosted. Set 2 for a provider without a provable miss, see above |
-| `confirm` | hosted, offline | `true` or `false`. Empty: as the command, which is true |
+| `confirm` | all | `true` or `false`. Empty: as the command, which is true |
 | `max-calls`, `max-output-tokens` | hosted | Hard limits of the run |
 | `responses` | offline | Folder with the saved calls. Needed |
 | `args` | all | More options for the command. They can show in the log, so no key here |
-| `fail-on` | all | `divergence` (default) or `never` |
+| `fail-on` | all | `divergence` (default), `divergence-or-no-verdict` or `never` |
 
 An input that the mode does not use is an error, and so is a wrong `mode` or `fail-on`. The step then fails.
+
+**There is no input for `--cold-command`, and `args` cannot give it.** That option names a program to run.
+Inputs often come from a form, a matrix or an earlier step. With such an input, whoever sets that value could
+run any program on your runner, next to your secrets. So the action switches the option off for its command. To use it,
+write the line in a step of your own, as in [A server of your own](#a-server-of-your-own).
+
+**Never fill `base-url`, `key-env` or `args` from a form, a matrix or an earlier step.** They decide which
+variable of the job is sent to which address as the key. In mode `local`, `args` can hold `--allow-remote`, and
+then the address can be on any computer. The action does not stop that. Write these inputs as fixed text in
+the workflow, and give the step only the secret that it needs.
 
 **Outputs:** `outcome`, `exit-code`, `probes`, `valid`, `differing`, and the paths `report`, `markdown`
 and `junit`. If the command wrote no report, `outcome` is `inconclusive`, `exit-code` is 2 and the
@@ -114,18 +128,20 @@ others are empty.
 
 **What the step does with a result**
 
-| Result | `fail-on: divergence` | `fail-on: never` |
-|---|---|---|
-| No difference | passes | passes |
-| Divergence | fails, with an error note | passes, with a warning note |
-| No verdict | passes, with a warning note and a warning at the top of the job summary | the same |
+| Result | `divergence` | `divergence-or-no-verdict` | `never` |
+|---|---|---|---|
+| No difference | passes | passes | passes |
+| Divergence | fails, with an error note | the same | passes, with a warning note |
+| No verdict | passes, with a warning note and a warning at the top of the job summary | fails with exit 2, with an error note and the same warning in the summary | as `divergence` |
 
-A run without a verdict does not fail the step, because it is no finding. To make it fail the job, add a
-step as in `github-offline.yml`:
+By default a run without a verdict does not fail the step, because it is no finding. To make it fail, set
+`fail-on` as `github-offline.yml` does:
 
 ```yaml
-      - if: steps.cachecheck.outputs.outcome == 'inconclusive'
-        run: exit 1
+          mode: offline
+          provider: anthropic
+          responses: tests/cachecheck-calls
+          fail-on: divergence-or-no-verdict
 ```
 
 A pull request from a fork gets no secrets [2]. In mode `hosted` the key is then missing, and the step
@@ -173,6 +189,32 @@ sh gate.sh --provider anthropic --model MODEL --n 5 --repeats 3 --max-calls 80 -
 
 With `CACHECHECK_STRICT=1` it also fails on exit 2. If the command exits 0 or 1 without a report, the
 script always fails with exit 2, because nothing was checked. A `--dry-run` that was left in is such a case.
+
+`CACHECHECK_COMMAND` names the command to run. It is `llm-cachecheck-hosted` if it is not set.
+
+### Chance in the local command
+
+The numbers in [What the recommended gate costs](#what-the-recommended-gate-costs) are for the hosted command. The local
+command has no `--repeats`. If the answers of the server vary by themselves, chance alone gives exit 1 in up to
+3.8% of runs with 5 probes and 14.5% with the 20 built-in ones, also with the second test. For a gate give
+`--n 5` or the input `n`, and run it again before you act on exit 1. See [Chance](LOCAL.md#chance).
+
+### A server of your own
+
+For an internal server with an OpenAI-compatible API, and a script of yours that restarts it:
+
+```sh
+CACHECHECK_COMMAND=llm-cachecheck-local CACHECHECK_STRICT=1 sh gate.sh \
+  --runtime openai-compatible --base-url http://127.0.0.1:8000 --model MODEL --key-env NAME \
+  --cold-command "sh restart.sh" --probes my_probes.jsonl --n 5
+```
+
+This fails on a difference that a second test confirmed, and also if there is no verdict. The log and the
+three files hold no prompt, no answer, no key and nothing that your script prints. Use a server that nobody
+else uses at that time. If it is on another computer, add `--allow-remote`. `test_ci.py` runs such a command with a made-up
+server and a made-up script. `LOCAL.md` says what the first check looks at.
+
+### Jenkins
 
 In Jenkins, run it in a `sh` step and read the result with `junit 'cachecheck-junit.xml'`. The plugin
 marks a build as unstable if a test failed, and fails it if the file is missing, unless you allow
@@ -225,8 +267,8 @@ not notice when the provider changes the model. For that run mode `hosted` on a 
   GitHub recommends [1]. It also stops workflow commands while the output of the command is printed [9].
 
 `test_ci.py` puts a made-up key, marked prompts and marked answers into runs of the action in the modes
-`hosted` and `local`, and looks for them in the log, the summary and the outputs, and for `hosted` also in
-the report files. In the output of the other examples it looks for the key.
+`hosted` and `local`, and looks for them in the log, the summary and the outputs, and also in the report
+files, except for the runtime `ollama`. In the output of the other examples it looks for the key.
 
 ## The files
 
@@ -251,7 +293,7 @@ them. A report without a failure can still be exit 2, so do not use the JUnit fi
 
 The form follows the JUnit XSD of the Jenkins xUnit plugin [10] and the elements that the pages of
 GitLab [6] and Jenkins [8] name. Files of both commands, one for each outcome, were validated against that
-XSD with `xmllint` on 2026-12-22. The tests parse every file with Python and compare its elements and
+XSD with `xmllint` on 2026-12-22, for the local command also with a second test. The tests parse every file with Python and compare its elements and
 attributes with the list in the XSD. No CI system has read one yet.
 
 ## What the tests run
@@ -260,9 +302,9 @@ attributes with the list in the XSD. No CI system has read one yet.
 
 | File | What is run | What is not run |
 |---|---|---|
-| `github-hosted.yml`, `github-offline.yml`, `github-local.yml` | The driver of the action, with the inputs of the CacheCheck step | Every other step: the checkout, the upload, the start of Ollama and the line `exit 1` |
+| `github-hosted.yml`, `github-offline.yml`, `github-local.yml` | The driver of the action, with the inputs of the CacheCheck step | Every other step: the checkout, the upload and the start of Ollama |
 | `gitlab-ci.yml` | The line that runs the command | The `pip install` line and the settings of the job |
-| `gate.sh` | The whole script | |
+| `gate.sh` | The whole script, with the hosted and the local command | |
 | `run_action_locally.py` | The whole script | |
 | `cachecheck_gate.py`, `example_unittest.py` | As a test, with saved and with live calls | |
 | `example_pytest.py` | The same, if pytest is installed. If not, the test is shown as skipped | |

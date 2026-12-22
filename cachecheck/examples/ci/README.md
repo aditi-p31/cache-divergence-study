@@ -10,6 +10,6 @@ installed. The list is in [What the tests run](../../CI.md#what-the-tests-run).
 | `github-hosted.yml`, `github-offline.yml`, `github-local.yml` | Workflows for the three modes of the action |
 | `run_action_locally.py` | Runs the action's driver on your computer |
 | `gitlab-ci.yml` | A job for GitLab CI |
-| `gate.sh` | A step for any system with a shell |
+| `gate.sh` | A step for any system with a shell, for the hosted and the local command |
 | `cachecheck_gate.py`, `example_pytest.py`, `example_unittest.py` | A check inside a test suite |
 | `hosted-report.schema.json`, `local-report.schema.json` | JSON Schemas of the two reports |

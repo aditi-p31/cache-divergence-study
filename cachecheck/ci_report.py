@@ -6,6 +6,7 @@ holds text of a prompt, of an answer or of a server message. See CI.md.
 Standard library only. Python 3.8 or newer.
 """
 
+from collections import Counter
 import re
 import xml.etree.ElementTree as ElementTree
 
@@ -27,7 +28,8 @@ def plain(value):
 def names(report):
     """One name for each probe. GitLab ignores a second test with the same name."""
     out = {}
-    entries = report["probes"] + report.get("failed_probes", [])
+    entries = (report["probes"] + report.get("failed_probes", [])
+               + report.get("not_run_probes", []))
     for entry in sorted(entries, key=lambda e: e["probe"]):
         name = "probe %d" % entry["probe"]
         if entry["probe_id"] is not None:
@@ -41,6 +43,21 @@ def counted(entry, report):
     again = entry.get("second_test") or {}
     return (report["outcome"] == "divergence" and entry["valid"] and entry["paths_differ"]
             and (not report.get("confirm") or again.get("status") == "confirmed"))
+
+
+def not_confirmed(results):
+    """The words for a run in which no difference came back, for both commands."""
+    valid = [r for r in results if r["valid"]]
+    found = Counter(r["second_test"]["status"] for r in valid if r["paths_differ"])
+    n = sum(found.values())
+    return "%s%d of %d valid probes differed in the first test. In the second test: %s.%s" % (
+        "A difference was seen once and did not come back. " if set(found) == {"no_difference"}
+        else "A difference was seen once and was not confirmed. ", n, len(valid),
+        ", ".join("%d %s" % (found[key], words) for key, words in (
+            ("no_difference", "without a difference"),
+            ("other_answers", "with other answers than before"),
+            ("not_valid", "not valid"), ("failed", "with a failed call"),
+            ("not_run", "not run")) if found[key]), " This is no finding and no pass.")
 
 
 def skip_reason(entry, report):
@@ -73,6 +90,7 @@ def junit(report):
                               else "local." + report["runtime"])
     entries = {e["probe"]: e for e in report["probes"]}
     lost = {e["probe"] for e in report.get("failed_probes", [])}
+    not_run = {e["probe"] for e in report.get("not_run_probes", [])}
     cases, failures, skipped, seconds, timed = [], 0, 0, 0.0, False
     for number in range(1, summary["probes_planned"] + 1):
         case = ElementTree.Element("testcase", {
@@ -97,7 +115,8 @@ def junit(report):
             continue
         reason = (skip_reason(entry, report) if entry else
                   "A request of this probe failed. The log of the command has the message."
-                  if number in lost else "Not run. The run stopped early.")
+                  if number in lost else "Not run. " + report["reason"]
+                  if number in not_run else "Not run. The run stopped early.")
         if reason:
             ElementTree.SubElement(case, "skipped", {"message": plain(reason)}).text = plain(reason)
             skipped += 1
@@ -130,6 +149,8 @@ def local_markdown(report):
              "**%s** (exit %d)" % (report["verdict"].replace("_", " "), report["exit_code"]), ""]
     if report["exit_code"] == 2:
         lines += ["No verdict. This is no finding and no pass.", ""]
+    for text in (report["reason"], report["next_step"]):
+        lines += [cell(text), ""] if text else []
     lines += ["| | |", "|---|---|",
               "| Runtime | %s |" % cell(report["server"]["build_info"] or report["runtime"]),
               "| Model | %s |" % cell(report["model"]),
@@ -137,8 +158,24 @@ def local_markdown(report):
               "| Probes | %d planned, %d valid, %d different, %d failed |" % (
                   s["probes_planned"], s["probes_valid"], s["probes_diverged"],
                   s["probes_failed"]),
-              "", "| Probe | Result | Note |", "|---|---|---|"]
-    rows = {e["probe"]: ("different" if e["valid"] and e["paths_differ"] else
+              "| Second test | %s |" % (
+                  "off" if not report["confirm"] else
+                  "%d of %d probes that differed were confirmed" % (
+                      s["probes_confirmed"], s["probes_differed_first"])
+                  if s["probes_differed_first"] else "not needed, no valid probe differed")]
+    first = report["preflight"]
+    lines.append("| First check | %s |" % (
+        "off" if first is None else "a verdict is possible" if first["possible"] else
+        "a verdict is not possible"))
+
+    def shown(entry, path):
+        return ", ".join("unknown" if x["cached_tokens"] is None else str(x["cached_tokens"])
+                         for x in entry.get(path, [])) or "none"
+
+    lines += ["", "| Probe | Result | Reused, warm | Reused, cold | Note |",
+              "|---|---|---|---|---|"]
+    rows = {e["probe"]: (("different" if counted(e, report) else "different once, not confirmed")
+                         if e["valid"] and e["paths_differ"] else
                          "same" if e["valid"] else "inconclusive", "; ".join(e["problems"]), e)
             for e in report["probes"]}
     rows.update({e["probe"]: ("failed", "a request failed", e) for e in report["failed_probes"]})
@@ -146,8 +183,19 @@ def local_markdown(report):
         result, note, entry = rows[number]
         if result == "different" and entry["first_difference_char"] is not None:
             note = "first difference at character %d" % entry["first_difference_char"]
-        lines.append("| %s | %s | %s |" % (
-            cell(number if entry["probe_id"] is None else entry["probe_id"]), result, cell(note)))
+        lines.append("| %s | %s | %s | %s | %s |" % (
+            cell(number if entry["probe_id"] is None else entry["probe_id"]), result,
+            shown(entry, "cache_path"), shown(entry, "recompute_path"), cell(note)))
+    twice = [e for e in report["probes"] if e["second_test"]]
+    if twice:
+        lines += ["", "| Probe, second test | Result | Reused, warm | Reused, cold | Note |",
+                  "|---|---|---|---|---|"]
+    for entry in twice:
+        again = entry["second_test"]
+        lines.append("| %s | %s | %s | %s | %s |" % (
+            cell(entry["probe"] if entry["probe_id"] is None else entry["probe_id"]),
+            again["status"].replace("_", " "), shown(again, "cache_path"),
+            shown(again, "recompute_path"), cell("; ".join(again["problems"]))))
     lines += ["", "A difference shows that warm and cold requests disagree. It does not prove that "
               "the cache is the only cause.", "", "Method: " + report["method"], ""]
     return "\n".join(lines)

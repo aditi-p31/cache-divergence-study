@@ -5,8 +5,9 @@ summary and one annotation. The command itself gets --no-text, so no answer, no 
 and no message of a server reaches the log. The key stays in its own variable, which
 only the command reads.
 
-Exit status: 1 for a divergence with fail-on divergence, 2 for inputs that make no
+Exit status: 1 for a divergence unless fail-on is never, 2 for inputs that make no
 sense, else 0. A run without a verdict exits 0 with a warning and says inconclusive.
+With fail-on divergence-or-no-verdict it exits 2.
 
 Standard library only. Python 3.8 or newer.
 """
@@ -28,10 +29,15 @@ MODES = {
                 "max-calls", "max-output-tokens")),
     "offline": (HOSTED, [], ("provider", "responses"),
                 ("model", "isolation-field", "repeats", "confirm")),
-    "local": (LOCAL, [], ("model",), ("base-url", "probes", "n")),
+    "local": (LOCAL, [], ("model",), ("runtime", "base-url", "key-env", "unload-call", "probes",
+                                      "n", "confirm", "preflight")),
 }
 OPTIONS = {"responses": "--from-responses"}         # all others have the name of their input
 INPUTS = sorted({n for m in MODES.values() for n in m[2] + m[3]})
+# true or false, and the options for each
+SWITCHES = {"confirm": {"true": ["--confirm"], "false": ["--no-confirm"]},
+            "preflight": {"true": [], "false": ["--no-preflight"]}}
+STRICT = "divergence-or-no-verdict"
 GATE_REPEATS = "3"          # the gate that HOSTED.md recommends, with the second test
 SCHEMAS = {HOSTED: "llm-cachecheck-hosted-report", LOCAL: "llm-cachecheck-local-report"}
 
@@ -49,8 +55,8 @@ def command(files):
     mode = given("mode")
     if mode not in MODES:
         raise Wrong("mode must be hosted, offline or local")
-    if given("fail-on") not in ("divergence", "never"):
-        raise Wrong("fail-on must be divergence or never")
+    if given("fail-on") not in ("divergence", STRICT, "never"):
+        raise Wrong("fail-on must be divergence, %s or never" % STRICT)
     script, argv, needed, others = MODES[mode]
     missing = [n for n in needed if not given(n)]
     if missing:
@@ -61,10 +67,10 @@ def command(files):
     argv = list(argv)
     for name in needed + others:
         value = given(name)
-        if name == "confirm":
+        if name in SWITCHES:
             if value not in ("", "true", "false"):
-                raise Wrong("confirm must be true or false")
-            argv += {"true": ["--confirm"], "false": ["--no-confirm"]}.get(value, [])
+                raise Wrong("%s must be true or false" % name)
+            argv += SWITCHES[name].get(value, [])
             continue
         if name == "repeats" and mode == "hosted":
             value = value or GATE_REPEATS
@@ -90,7 +96,9 @@ def run(script, argv):
         child = subprocess.Popen([sys.executable, "-B", os.path.join(FOLDER, script)] + argv,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT,
-                                 env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                                 # An input must never name a program to run. See CI.md.
+                                 env=dict(os.environ, PYTHONIOENCODING="utf-8",
+                                          CACHECHECK_NO_COLD_COMMAND="1"))
         with child.stdout:
             for line in child.stdout:
                 log.write(line)
@@ -168,15 +176,16 @@ def drive():
                                             "says why.\n")
     append("GITHUB_STEP_SUMMARY", text + "\n")
 
-    fail = outcome == "divergence" and given("fail-on") == "divergence"
+    fail = outcome == "divergence" and given("fail-on") != "never"
+    strict = outcome == "inconclusive" and given("fail-on") == STRICT
     if outcome == "divergence":
         print("::%s title=CacheCheck::%d of %d valid probes gave another answer with the cache. "
               "See the job summary." % ("error" if fail else "warning", values["differing"],
                                         values["valid"]))
     elif outcome == "inconclusive":
-        print("::warning title=CacheCheck::No verdict (exit 2). This is no finding and no pass. "
-              "See the job summary.")
-    return 1 if fail else 0
+        print("::%s title=CacheCheck::No verdict (exit 2). This is no finding and no pass. "
+              "See the job summary." % ("error" if strict else "warning"))
+    return 1 if fail else 2 if strict else 0
 
 
 if __name__ == "__main__":

@@ -10,9 +10,9 @@ It does not test GitHub's own part: the expressions, the masking of secrets and 
 download of the action. An input that action.yml does not have is refused.
 
 --stand-in KIND answers mode hosted or local from a made-up server in this process, with
-a made-up key. No provider is called. KIND is one of the kinds of test_hosted.py or
-test_local_runtime.py, for example same or differs. Without --stand-in the mode hosted
-sends paid calls with your key.
+a made-up key. No provider is called. KIND is one of the kinds of test_hosted.py,
+test_local_runtime.py or test_local_servers.py, for example same or differs. Without
+--stand-in the mode hosted sends paid calls with your key.
 
 Standard library only. Run it from a copy of the repository.
 """
@@ -75,6 +75,13 @@ def run(given, env=None):
 def stand_in(kind, given):
     """A server for this mode, and the inputs and variables that lead to it."""
     sys.path.insert(0, ROOT)
+    if given.get("mode") == "local" and given.get("runtime", "ollama") != "ollama":
+        import test_local_servers as made_up
+        names = {"ollama-openai": "ollama", "openai-compatible": given.get("unload-call", "plain")}
+        shape = names.get(given["runtime"], given["runtime"])
+        if shape == "ollama":
+            return made_up.ollama(kind), {"model": made_up.test_local_runtime.TAG}, {}
+        return made_up.StandIn(shape, kind), {"model": made_up.MODEL}, {}
     if given.get("mode") == "local":
         import test_local_runtime as made_up
         server = made_up.FakeOllama(kind)

@@ -72,6 +72,7 @@ bypass-selection = true
 "doctor.py" = "llm_cachecheck/doctor.py"
 "study.py" = "llm_cachecheck/study.py"
 "local_runtime.py" = "llm_cachecheck/local_runtime.py"
+"local_servers.py" = "llm_cachecheck/local_servers.py"
 "log_convert.py" = "llm_cachecheck/log_convert.py"
 "record.py" = "llm_cachecheck/record.py"
 "hosted.py" = "llm_cachecheck/hosted.py"
@@ -91,7 +92,7 @@ bypass-selection = true
 include = ["cachecheck.py", "compare.py", "evaluation.py", "stability.py", "replay.py",
            "STABILITY.md", "REPLAY.md", "CONTROLS.md", "controls.py", "serial_trial.py", "test_*.py",
            "DOCTOR.md", "STUDY.md", "serial_collect.py", "doctor.py", "study.py",
-           "LOCAL.md", "local_runtime.py", "CONVERT.md", "log_convert.py",
+           "LOCAL.md", "local_runtime.py", "local_servers.py", "CONVERT.md", "log_convert.py",
            "RECORD.md", "record.py", "HOSTED.md", "hosted.py",
            "CI.md", "ci_report.py", "action/",
            "README.md", "EVALUATION.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "examples/",

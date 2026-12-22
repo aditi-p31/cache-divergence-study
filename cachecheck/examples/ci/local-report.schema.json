@@ -33,7 +33,10 @@
    "enum": [
     "divergence",
     "no_difference_detected",
+    "no_verdict_difference_not_confirmed",
     "no_verdict_every_probe_failed",
+    "no_verdict_first_check_failed",
+    "no_verdict_no_cold_path",
     "no_verdict_reuse_not_reported",
     "no_verdict_setup_changed",
     "no_verdict_too_few_valid_probes"
@@ -45,6 +48,23 @@
     1,
     2
    ]
+  },
+  "reason": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "Why there is no verdict. null if there is one"
+  },
+  "next_step": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "confirm": {
+   "type": "boolean",
+   "description": "true if a probe that differs is tested once more"
   },
   "base_url": {
    "type": "string"
@@ -62,7 +82,10 @@
      ]
     },
     "model_digest": {
-     "type": "string"
+     "type": [
+      "string",
+      "null"
+     ]
     }
    },
    "required": [
@@ -71,7 +94,188 @@
    ]
   },
   "settings": {
-   "type": "object"
+   "type": "object",
+   "properties": {
+    "max_tokens": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "seed": {
+     "type": "integer"
+    },
+    "temperature": {
+     "const": 0
+    },
+    "hit_tolerance": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "no_think": {
+     "type": "boolean"
+    },
+    "timeout": {
+     "type": "number"
+    },
+    "cold_path": {
+     "enum": [
+      "command",
+      "call: ollama",
+      "call: lemonade",
+      "call: lmstudio",
+      "call: tabbyapi",
+      "none"
+     ]
+    },
+    "num_ctx": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "Runtime ollama only"
+    },
+    "repeat_penalty": {
+     "type": "number",
+     "description": "Runtime ollama only"
+    },
+    "extra_body": {
+     "type": [
+      "object",
+      "array"
+     ],
+     "description": "The added fields, or only their names with --no-text. Not for the runtime ollama"
+    },
+    "key_used": {
+     "type": "boolean"
+    },
+    "cold_timeout": {
+     "type": "number"
+    },
+    "cold_command_sha256": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[0-9a-f]{64}$",
+     "description": "Hash of the --cold-command text. The text itself is not in the report"
+    }
+   },
+   "required": [
+    "cold_path",
+    "hit_tolerance",
+    "max_tokens",
+    "no_think",
+    "seed",
+    "temperature",
+    "timeout"
+   ]
+  },
+  "preflight": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "description": "The first check. null with --no-preflight",
+   "properties": {
+    "possible": {
+     "type": "boolean"
+    },
+    "tries": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 3
+    },
+    "tries_not_valid": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 3,
+     "description": "Completed conversations that were not valid"
+    },
+    "expected_shape": {
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
+    "reuse_reported": {
+     "enum": [
+      "yes",
+      "no",
+      "in some replies",
+      null
+     ]
+    },
+    "warm_reused_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "warm_expected_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "first_prompt_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "cold_reused_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "problem": {
+     "enum": [
+      null,
+      "answers_not_comparable",
+      "cold_path_failed",
+      "cold_path_reuses",
+      "empty_answer",
+      "incomplete_reply",
+      "no_cold_path",
+      "no_reuse",
+      "request_failed",
+      "reuse_not_always_reported",
+      "reuse_not_reported",
+      "reuse_out_of_range",
+      "setup_changed"
+     ]
+    },
+    "problems": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Why the last conversation was not valid"
+    },
+    "message": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "The message of a failed request, or only its HTTP status with --no-text"
+    }
+   },
+   "required": [
+    "cold_reused_tokens",
+    "expected_shape",
+    "first_prompt_tokens",
+    "message",
+    "possible",
+    "problem",
+    "problems",
+    "reuse_reported",
+    "tries",
+    "tries_not_valid",
+    "warm_expected_tokens",
+    "warm_reused_tokens"
+   ]
   },
   "probe_set": {
    "enum": [
@@ -106,6 +310,19 @@
      "minimum": 0,
      "description": "Probes that count as different. Exit 1 needs at least one"
     },
+    "probes_differed_first": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Valid probes that differed in the first test"
+    },
+    "probes_confirmed": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0,
+     "description": "How many of them the second test confirmed. null with --no-confirm"
+    },
     "probes_truncated": {
      "type": "integer",
      "minimum": 0
@@ -127,6 +344,8 @@
    "required": [
     "hit_check",
     "inconclusive_reasons",
+    "probes_confirmed",
+    "probes_differed_first",
     "probes_diverged",
     "probes_failed",
     "probes_planned",
@@ -160,6 +379,24 @@
     ]
    }
   },
+  "not_run_probes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "probe": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "probe_id": {}
+    },
+    "required": [
+     "probe",
+     "probe_id"
+    ]
+   },
+   "description": "Every probe, if the first check stopped the run"
+  },
   "probes": {
    "type": "array",
    "items": {
@@ -173,16 +410,21 @@
  "required": [
   "base_url",
   "command",
+  "confirm",
   "date_utc",
   "exit_code",
   "failed_probes",
   "method",
   "model",
+  "next_step",
+  "not_run_probes",
   "observations",
   "outcome",
+  "preflight",
   "probe_file_sha256",
   "probe_set",
   "probes",
+  "reason",
   "runtime",
   "schema",
   "schema_version",
@@ -398,6 +640,9 @@
      "items": {
       "$ref": "#/$defs/reply"
      }
+    },
+    "second_test": {
+     "$ref": "#/$defs/second_test"
     }
    },
    "required": [
@@ -412,9 +657,87 @@
     "reasoning_differs",
     "recompute_cached_tokens",
     "recompute_path",
+    "second_test",
     "telemetry_unknown",
     "truncated",
     "turn1",
+    "valid"
+   ]
+  },
+  "second_test": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "description": "null if the probe was not tested again. A failed test has only status, valid and problems",
+   "properties": {
+    "status": {
+     "enum": [
+      "confirmed",
+      "no_difference",
+      "other_answers",
+      "not_valid",
+      "failed"
+     ]
+    },
+    "valid": {
+     "type": "boolean"
+    },
+    "problems": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "paths_differ": {
+     "type": "boolean"
+    },
+    "reasoning_differs": {
+     "type": "boolean"
+    },
+    "first_difference_char": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "cache_hit": {
+     "type": "array",
+     "items": {}
+    },
+    "recompute_cached_tokens": {
+     "type": "array",
+     "items": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0
+     }
+    },
+    "turn1": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/reply"
+     }
+    },
+    "cache_path": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/reply"
+     }
+    },
+    "recompute_path": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/reply"
+     }
+    }
+   },
+   "required": [
+    "problems",
+    "status",
     "valid"
    ]
   }
