@@ -4,6 +4,7 @@ examples/recorder/README.md says how the stored calls were made. No model is use
 """
 
 import argparse
+from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 import gzip
 import io
@@ -564,7 +565,201 @@ class Sessions(Case):
         self.assertEqual((result["reason"], result["exit_code"]), ("no_chat_calls", 2))
 
 
+    def test_calls_on_different_routes(self):
+        self.record()
+        routes = ("/v1/chat/completions?key=" + SECRET, "/PRIVATE/v1/chat/completions?key=" + SECRET,
+                  "/v1/chat/completions?key=other")
+        for name, second in zip("abc", routes):
+            self.send(post(turn(1), "X-CacheCheck-Session: " + name, path=routes[0]))
+            self.send(post(turn(2), "X-CacheCheck-Session: " + name, path=second))
+        result = self.finish()
+        self.assertEqual((result["status"], result["exit_code"]), ("partly_recorded", 2))
+        self.assertEqual([s["status"] for s in result["sessions"]],
+                         ["trace_written", "mixed_routes", "mixed_routes"])
+        self.assertEqual(result["sessions"][1]["explanation"], record.MIXED_ROUTES)
+        self.assertEqual(sorted(os.listdir(str(self.out))), ["calls.jsonl", "trace-1.jsonl"])
+        self.assertNotIn("chat/completions", json.dumps(result) + (self.out / "calls.jsonl").read_text())
+
+    def test_same_reply_in_two_sessions(self):
+        """Calls 1 to 6 are the sessions a, b and c. Call 4 gets the reply of call 2 again."""
+        for name, old, new, status in (
+                ("copy", b"", b"", "refused"),
+                ("created", b'"created": 1,', b'"created": 2,', "trace_written"),
+                ("answer", b"Made-up reply", b"Another reply", "trace_written")):
+            def script(number, head, body):
+                reply = answer(2 if number == 4 else number, json.loads(body.decode()))
+                self.assertIn(old, reply)
+                return [http(reply.replace(old, new) if old and number == 4 else reply)]
+            with self.subTest(changed=name):
+                self.out = self.root / name
+                self.record(script)
+                for name in "abc":
+                    for number in (1, 2):
+                        self.send(post(turn(number), "X-CacheCheck-Session: " + name))
+                result = self.finish()
+                self.assertEqual([s["status"] for s in result["sessions"]],
+                                 [status, status, "trace_written"])
+                self.assertEqual([s.get("reason") for s in result["sessions"][:2]],
+                                 ["reply_in_two_sessions" if status == "refused" else None] * 2)
+                traces = [s["file"] for s in result["sessions"] if "file" in s]
+                self.assertEqual(sorted(os.listdir(str(self.out))), ["calls.jsonl"] + traces)
+                self.assertEqual(result["exit_code"], 2 if status == "refused" else 0)
+
+    def test_two_different_names_for_one_call(self):
+        self.record()
+        for second in ("a", "b"):
+            self.send(post(turn(1), "X-CacheCheck-Session: a", "x-cachecheck-session: " + second))
+        self.assertEqual(self.finish()["counts"], {"recorded": 1, "invalid_session_name": 1})
+
+
+class Stopping(Case):
+    """The summary, the capture and the traces always tell the same."""
+
+    def agree(self, result):
+        rows = self.rows()[1:]
+        self.assertEqual(result["calls"], len(rows))
+        self.assertEqual(result["counts"], Counter(r["reason"] or "recorded" for r in rows))
+        for session in result["sessions"]:
+            if "file" in session:
+                lines = (self.out / session["file"]).read_bytes().splitlines()
+                self.assertEqual(len(lines), session["calls"])
+        return result
+
+    def late(self, client, stream, raw):
+        """One more request on a connection that was open before the stop."""
+        client.sendall(raw)
+        head, body, _ = read_message(stream, "POST")
+        self.assertTrue(head.startswith(b"HTTP/1.1 503 "), head)
+        self.assertIn(("Connection", "close"), headers(head))
+        self.assertEqual(json.loads(body.decode())["error"]["code"], "recorder_stopping")
+        self.assertEqual(stream.read(), b"")
+
+    def test_idle_connections_send_one_more(self):
+        self.record()
+        idle = []
+        for number in range(4):
+            client = self.connect()
+            idle.append((client, client.makefile("rb")))
+            self.addCleanup(idle[-1][1].close)
+            client.sendall(b"GET /health HTTP/1.1\r\n\r\n")
+            read_message(idle[-1][1], "GET")
+        for number in (1, 2):
+            self.send(post(turn(number)))
+        # The last body is far larger than what one read of the recorder takes.
+        requests = [post(turn(3)), b"GET /health HTTP/1.1\r\n\r\n", post(turn(3), path="/v1/completions"),
+                    post(turn(3, name="x" * (1 << 20)))]
+        self.recorder.shutdown()
+        self.late(*idle[0], requests[0])        # before finish()
+        real = self.recorder._draft
+
+        def draft(*args):
+            self.late(*idle[1], requests[1])    # after the last row of the capture
+            real(*args)
+            self.late(*idle[2], requests[2])
+            return "append_only"
+        self.recorder._draft = draft
+        result = self.agree(self.finish())
+        self.late(*idle[3], requests[3])        # after the traces
+        self.agree(result)
+        self.assertEqual((result["status"], result["counts"]), ("recorded", {"other_path": 4, "recorded": 2}))
+        self.assertEqual(len(self.server.received), 6)
+
+    def test_active_request_is_finished_and_a_late_one_refused(self):
+        asked, go = threading.Event(), threading.Event()
+
+        def script(number, head, body):
+            if number == 3:
+                asked.set()
+                go.wait(20)
+            return [http(answer(number, json.loads(body.decode())))]
+        self.record(script)
+        with self.connect() as idle, idle.makefile("rb") as stream:
+            for number in (1, 2):
+                idle.sendall(post(turn(number)))
+                read_message(stream, "POST")
+            heads = []
+            active = threading.Thread(target=lambda: heads.append(self.send(post(turn(3)))[0]))
+            active.start()
+            self.assertTrue(asked.wait(20))
+            real = self.recorder.lock.wait_for
+
+            def wait_for(*args):            # finish() waits for the active call
+                threading.Thread(target=late).start()
+                return real(*args)
+
+            def late():
+                self.late(idle, stream, post(turn(4)))
+                go.set()
+            with patch.object(self.recorder.lock, "wait_for", wait_for):
+                result = self.agree(self.finish())
+            active.join(20)
+        self.assertTrue(heads[0].startswith(b"HTTP/1.1 200 "))
+        self.assertEqual((result["status"], result["counts"]), ("recorded", {"recorded": 3}))
+        self.assertEqual(len(self.server.received), 3)
+
+    def test_call_that_ends_after_the_capture_was_closed(self):
+        go = threading.Event()
+
+        def script(number, head, body):
+            if number == 3:
+                return [http(b"{}", "500 Oops")]
+            if number == 4:
+                go.wait(20)
+            return [http(answer(number, json.loads(body.decode())))]
+        self.record(script)
+        for number in (1, 2):
+            self.send(post(turn(number), "X-CacheCheck-Session: good"))
+        self.send(post(turn(1)))
+        client = self.connect()
+        client.sendall(post(turn(1)))       # the same again, so its end gives it another reason
+        end = time.monotonic() + 20
+        while len(self.server.received) < 4 and time.monotonic() < end:
+            time.sleep(0.01)
+        real = self.recorder._draft
+
+        def draft(*args):
+            go.set()
+            with client.makefile("rb") as stream:
+                read_message(stream, "POST")
+            return real(*args)
+        self.recorder._draft = draft
+        with patch.object(record, "STOP_SECONDS", 0.1):
+            result = self.agree(self.finish())
+        self.assertEqual(result["counts"], {"recorded": 2, "failed_call": 1, "unfinished_at_stop": 1})
+
+
 class Safety(Case):
+    def test_files_of_the_user_in_the_folder_are_kept(self):
+        for mine in ("trace-1.jsonl", "trace-1.unchecked"):
+            self.out = self.root / mine
+            self.record()
+            for name in "ab":
+                for number in (1, 2):
+                    self.send(post(turn(number), "X-CacheCheck-Session: " + name))
+            (self.out / mine).write_text("mine")
+            result = self.finish()
+            self.assertEqual((result["status"], result["exit_code"]), ("partly_recorded", 2))
+            self.assertEqual([s.get("reason") for s in result["sessions"]], ["output_exists", None])
+            self.assertEqual((self.out / mine).read_text(), "mine")
+            self.assertEqual(sorted(os.listdir(str(self.out))), ["calls.jsonl", mine, "trace-2.jsonl"])
+
+    def test_file_of_the_user_that_appears_during_the_stop_is_kept(self):
+        self.record()
+        for number in (1, 2):
+            self.send(post(turn(number)))
+        real = self.recorder._draft
+
+        def draft(*args):
+            real(*args)
+            (self.out / "trace-1.jsonl").write_text("mine")
+            return "append_only"
+        self.recorder._draft = draft
+        self.recorder.shutdown()
+        with self.assertRaisesRegex(replay.InvalidReplay, "^output_exists$"):
+            self.recorder.finish()
+        self.assertEqual((self.out / "trace-1.jsonl").read_text(), "mine")
+        self.assertEqual(self.rows()[0]["state"], "incomplete")
+
     def test_files_are_private_and_hold_no_credentials(self):
         self.record()
         for number in (1, 2):

@@ -130,6 +130,8 @@ means that no file was written. The output then has a fixed `reason`, and the
 | `opentelemetry_spans_lose_request_parts` | The file holds OpenTelemetry spans |
 | `unrecognized_log_format` | The row has another shape |
 | `not_a_chat_completion` | For example an embedding call |
+| `answer_of_another_call` | The row has two reply ids, and they differ. See below |
+| `reply_in_two_sessions` | Another session of the log has the same answer with the same id, for example from the cache of a gateway |
 | `streamed_call`, `failed_call`, `retried_call` | The session has such a call |
 | `answer_from_litellm_cache` | LiteLLM answered from its own cache, so the server saw no request |
 | `provider_not_tested` | The provider is not `openai` or `hosted_vllm` |
@@ -145,6 +147,11 @@ means that no file was written. The output then has a fixed `reason`, and the
 
 Other reasons come from the import check, for example `unsupported_request` for a
 field that the replay does not accept.
+
+A row has the reply id twice: in LiteLLM's payload and in the answer. In the stored log both
+are equal in all 36 calls, 18 with `openai` and 18 with `hosted_vllm`. So for these two
+providers the command refuses a row in which they differ. If the payload has no id, there is
+nothing to compare, and the row is accepted.
 
 ## What was tested
 

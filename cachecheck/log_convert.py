@@ -8,6 +8,7 @@ See CONVERT.md in the CacheCheck repository.
 """
 
 from contextlib import contextmanager
+import hashlib
 from itertools import count
 import json
 import os
@@ -24,7 +25,8 @@ else:
 
 
 LOG_BYTES = 16 * replay.TRACE_BYTES
-# Providers whose logged body was compared with the body a server received.
+# Providers whose logged body was compared with the body a server received. In the stored
+# logs both also keep the id of the server's reply, so the two ids of a row can be compared.
 PROVIDERS = ("openai", "hosted_vllm")
 REDACTED = "redacted-by-litellm"
 
@@ -82,8 +84,16 @@ def _at_line(number):
         raise
 
 
-def _rows(stream, session):
-    """Yield (session id, record, payload) for one session, in log order."""
+def _digest(answer):
+    # The text as it is in the log. A row of another session may have none.
+    return isinstance(answer, str) and hashlib.sha256(answer.encode("utf-8")).digest()
+
+
+def _rows(stream, session, others):
+    """Yield (line number, session id, record, payload) for one session, in log order.
+
+    The answers of the other sessions go into the set `others`, as digests.
+    """
     size, chosen, kinds = 0, session, set()
     for number in count(1):
         with _at_line(number):
@@ -103,20 +113,21 @@ def _rows(stream, session):
             if name != chosen:
                 _require(session is not None, "mixed_sessions")
                 _require(trace != chosen, "ambiguous_session")
+                others.add(_digest(record.get("answer")))
                 continue
             kinds.add(bool(own))
             _require(len(kinds) == 1, "ambiguous_session")
             _check_call(record, payload)
             # The next step writes numbers again, so check the digits here.
             replay._check_request_precision('{"request":%s}' % line.decode("utf-8"))
-        yield name, record, payload
+        yield number, name, record, payload
 
 
 def _convert(path, session, expected):
     _require(Path(path).is_file(), "expected_regular_file")
-    trace, end, no_retry_seen = [], None, True
+    trace, end, no_retry_seen, mine, others = [], None, True, {}, set()
     with open(path, "rb") as stream:
-        for name, record, payload in _rows(stream, session):
+        for number, name, record, payload in _rows(stream, session, others):
             position = len(trace) + 1
             with replay._at_position(position):
                 _require(position <= expected, "more_calls_than_expected")
@@ -131,8 +142,16 @@ def _convert(path, session, expected):
                 trace.append(dict(session_id=name, position=position,
                                   request=_body(record, payload),
                                   response=replay._object(record["answer"])))
+            with _at_line(number):
+                ids = payload.get("id"), trace[-1]["response"].get("id")
+                _require(ids[0] == ids[1] or not all(isinstance(i, str) and i for i in ids),
+                         "answer_of_another_call")
+            mine[_digest(record["answer"])] = number
     _require(trace, "session_not_found")
     _require(len(trace) == expected, "fewer_calls_than_expected")
+    for digest, number in mine.items():
+        with _at_line(number):
+            _require(digest not in others, "reply_in_two_sessions")
     return trace, no_retry_seen
 
 

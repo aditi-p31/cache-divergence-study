@@ -126,10 +126,18 @@ unchecked. The option works only at the start. After a refusal with
 | `calls.jsonl` | One row per call in the order the calls ended. Usable calls with both bodies, the others with only the reason |
 | `trace-1.jsonl`, `trace-2.jsonl` | One trace per usable session, numbered by first call |
 
+If a file with the name of a trace is already in the folder, it is kept. That session has no
+trace then, and the reason is `output_exists`.
+
 A trace appears only after a normal stop, and only if the check of
 `llm-cachecheck-replay import` accepted it. The first line of `calls.jsonl` says
 `"state":"incomplete"` until all traces are there. That line becomes `"complete"` as the
 very last step. The import check refuses `calls.jsonl` itself.
+
+From the stop on, no new call is taken. A request that comes later, for example on a
+connection that is still open, is not passed on. It gets status 503 with the code
+`recorder_stopping`, or a closed connection if the recorder has ended. It is not counted.
+A call that is running has 5 seconds to end.
 
 If the recorder is killed, the first line stays `incomplete`. Do not use such a run.
 
@@ -148,7 +156,7 @@ Exit 0 means that every session gave a trace. Exit 2 means that at least one did
 
 ## Which calls are used
 
-All calls are passed on, except `unreadable_request` and `host_not_allowed`. A call goes into the trace only if it is a complete,
+All calls are passed on, except `unreadable_request`, `host_not_allowed` and calls after the stop. A call goes into the trace only if it is a complete,
 successful chat completion that was not streamed. The output counts the others by
 reason. Except for `other_path` and `host_not_allowed`, one such call means no trace for
 its session. The server may have seen that request, and it can have changed the cache.
@@ -167,7 +175,7 @@ its session. The server may have seen that request, and it can have changed the 
 | `request_too_large`, `reply_too_large` | More than 8 MiB or 2 MiB |
 | `request_compressed`, `reply_compressed` | The body has a content encoding such as gzip |
 | `request_not_plain_json`, `reply_not_plain_json` | Not a UTF-8 JSON object, or a field appears twice |
-| `invalid_session_name` | The name in `X-CacheCheck-Session` cannot be used |
+| `invalid_session_name` | The name in `X-CacheCheck-Session` cannot be used, or the call has two different names |
 | `unreadable_request` | Not a clear HTTP request, for example a header line that cannot be read. It is answered with status 400 and not passed on |
 | `unreadable_reply` | The reply has a header line that cannot be read. The application gets status 502 instead |
 | `host_not_allowed` | The request was sent to a host name that is not this machine. It is answered with status 403 and not passed on. See "Privacy" |
@@ -179,8 +187,12 @@ If there is no answer from the server, the recorder answers with status 502, wit
 after a timeout, or with 400 for `cut_by_application`. The body then names `llm-cachecheck-record` and the reason.
 
 Reasons for a whole session: `session_has_unusable_call`, `not_one_conversation`,
-`fewer_than_two_calls`, `too_many_calls` (more than 128) and `calls_overlap` (a call
-started before the one before it ended). Other reasons come from the import check, with
+`fewer_than_two_calls`, `too_many_calls` (more than 128), `calls_overlap` (a call
+started before the one before it ended), `output_exists` and `reply_in_two_sessions` (a
+reply has the same `id`, the same `created` and the same answer as a reply in another
+session, for example from the cache of a gateway; neither session gets a trace). A session has the status
+`mixed_routes` if its calls did not all have the same path and query. A gateway can send
+them to different models, and a replay uses one address only. Other reasons come from the import check, with
 the `position` of the request. Two are common. `unsupported_decoding` can mean that the
 request has no `"temperature": 0`. `history_answer_changed` means that the application
 did not send the last answer back as it was, for example without its thinking text.
@@ -190,7 +202,7 @@ cause is an application that still uses the old base URL.
 If the command cannot start, the reason is `invalid_arguments`, `duplicate_option`,
 `invalid_upstream`, `output_exists`, `cannot_listen` or `file_error`.
 `invalid_upstream` is also the reason if `--upstream` is the address of the recorder
-itself. `file_error` can also come at the stop. The run is then incomplete.
+itself. `file_error` and, for the whole run, `output_exists` can also come at the stop. The run is then incomplete.
 `capture_write_failed` means that the disk was full or the file could not be written.
 There is no trace then.
 
@@ -290,7 +302,9 @@ On 2026-12-21, without a model:
 - The OpenAI client against a stand-in that compresses: `reply_compressed` with its default
   settings, and a trace with `Accept-Encoding: identity`.
 - `https` with a self-signed certificate, once trusted and once not.
-- The tests ran on Python 3.9.6 and 3.12.13 on macOS.
+- The tests ran on Python 3.9.6 and 3.12.13 on macOS. The tests for calls after the stop, for
+  two routes in one session, for one reply in two sessions and for files that are already in
+  the folder ran there on 2026-12-22.
 
 Not tested: vLLM, Ollama, SGLang or any other model server than the one above, other
 operating systems, HTTP/2, and WebSocket connections. HTTP/2 and WebSocket are not supported.
@@ -303,6 +317,10 @@ operating systems, HTTP/2, and WebSocket connections. HTTP/2 and WebSocket are n
   change the cache, and a replay sends one session alone.
 - What happened before the recording. The server may already have had a warm cache.
 - What a gateway behind the recorder changed or repeated.
+- Whether two sessions with an equal `id`, but another `created` or another answer, got
+  mixed up. Some servers give short numbers as ids, and these can be equal by chance.
+- Whether a header, for example another key, sent a call to another model. Only the path and
+  the query are compared.
 - Why a call failed. The recording has the status and a reason, not the error text.
 - Which model settings, template or weights the server used.
 - Whether the cache changed an answer. Only the replay on your own server tests that.

@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -351,6 +352,206 @@ class LocalRuntimeTest(unittest.TestCase):
         self.assertNotIn("--no-think", self.run_tool(server, "--n", "1")[1])
         server.patch = {"message": {"role": "assistant", "content": "a", "thinking": "b"}}
         self.assertIn("--no-think", self.run_tool(server, "--n", "1")[1])
+
+    def write(self, path, text):
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return text
+
+    def read(self, path):
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+
+    def refused(self, *argv):
+        """Exit 2 with one line, before the first request."""
+        text = io.StringIO()
+        with mock.patch.object(cachecheck, "http_json") as sent, contextlib.redirect_stdout(text):
+            code = local_runtime.main(["--model", TAG] + list(argv))
+        self.assertEqual((code, sent.call_count), (2, 0))
+        line, end = text.getvalue().split("\n")
+        self.assertTrue(line.startswith("NO VERDICT. Cannot write the report: "), line)
+        return line
+
+    def test_report_never_replaces_the_probes(self):
+        folder = os.path.dirname(self.out)
+        probes = os.path.join(folder, "probes.jsonl")
+        text = self.write(probes, '{"turn1": "One word please", "turn2": "Again."}\n')
+        link, back, hard = (os.path.join(folder, name) for name in ("link", "back", "hard"))
+        os.symlink(probes, link)
+        os.symlink("probes.jsonl", back)
+        os.link(probes, hard)
+        pairs = [(probes, probes), (os.path.join(folder, ".", "probes.jsonl"), probes),
+                 (os.path.join(folder, "new", "..", "probes.jsonl"), probes),
+                 (os.path.relpath(probes), probes), (link, probes), (probes, back), (link, back),
+                 (hard, probes), (probes, hard)]
+        if os.path.exists(probes.upper()):      # this file system ignores case
+            pairs.append((os.path.join(folder, "PROBES.jsonl"), probes))
+        for out, given in pairs:
+            with self.subTest(out=out, probes=given):
+                line = self.refused("--out", out, "--probes", given)
+                self.assertIn("--out is the same file as --probes: " + out, line)
+                self.assertEqual(self.read(probes), text)
+        self.assertFalse(os.path.exists(os.path.join(folder, "new")))
+
+    def test_no_new_folder_if_the_server_does_not_answer(self):
+        folder = os.path.join(os.path.dirname(self.out), "new")
+        text = io.StringIO()
+        failure = cachecheck.RequestError("connection refused")
+        with mock.patch.object(cachecheck, "http_json", side_effect=failure), \
+                contextlib.redirect_stdout(text):
+            code = local_runtime.main(["--model", TAG, "--out", os.path.join(folder, "r.json")])
+        self.assertEqual((code, text.getvalue()),
+                         (2, "NO VERDICT. Cannot start: connection refused\n"))
+        self.assertFalse(os.path.exists(folder))
+        self.out = os.path.join(folder, "r.json")
+        self.assertEqual(self.run_tool(self.serve("reuses"), "--n", "1")[0], 0)
+
+    def test_report_replaces_only_an_earlier_report(self):
+        server = self.serve("reuses")
+        for text in ("notes\n", "{}", '{"command": "llm-cachecheck-local"}', "[" * 100000):
+            self.write(self.out, text)
+            line = self.refused("--out", self.out)
+            self.assertIn(self.out + " exists and is not an earlier report", line)
+            self.assertEqual(self.read(self.out), text)
+        self.write(self.out, "")
+        self.assertEqual(self.run_tool(server)[0], 0)
+        first = self.read(self.out)
+        code, _, report = self.run_tool(server, "--n", "1")
+        self.assertEqual((code, report["summary"]["probes_planned"]), (0, 1))
+        # Two reports in one file are the user's own collection.
+        self.write(self.out, first + "\n" + first)
+        self.refused("--out", self.out)
+        os.remove(self.out)
+        self.assertEqual(self.run_tool(server, "--n", "1", "--out", os.devnull)[0], 0)
+
+    @unittest.skipUnless(os.path.exists("/dev/stdout"), "needs /dev/stdout")
+    def test_report_on_the_screen(self):
+        server = self.serve("reuses")
+        self.write(self.out, "mine\n")
+        with open(self.out, "a", encoding="utf-8") as screen:
+            code = subprocess.call([sys.executable, "-B", local_runtime.__file__, "--base-url", server.url,
+                                    "--model", TAG, "--n", "1", "--out", "/dev/stdout"], stdout=screen)
+        text = self.read(self.out)
+        self.assertEqual(code, 0)
+        self.assertTrue(text.startswith("mine\nollama 0.0.0-fake"), text[:80])
+        self.assertIn('"verdict": "no_difference_detected"', text)
+
+    @unittest.skipUnless(os.path.exists("/bin/sh"), "needs /bin/sh")
+    def test_closed_screen(self):
+        """An open file can then have the number of the screen, also the report itself."""
+        server = self.serve("reuses")
+        for closed in (">&-", "<&- >&-", "<&- >&- 2>&-"):
+            with self.subTest(closed=closed):
+                command = ["/bin/sh", "-c", 'exec "$@" ' + closed, "sh", sys.executable, "-B",
+                           local_runtime.__file__, "--base-url", server.url, "--model", TAG,
+                           "--n", "1", "--out", self.out]
+                text, sent = self.write(self.out, '{"mine": 1}\n'), len(server.bodies)
+                self.assertEqual(subprocess.call(command), 2)
+                self.assertEqual((self.read(self.out), len(server.bodies)), (text, sent))
+                os.remove(self.out)
+                self.run_tool(server)       # an earlier report, with three probes
+                self.assertEqual(subprocess.call(command), 0)
+                self.assertEqual(len(json.loads(self.read(self.out))["probes"]), 1)
+
+    def test_file_that_appears_during_the_run_is_kept(self):
+        server = self.serve("reuses")
+        real, text = server.chat, io.StringIO()
+
+        def chat(body):
+            self.write(self.out, "mine")
+            return real(body)
+        server.chat = chat
+        with contextlib.redirect_stdout(text):
+            code = local_runtime.main(["--base-url", server.url, "--model", TAG,
+                                       "--n", "1", "--out", self.out])
+        self.assertEqual((code, self.read(self.out)), (2, "mine"))
+        self.assertIn("The report could not be written: " + self.out, text.getvalue())
+        self.assertNotIn("missing or incomplete", text.getvalue())
+
+    def test_path_check_keeps_a_link_to_a_file_that_is_not_there(self):
+        target = self.out + ".target"
+        os.symlink(target, self.out)
+        local_runtime.check_out(self.out)
+        self.assertTrue(os.path.islink(self.out))
+        self.assertFalse(os.path.exists(target))
+        self.assertEqual(self.run_tool(self.serve("reuses"), "--n", "1")[0], 0)
+        self.assertTrue(os.path.islink(self.out))
+
+    def patch_reply(self, server, number, **fields):
+        """Change one generated reply. A probe has six: 1 to 4 are two warm pairs, 5 and 6 cold."""
+        real = server.chat
+
+        def chat(body):
+            status, reply = real(body)
+            if body["messages"] and len(server.bodies) == number:
+                reply.update(fields)
+            return status, reply
+        server.chat = chat
+
+    def test_another_model_on_one_turn_gives_no_verdict(self):
+        for kind, number in (("reuses", 2), ("reuses", 5), ("reuses", 1), ("differs", 5)):
+            with self.subTest(kind=kind, reply=number):
+                server = self.serve(kind)
+                self.patch_reply(server, number, model="other-model:2b")
+                code, text, report = self.run_tool(server, "--n", "10")
+                self.assertEqual((code, report["verdict"]), (2, "no_verdict_other_model"))
+                self.assertEqual(report["summary"]["probes_valid"], 9)
+                self.assertEqual(report["summary"]["inconclusive_reasons"],
+                                 {"a reply named another model": 1})
+                self.assertFalse(report["probes"][0]["valid"])
+                self.assertIn("a reply named another model: 'other-model:2b'", text)
+                self.assertIn("NO VERDICT. A reply of the server named another model", text)
+
+    def test_block_for_sharing_names_a_verdict_that_its_counts_hide(self):
+        end = "\n-------------------------------\n"
+        other, changed = self.serve("reuses"), self.serve("reuses")
+        self.patch_reply(other, 1, model="other-model:2b")
+        changed.vram_by_load = lambda loads: 100 if loads < 3 else 60
+        for server, verdict in ((other, "no_verdict_other_model"),
+                                (changed, "no_verdict_setup_changed")):
+            code, text, report = self.run_tool(server, "--n", "10")
+            self.assertEqual((code, report["verdict"]), (2, verdict))
+            self.assertIn(", hit check: on\nverdict: " + verdict + end, text)
+        for kind in KINDS:
+            self.assertEqual(self.run_tool(self.serve(kind))[1].count("\nverdict: "), 1)
+
+    def test_another_model_in_the_reply_to_an_unload(self):
+        server = self.serve("reuses")
+        real = server.chat
+
+        def chat(body):
+            status, reply = real(body)
+            return status, reply if body["messages"] else dict(reply, model="other-model:2b")
+        server.chat = chat
+        code, _, report = self.run_tool(server, "--n", "1")
+        self.assertEqual((code, report["verdict"]), (2, "no_verdict_other_model"))
+
+    def test_other_spellings_of_the_same_model(self):
+        for tag, name in (("fake-model", "fake-model"), ("fake-model", "fake-model:latest"),
+                          ("fake-model:latest", "fake-model"), ("hf.co/a/fake:Q4", "hf.co/a/fake:Q4"),
+                          ("fake-model:1b", "registry.ollama.ai/library/fake-model:1b"),
+                          ("fake-model:1b", None), ("fake-model:1b", "")):
+            with self.subTest(tag=tag, name=name), mock.patch.dict(globals(), TAG=tag):
+                server = self.serve("reuses")
+                server.tag_patch = {"name": tag if ":" in tag else tag + ":latest"}
+                server.patch = {"model": name}
+                code, _, report = self.run_tool(server, "--n", "1")
+                self.assertEqual((code, report["verdict"]), (0, "no_difference_detected"))
+        for name in ("fake-model", "fake-model:1b-q4", "a/fake-model:1b", 1):
+            with self.subTest(name=name):
+                server = self.serve("reuses")
+                server.patch = {"model": name}
+                self.assertEqual(self.run_tool(server, "--n", "1")[0], 2)
+
+    def test_answers_cut_at_the_limit_are_named(self):
+        server = self.serve("reuses")
+        self.assertNotIn("Note:", self.run_tool(server)[1])
+        for number in (2, 4, 5, 6):     # every second turn of the first probe
+            self.patch_reply(server, len(server.bodies) + number, done_reason="length")
+        code, text, _ = self.run_tool(server)
+        self.assertEqual(code, 0)
+        self.assertIn("\nNote: 1 of 3 probes had answers that were cut at the token limit. "
+                      "Only the text up to the cut was compared.\n", text)
 
     def test_imported_module_is_not_changed(self):
         before = dict(vars(cachecheck))

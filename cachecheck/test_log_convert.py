@@ -251,6 +251,49 @@ class LogConvert(unittest.TestCase):
             rows[2]["sent_body"]["extra_body"].update(change)
             self.refuse(reason, self.save(rows))
 
+    def test_answer_of_another_call_is_refused(self):
+        rows = self.rows()
+        rows[2]["answer"] = self.rows("hosted_vllm-vllm-plain")[2]["answer"]
+        report = self.refuse("answer_of_another_call", self.save([rows[0], self.rows("openai-tool")[0]]
+                                                                 + rows[1:]), "--session", "openai-plain")
+        self.assertEqual(report["line"], 4)
+        self.assertNotIn("position", report)
+        # A missing id is no mismatch here.
+        for change in (lambda row: row["standard_logging_object"].update(id=None),
+                       lambda row: row["standard_logging_object"].pop("id")):
+            rows = self.rows()
+            change(rows[2])
+            self.cli(0, self.save(rows), "--expected", 3, "--target", 2)
+            self.out.unlink()
+        rows = self.rows()
+        rows[2]["answer"] = json.dumps(dict(json.loads(rows[2]["answer"]), id=None))
+        self.refuse("missing_response_id", self.save(rows))     # from the import check
+
+    def test_same_reply_in_two_sessions_is_refused(self):
+        rows, other = self.rows(), self.rows("hosted_vllm-vllm-plain")
+        for name, session in (("openai-plain", rows), ("hosted_vllm-vllm-plain", other)):
+            for turn in range(3):
+                with self.subTest(session=name, turn=turn):
+                    copy = json.loads(json.dumps(other))
+                    copy[turn]["answer"] = rows[2]["answer"]
+                    copy[turn]["standard_logging_object"]["id"] = rows[2]["standard_logging_object"]["id"]
+                    report = self.refuse("reply_in_two_sessions", self.save(rows + copy), "--session", name)
+                    self.assertEqual(report["line"], 3 if session is rows else 4 + turn)
+        # Other sessions may have rows without an answer.
+        for value in (None, {"id": 1}):
+            broken = json.loads(json.dumps(other))
+            broken[1]["answer"] = broken[2]["answer"] = value
+            self.cli(0, self.save(rows + broken), "--session", "openai-plain", "--expected", 3, "--target", 2)
+            self.out.unlink()
+
+    def test_both_providers_keep_the_id_of_the_reply(self):
+        rows = [json.loads(line) for line in lines("litellm_calls.jsonl")]
+        for provider in log_convert.PROVIDERS:
+            mine = [r for r in rows if r["standard_logging_object"]["custom_llm_provider"] == provider]
+            self.assertEqual(len(mine), 18)
+            for row in mine:
+                self.assertEqual(row["standard_logging_object"]["id"], json.loads(row["answer"])["id"])
+
     def test_thinking_text_that_was_not_sent_back(self):
         rows = self.rows("hosted_vllm-vllm-plain")
         rows[0]["answer"] = rows[0]["answer"].replace('"reasoning": null', '"reasoning": "Hm."')

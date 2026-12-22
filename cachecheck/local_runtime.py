@@ -42,17 +42,33 @@ else:
 # run_probe's words for args.serving_identity_changed, and what this mode saw.
 FINGERPRINT_PROBLEM = "reported model or server fingerprint changed during run"
 SETUP_PROBLEM = "loaded size, GPU share or context length changed during run"
+MODEL_PROBLEM = "a reply named another model"
 
 
 class RemoteModel(cc.RequestError):
     """The model does not run on this server. Nothing more may be sent."""
 
 
+class NotAReport(OSError):
+    """The report would replace a file that is not an earlier report."""
+
+
+def full_name(tag):
+    """One spelling for the names that Ollama takes as the same.
+
+    The log of Ollama 0.40.25 writes registry.ollama.ai/library/NAME:TAG for NAME:TAG.
+    """
+    default = "registry.ollama.ai/library/"
+    if tag.startswith(default):
+        tag = tag[len(default):]
+    return tag if ":" in tag.rpartition("/")[2] else tag + ":latest"
+
+
 class Ollama:
     """Ollama's own HTTP API.
 
     To add a runtime, write a class with the same members and add it to RUNTIMES:
-    default_url, signal, setup_change, describe(), unload() and
+    default_url, signal, setup_change, other_models, describe(), unload() and
     send(messages, cold).
     send() must return the dict that cachecheck.post_chat returns. Its
     cached_tokens must be None unless the server reported a count, and a cold
@@ -72,6 +88,7 @@ class Ollama:
         self.digest = None
         self.placement = None
         self.setup_change = None
+        self.other_models = []      # names in replies that are not the model asked for
 
     def _call(self, path, body=None):
         try:
@@ -81,6 +98,13 @@ class Ollama:
             raise cc.RequestError("no complete reply from %s: %s" % (path, exc)) from exc
         if not isinstance(data, dict):
             raise cc.RequestError("expected a JSON object from " + path)
+        return data
+
+    def _chat(self, body):
+        data = self._call("/api/chat", body)
+        name = data.get("model")
+        if name and (not isinstance(name, str) or full_name(name) != full_name(self.args.model)):
+            self.other_models.append(name)
         return data
 
     def _models(self, path):
@@ -112,8 +136,8 @@ class Ollama:
 
     def unload(self):
         """End the model process and wait until the server stops listing it."""
-        reply = self._call("/api/chat", {"model": self.args.model, "messages": [],
-                                         "keep_alive": 0, "stream": False})
+        reply = self._chat({"model": self.args.model, "messages": [],
+                            "keep_alive": 0, "stream": False})
         if reply.get("done_reason") != "unload":
             raise cc.RequestError("the server did not confirm the unload request")
         deadline = time.monotonic() + self.unload_wait
@@ -139,7 +163,7 @@ class Ollama:
                             "frequency_penalty": 0.0}}
         if args.no_think:
             body["think"] = False
-        data = self._call("/api/chat", body)
+        data = self._chat(body)
         message = data.get("message")
         if (data.get("done") is not True or data.get("error") is not None
                 or not isinstance(message, dict) or message.get("role") != "assistant"
@@ -233,16 +257,69 @@ def reason(problem):
 
 def check_out(path):
     """Raise OSError if the report cannot be written. Leave no new file."""
+    if os.path.islink(path) and not os.path.exists(path):
+        path = os.path.realpath(path)       # or the link itself would be removed below
     if os.path.dirname(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
-    existed = os.path.exists(path)
-    with open(path, "a", encoding="utf-8"):
-        pass
-    if not existed:
+    try:
+        open(path, "x").close()
+    except FileExistsError:
+        open(path, "a").close()
+    else:
         os.remove(path)
 
 
-def judge(planned, results, signal_reported, changed):
+def is_report(path):
+    """True if the file holds one report of this command and nothing else."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            report = json.load(fh)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(report, dict) and report.get("command") == "llm-cachecheck-local"
+            and {"tool", "verdict", "probes"} <= set(report))
+
+
+def is_screen(path):
+    """True for the file that this command prints to, for example with --out /dev/stdout > FILE."""
+    try:
+        with open(path, "a") as fh:     # os.stat gives /dev/stdout another device number
+            # Python sets sys.stdout to None if number 1 is closed at the start. Then a file that
+            # is opened later, also the report itself, can get this number.
+            return (sys.stdout is not None
+                    and os.path.samestat(os.fstat(fh.fileno()), os.fstat(1)))
+    except OSError:
+        return False
+
+
+def keep_files(out, probes):
+    """Raise OSError if a report in `out` would replace anything but an earlier report."""
+    # NEW/../FILE is found only once the folder NEW is made. realpath gives FILE before that.
+    path = out if os.path.exists(out) else os.path.realpath(out)
+    if not os.path.exists(path):
+        return
+    if probes and os.path.exists(probes) and os.path.samefile(path, probes):
+        raise NotAReport("--out is the same file as --probes: %s. It was not changed." % out)
+    if (os.path.isfile(path) and os.path.getsize(path) and not is_screen(path)
+            and not is_report(path)):
+        raise NotAReport("%s exists and is not an earlier report of this command. "
+                         "It was not changed." % out)
+
+
+def open_out(path, probes):
+    """Open the report file. Look at it again, because a run takes its time."""
+    fh = open(path, "a", encoding="utf-8")      # "w" would empty the file before the look
+    try:
+        keep_files(path, probes)
+        if os.path.isfile(path) and not is_screen(path):
+            fh.truncate(0)
+    except BaseException:
+        fh.close()
+        raise
+    return fh
+
+
+def judge(planned, results, signal_reported, changed, other_model):
     """Return (verdict, exit code). No reuse report means no verdict."""
     valid = [r for r in results if r["valid"]]
     if not results:
@@ -251,6 +328,8 @@ def judge(planned, results, signal_reported, changed):
         return "no_verdict_reuse_not_reported", 2
     if changed:
         return "no_verdict_setup_changed", 2
+    if other_model:
+        return "no_verdict_other_model", 2
     if any(r["paths_differ"] for r in valid):
         return "divergence", 1
     if len(valid) < cc.MIN_VALID_SHARE * planned:
@@ -277,6 +356,8 @@ def print_summary(report, runtime):
         if report["verdict"] == "no_verdict_setup_changed":
             print("NO VERDICT. The loaded size, GPU share or context length "
                   "changed during the run.")
+        elif report["verdict"] == "no_verdict_other_model":
+            print("NO VERDICT. A reply of the server named another model than the one asked for.")
         elif report["verdict"] == "no_verdict_every_probe_failed":
             print("NO VERDICT. No probe completed.")
         elif report["verdict"] == "no_verdict_too_few_valid_probes":
@@ -285,6 +366,9 @@ def print_summary(report, runtime):
         for name in ("first", "changed"):
             print("  %s setup: %s" % (name, ", ".join(
                 "%s %s" % item for item in report["setup_change"][name].items())))
+    if summary["probes_truncated"]:
+        print("Note: %d of %d probes had answers that were cut at the token limit. "
+              "Only the text up to the cut was compared." % (summary["probes_truncated"], n))
     if None not in (seen["median_prompt_ms_warm"], seen["median_prompt_ms_cold"]):
         print("  median prompt time: warm %.1f ms, cold %.1f ms (timing does "
               "not prove reuse)" % (seen["median_prompt_ms_warm"], seen["median_prompt_ms_cold"]))
@@ -367,6 +451,11 @@ def parse(argv):
 
 def run(argv):
     args, probes = parse(argv)
+    try:
+        keep_files(args.out, args.probes)
+    except OSError as exc:
+        print("NO VERDICT. Cannot write the report: %s" % exc)
+        return 2
     runtime = RUNTIMES[args.runtime](args)
     try:
         props = runtime.describe()
@@ -374,7 +463,7 @@ def run(argv):
         print("NO VERDICT. Cannot start: %s" % exc)
         return 2
     try:
-        check_out(args.out)
+        check_out(args.out)         # not earlier, because it makes the folder of the report
     except OSError as exc:
         print("NO VERDICT. Cannot write the report: %s" % exc)
         return 2
@@ -385,6 +474,7 @@ def run(argv):
     results, failures = [], 0
     try:
         for i, probe in enumerate(probes, 1):
+            named = len(runtime.other_models)
             try:
                 r = run_probe(probe, i, args, "local")
             except RemoteModel as exc:
@@ -396,6 +486,9 @@ def run(argv):
                 continue
             r["problems"] = [SETUP_PROBLEM if p == FINGERPRINT_PROBLEM else p
                              for p in r["problems"]]
+            if len(runtime.other_models) > named:
+                r["problems"].append("%s: %r" % (MODEL_PROBLEM, runtime.other_models[named]))
+                r["valid"], r["inconsistent_comparison"] = False, True
             results.append(r)
             print("probe %2d/%d: %s" % (i, len(probes), cc.status_line(r)), flush=True)
     finally:
@@ -406,7 +499,8 @@ def run(argv):
 
     valid = [r for r in results if r["valid"]]
     signal_reported = any(x["cached_tokens"] is not None for r in results for x in replies(r))
-    verdict, code = judge(len(probes), results, signal_reported, args.serving_identity_changed)
+    verdict, code = judge(len(probes), results, signal_reported, args.serving_identity_changed,
+                          runtime.other_models)
     summary = {"probes_planned": len(probes), "probes_failed": failures,
                "probes_valid": len(valid),
                "probes_diverged": sum(r["paths_differ"] for r in valid),
@@ -426,8 +520,11 @@ def run(argv):
               "setup_change": runtime.setup_change,
               "probes": results, "method": cc.CITATION}
     try:
-        with open(args.out, "w", encoding="utf-8") as fh:
+        with open_out(args.out, args.probes) as fh:
             json.dump(report, fh, indent=1)
+    except NotAReport as exc:
+        print("NO VERDICT. The report could not be written: %s" % exc)
+        return 2
     except OSError as exc:
         print("NO VERDICT. The report could not be written: %s" % exc)
         print("The file %s is missing or incomplete." % args.out)
@@ -438,7 +535,12 @@ def run(argv):
     print("Report written to %s. It holds every answer." % args.out)
     print()
     args.mode = "local (%s)" % args.runtime
-    print(cc.result_block(args, props, summary, time.strftime("%Y-%m-%d %H:%M", time.gmtime())))
+    block = cc.result_block(args, props, summary, time.strftime("%Y-%m-%d %H:%M", time.gmtime()))
+    if verdict in ("no_verdict_setup_changed", "no_verdict_other_model"):
+        # The counts in the block can look like a clean result. Name the verdict before its last line.
+        counts, end = block.rsplit("\n", 1)
+        block = "%s\nverdict: %s\n%s" % (counts, verdict, end)
+    print(block)
     print("Method: " + cc.CITATION)
     return code
 

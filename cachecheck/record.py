@@ -9,6 +9,7 @@ See RECORD.md in the CacheCheck repository.
 
 import argparse
 from collections import Counter
+import copy
 from email import errors
 import hashlib
 import http.client
@@ -54,6 +55,8 @@ FAILURES = ("failed_call", "cut_by_server", "cut_by_application", "server_timeou
 INCOMPLETE, COMPLETE = b'"incomplete"', b'"complete"  '
 # The last line of a trace that is not finished. The import check refuses the file for it.
 UNFINISHED = b'{"state":"incomplete"}\n'
+MIXED_ROUTES = ("The calls of this session did not all go to the same route. "
+                "A replay sends a session to one route only.")
 # The header parser skips lines or stops at one. It has other defects that lose nothing,
 # for example for every multipart request, because it does not see the body.
 LOST_LINES = (errors.MissingHeaderBodySeparatorDefect, errors.InvalidHeaderDefect,
@@ -94,8 +97,8 @@ class _Kept:
 
 class _Call:
     def __init__(self, number, session):
-        self.number, self.session = number, session
-        self.reason = self.status = self.end = self.where = None
+        self.number, self.session = number, session     # no number: it came after the stop
+        self.reason = self.status = self.end = self.where = self.route = self.reply_id = None
         self.written = False
         self.blocks = True      # a call that is missing from the trace spoils its session
 
@@ -172,7 +175,7 @@ class Recorder(ThreadingHTTPServer):
         self.lock = threading.Condition()
         self.clock = self.number = self.active = self.size = 0
         self.calls, self.failed = [], set()
-        self.closed = self.capture_lost = False
+        self.stopping = self.closed = self.capture_lost = False
         self._write(b'{"state":' + INCOMPLETE + b',"schema_version":1,"tool_version":"%s"}\n'
                     % __version__.encode("ascii"))
 
@@ -216,9 +219,17 @@ class Recorder(ThreadingHTTPServer):
         self.clock += 1
         return self.clock
 
+    def shutdown(self):
+        """From here on no call is taken."""
+        with self.lock:
+            self.stopping = True
+        super().shutdown()
+
     def begin(self, name):
         """Number a call and find its session. A name that cannot be used marks the call."""
         with self.lock:
+            if self.stopping:
+                return _Call(None, None)
             self.number += 1
             name = name if name is None else name.strip()
             usable = name is None or (replay._label(name) and name.isascii() and len(name) <= 128)
@@ -242,6 +253,8 @@ class Recorder(ThreadingHTTPServer):
                     self.failed.add(key)
 
     def finish_call(self, call, request=None, reply=None):
+        if call.number is None:
+            return
         with self.lock:
             self.active -= 1
             if not self.closed:
@@ -271,8 +284,11 @@ class Recorder(ThreadingHTTPServer):
     def finish(self):
         """After the server stopped: close the capture and write one trace per session."""
         with self.lock:
+            self.stopping = True
             self.lock.wait_for(lambda: not self.active, STOP_SECONDS)
             self.closed = True
+            # Copies, because the thread of an unfinished call can still change its own.
+            self.calls = [copy.copy(call) for call in self.calls]
             for call in self.calls:
                 if not call.written:
                     call.reason = call.reason or "unfinished_at_stop"
@@ -280,15 +296,18 @@ class Recorder(ThreadingHTTPServer):
         drafts = []
         try:
             _require(not self.capture_lost, "capture_write_failed")
-            sessions = {}
+            sessions, owners = {}, {}
             for call in self.calls:
                 if call.blocks:
                     sessions.setdefault(call.session, []).append(call)
+                    owners.setdefault(call.reply_id, set()).add(call.session)
+            self.shared = {reply_id for reply_id, names in owners.items() if len(names) > 1}
             reports = [self._session(number, name, calls, drafts)
                        for number, (name, calls) in enumerate(sessions.items(), 1)]
             # Import refuses every trace up to here, and the whole run is incomplete to the end.
             for draft, size in drafts:
                 path = draft.with_suffix(".jsonl")
+                _require(not os.path.lexists(path), "output_exists")    # rename would replace it
                 os.rename(draft, path)
                 os.truncate(path, size)
             self.capture.seek(len(b'{"state":'))
@@ -315,25 +334,31 @@ class Recorder(ThreadingHTTPServer):
         path = self.folder / ("trace-%d.jsonl" % number)
         try:
             _require(all(call.reason is None for call in calls), "session_has_unusable_call")
+            _require(len({call.route for call in calls}) == 1, "mixed_routes")
             _require(len(calls) >= 2, "fewer_than_two_calls")
             _require(len(calls) <= replay.MAX_REQUESTS, "too_many_calls")
             for before, after in zip(calls, calls[1:]):
                 _require(before.end < after.start, "calls_overlap")
-            history_status = self._draft(path.with_suffix(".unchecked"), name, calls, drafts)
+            draft = path.with_suffix(".unchecked")
+            _require(not (os.path.lexists(path) or os.path.lexists(draft)), "output_exists")
+            history_status = self._draft(draft, name, calls, drafts)
         except replay.InvalidReplay as error:
             report.update(status="refused", reason=str(error))
             if error.position is not None:
                 report["position"] = error.position
             if str(error) in ("history_prefix_changed", "unmatched_assistant_turn", "mixed_models"):
                 report.update(reason="not_one_conversation", import_reason=str(error))
+            if str(error) == "mixed_routes":
+                report.update(status="mixed_routes", explanation=MIXED_ROUTES)
         else:
             report.update(status="trace_written", file=path.name,
                           history_status=history_status)
         return report
 
     def _draft(self, draft, name, calls, drafts):
+        out = _create(draft)
         try:
-            with _create(draft) as out:
+            with out:
                 for position, call in enumerate(calls, 1):
                     # The first byte is wrong until the last line is there.
                     out.write(b'%s"session_id":%s,"position":%d,"request":%s,"response":%s}\n' % (
@@ -357,6 +382,8 @@ class Recorder(ThreadingHTTPServer):
             plan = dict(schema_version=1, target=2, requests=bodies[0],
                         baseline=[reply["choices"][0] for reply in bodies[1]])
             _require(len(replay._encode(plan)) + 1 <= replay.PLAN_BYTES, "plan_too_large")
+            # Import sees one trace, so it cannot find this.
+            _require(self.shared.isdisjoint(call.reply_id for call in calls), "reply_in_two_sessions")
         except BaseException:
             if draft.exists():
                 draft.unlink()
@@ -415,7 +442,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._refuse(403, call.reason)
             server.finish_call(call)
             return
-        call = server.begin(self.headers.get(SESSION_HEADER))
+        names = set(self.headers.get_all(SESSION_HEADER) or [None])
+        call = server.begin(names.pop() if len(names) == 1 else "")    # two names are no name
+        call.route = self.target        # kept in memory only, it can hold a key
         chat = self.command == "POST" and path.endswith("/chat/completions")
         if not chat:
             call.blocks = self.command == "POST" and not path.endswith(NOT_GENERATING)
@@ -440,7 +469,8 @@ class _Handler(BaseHTTPRequestHandler):
                 reason = "cut_by_application"       # the recorder ended the call, not the server
             if not self.started:        # an application that closed only one side still listens
                 self._refuse({"unreadable_request": 400, "cut_by_application": 400,
-                              "server_timeout": 504}.get(reason, 502), reason)
+                              "server_timeout": 504, "recorder_stopping": 503}.get(reason, 502),
+                             reason)
         except BaseException:
             self.close_connection = True
             self._settle("recorder_error")
@@ -486,7 +516,11 @@ class _Handler(BaseHTTPRequestHandler):
                  "request_compressed")
         _require(unread is None, unread)
         _require(self.reply_encoding == "identity", "reply_compressed")
-        return request, self.reply_kept.json("reply")[1]
+        reply, raw = self.reply_kept.json("reply")
+        # Not the id alone. It can be a short number, as in the replies of Ollama 0.32.6, and
+        # then two replies of the same second can have the same one by chance.
+        self.call.reply_id = json.dumps([reply.get(key) for key in ("id", "created", "choices")])
+        return request, raw
 
     def _request_body(self, chunked, length):
         """Yield the parts of the request body as they arrive."""
@@ -538,11 +572,15 @@ class _Handler(BaseHTTPRequestHandler):
         conn.auto_open = 0
         problem, sending = None, False
         try:
+            if self.call.number is None:
+                raise _Broken("recorder_stopping")
             conn.connect()
             self.upstream = conn.sock
             self.upstream.settimeout(self.server.wait)
             self._send_headers(conn, up.netloc)
             sending = True
+        except _Broken as error:
+            problem = str(error)
         except socket.timeout:
             problem = "server_timeout"
         except ssl.SSLError:
