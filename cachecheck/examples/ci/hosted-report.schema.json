@@ -17,7 +17,16 @@
   },
   "date_utc": {
    "type": "string",
-   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+   "description": "When this report was written. For saved calls that is the time of the check, not of the calls"
+  },
+  "calls_date_utc": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+   "description": "When the calls started. null for saved calls without that date"
   },
   "source": {
    "enum": [
@@ -331,7 +340,8 @@
    "type": [
     "object",
     "null"
-   ]
+   ],
+   "description": "What the calls were sent with. For saved calls it is read from cachecheck-run.json, and null if that file has none"
   },
   "documentation": {
    "type": "object"
@@ -611,7 +621,13 @@
      "type": "integer",
      "minimum": 1
     },
-    "probe_id": {},
+    "probe_id": {
+     "description": "The id of the probe. For saved calls without an id it is the name of the folder"
+    },
+    "folder": {
+     "type": "string",
+     "description": "The folder of the saved calls. Only in a check of saved calls"
+    },
     "result": {
      "enum": [
       "same",

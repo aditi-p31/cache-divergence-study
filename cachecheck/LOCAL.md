@@ -55,10 +55,33 @@ steps of 2026-12-22 were then run once more with that code, on the same two serv
 the table. The first check said "yes" on Ollama through both APIs and on `llama-server` with the cold command (300
 of 300 tokens reused, 0 on the cold requests), and "no" on `llama-server` without a cold path. The 9 probes on
 Ollama gave the same finding again: probe 9 differed and the second test confirmed it. The block for sharing
-showed `fp_ollama` for `ollama-openai` and `b10434-7e4c0a968` for `llama-server`. The outcome "not clear" has
-not been seen on a real server: a run with `--max-tokens 8` on Ollama, made to get it, still said "yes". That
-outcome was tested only against stand-in servers in `test_local_runtime.py` and `test_local_servers.py`, like
-everything that is not in the table.
+showed `fp_ollama` for `ollama-openai` and `b10434-7e4c0a968` for `llama-server`.
+
+**"Not clear" was seen on one real server**, on 2026-12-22 on `llama-server` b10434, started with a context
+length of 256 tokens (`-c 256`). One conversation fitted: 112 of about 112 tokens were reused. One request was
+refused with HTTP 400, because its prompt was longer than the context. The exit code was 0. The full run with `--n 3
+--no-preflight` then had 1 valid probe of 3 and ended with `no_verdict_too_few_valid_probes`, exit 2. On Ollama
+0.40.25 with `--num-ctx 128` every request was refused, and the first check said "no". Both runs were made with an
+earlier state of this code, which did not yet name the context length in its advice.
+
+**The messages for a first visit were then tried on the same two servers**, also on 2026-12-22, with a later state
+of this code:
+
+- Ollama 0.40.25: no server at the address, an address without `http://`, a tag that is not there, three runs in one
+  folder (three reports were left), `--num-ctx 128` (the advice names `--num-ctx`), and answers cut by
+  `--max-tokens 8`. After Ctrl-C behind the second of 9 probes there was a report with 7 probes as not run, exit 2, and
+  no model was loaded one second later. When the server was stopped behind the second of 12 probes, the run stopped
+  early after probe 5, exit 2.
+- `llama-server` b10434: the two warnings about a model name, with and without `--alias`, Ctrl-C behind the second of 9
+  probes, and "not clear" again with `-c 256`, now with the advice on the context length and both numbers. In a later
+  run on the same day, started without `--alias`, the folder of the model file was in no output: the screen, standard
+  error, the report, the Markdown file and the JUnit file had only the file name, with the words that say so. That
+  held with `--model` as another name, with `--model` as the full path, and for the first check alone.
+
+Everything that is not named here was tested only against stand-in servers in the `test_*.py` files. That holds for
+Ctrl-C during the first check, during the second test and while the cold command runs, for a server that hangs, for
+`--no-early-stop`, and for the line that says how many second tests were not run. A path was cut to its file name on
+one real server only, the `llama-server` above.
 
 In both runs of 2026-12-21:
 
@@ -74,12 +97,37 @@ the runs of 2026-12-22 that had it, on both servers with the same numbers: 148 t
 ## Install it
 
 This command is not in `llm-cachecheck` 0.7.0 on PyPI. Install it from a copy
-of this repository that has `cachecheck/local_runtime.py`. In the repository
-root, run:
+of this repository that has `cachecheck/local_runtime.py`.
+
+Get the repository, make a virtual environment and install into it:
 
 ```sh
+git clone https://github.com/aditi-p31/cache-divergence-study
+cd cache-divergence-study
+python3 -m venv cachecheck-env
+. cachecheck-env/bin/activate        # Windows: cachecheck-env\Scripts\activate
 python3 -m pip install ./cachecheck
 ```
+
+Or in one line, without a clone:
+
+```sh
+python3 -m pip install "https://github.com/aditi-p31/cache-divergence-study/archive/REF.zip#subdirectory=cachecheck"
+```
+
+Put a commit, a branch or a tag in place of `REF`. It must hold the file `cachecheck/local_runtime.py`. The
+release of 0.7.0 does not. This one-line install was not run by us.
+
+**On a network without internet access,** build the package once on a computer that has the repository, and
+carry the one file over. It needs no other package:
+
+```sh
+python3 -m pip wheel --no-deps --wheel-dir wheels ./cachecheck      # gets the build tool hatchling from the internet
+python3 -m pip install --no-index wheels/llm_cachecheck-*.whl       # on the other computer
+```
+
+An install with `--no-index` into a new virtual environment was done on 2026-12-22 on macOS, with
+Python 3.9.6 and 3.12.13. That file was built with `uv build`, not with `pip wheel`.
 
 If `--version` prints 0.7.0, you have a build from the repository. The PyPI
 release with that number does not have this command.
@@ -100,12 +148,37 @@ For a model that sends thinking text, add `--no-think`. In Ollama's source,
 thinking is on by default for a model that can think. The second turn sends
 back only the visible answer, so the reuse check would probably fall short.
 
-The report goes to `cachecheck_local_report.json`, or to the file in `--out`. `--max-tokens` limits an
+The report goes to `cachecheck_local_report.json`, or to the file in `--out`. **An earlier report is not lost
+in silence.** Without `--out` it is moved to a name with its own date, such as
+`cachecheck_local_report.2026-12-22T160927Z.json`, and one line says so. A file that you name yourself, in `--out`,
+`--markdown` or `--junit`, is replaced, and the line "Report written to" says that.
+
+`--max-tokens` limits an
 answer (default 256), and `--seed` sets the seed (default 42). `--hit-tolerance` is the number of tokens by
-which the reuse may fall short (default 1). `--num-ctx` is the context length (default 4096).
+which the reuse may fall short (default 1).
+
+`--num-ctx` is the context length that the runtime `ollama` asks for (default 4096). Long conversations of your own
+need a larger value. The command asks Ollama not to cut a prompt that is too long, so Ollama refuses it. For the
+other runtimes the context length is set where the server is started. The command knows the message that Ollama
+0.40.25 and `llama-server` b10434 send in this case, and then says what to raise. It does not know the text of another
+server.
 
 `--timeout` is the number of seconds to wait for one reply (default 300). It
 includes the model load. Raise it for a large model that loads slowly.
+
+**If the server stops answering, the run ends early.** This needs two things: at least two probes in a row timed out
+or could not connect, and so many probes were lost that 80% valid probes can no longer be reached. The other probes are
+then marked as not run, and a difference in them cannot be excluded. The exit code is the one that the full run would
+have had if the server had stayed silent. It can differ in one case: a server that comes back. Then the full run could
+still find a difference. Use `--no-early-stop` for a server that hangs for a while and comes back. The rule looks
+only at the first test of the probes, not at the second tests.
+
+**Ctrl-C** ends the run with a report. The probes that were not finished are marked as not run. The verdict is
+`no_verdict_stopped_by_user`, exit 2, unless at least 80% of the probes were valid and a difference already counted.
+Then it is `divergence`, exit 1, as with the hosted command. Ollama's model is unloaded as at every end. Your cold
+command is ended too, so look if your server is still running. If second tests were still needed, the output says how
+many of them were not run. `--preflight` then says `First check: stopped.` and
+exits 2.
 
 The command stops before it sends a conversation if Ollama lists the tag as a
 remote model. It also stops at the first reply that says it came from one.
@@ -119,7 +192,10 @@ not run it on a server that other people or programs are using.
 A full run starts with the exchange that `--preflight` makes alone: one first turn, one warm and one cold
 second turn. That is 3 requests and 2 model loads, with the settings of the full run. If that conversation is not
 valid, up to two more follow with other probes. With a `--hit-tolerance` above 1 it tries three, unless one of the
-first two ends the check. That is at most 9 requests and 6 model loads. It answers:
+first two ends the check. That is at most 9 requests and 6 model loads.
+
+Before the first request one line on standard error says what is asked and how long one request may take. The check
+answers:
 
 1. Does the server answer in the expected shape?
 2. Does it report reused prompt tokens, and how many of the expected ones on the warm path?
@@ -189,8 +265,8 @@ first turn as before. It counts only if the second test is valid and gives the s
 same cold answer again. If no difference comes back, the run ends with exit 2.
 
 This adds nothing if no probe differs. At most it doubles the run. The first lines of a run say how many
-model loads it can add. These lines and the result of the first check go to standard error, so the standard
-output of a run without a difference is the same as before. `--no-confirm` switches the second test off,
+model loads it can add. These lines and the result of the first check go to standard error. `--no-confirm`
+switches the second test off,
 and `--confirm` is the default.
 
 **Exit 1 can still be chance** if the answers of your server vary by themselves, and more probes make that more
@@ -274,6 +350,15 @@ Put your own values in place of `MODEL`, `TAG`, `NAME` and `SERVER ARGS`. Use th
 server lists at `/v1/models`. If the first check says yes or not clear, run the same command without
 `--preflight`.
 
+- **Your server may answer with another model.** The command compares the model name in the replies with `--model`,
+  and looks for `--model` in the list at `/v1/models`. If they do not fit, it prints a warning, and the report and the
+  block for sharing show the name from the replies. The run goes on, because some servers take an alias. Nothing checks
+  that name. On 2026-12-22 `llama-server` b10434 listed only its own alias, answered a request for the model `nope`
+  without an error, and named its own model in the reply.
+- **A model name can be a path, and a path can hold your user name.** The command shows and stores only the file name,
+  and says so. It does this for a name from the server and for `--model`, which still goes to the server as you typed
+  it. On 2026-12-22 `llama-server` b10434, started without `--alias`, gave the full path of the model file in its list
+  and in every reply. A name such as `org/name` is not taken for a path, and neither is `models/x.gguf`.
 - **A reload can change the settings of your server.** Options that you gave when you loaded the model by hand
   can be lost at the first cold request. The run then measures another setup than yours, and the server stays that
   way. The command cannot see this, because every load of the run is alike. A cold command that restarts
@@ -457,6 +542,10 @@ Method: Patodiya, A. Same Request, Different Answer: Quantization Amplifies Cach
 - `engine build`: with the other runtimes it can also show a fingerprint, "reported by the server, not
   checked". That is the field `system_fingerprint` of the replies. `llama-server` put its build there
   (`b10434-7e4c0a968`). It is no product name, so fill in the engine and its version yourself.
+- New since this run: the block now ends with the verdict and the exit code. If they apply, it also has the number of
+  probes that differed once and were not confirmed, of second tests that were not run, of probes with cut answers and
+  of probes that were not run, and
+  the model name in the replies. The screen says in a line `Note:` if answers were cut.
 - `GPU or CPU: (fill in)`: the command does not fill this in. Do it before you share the
   block.
 
@@ -479,6 +568,7 @@ Method: Patodiya, A. Same Request, Different Answer: Quantization Amplifies Cach
 | 2 | `no_verdict_too_few_valid_probes` | For example, the server reported no reuse on the warm path. |
 | 2 | `no_verdict_setup_changed` | The loaded size, GPU share or context length changed during the run. With the other runtimes: the model name or fingerprint in the replies. The report holds the first and the changed values. |
 | 2 | `no_verdict_every_probe_failed` | No probe completed. The probe lines give the reason. |
+| 2 | `no_verdict_stopped_by_user` | You pressed Ctrl-C. The report has the probes that were finished. |
 | 2 | no verdict name, no report | The command could not start, could not write the report, met a remote model or failed itself. |
 
 A probe is valid when each request repeats, the warm request reused the first
@@ -507,17 +597,29 @@ The report file holds every answer. Keep it private if your conversations are, o
 Every request of both tests is in the JSON report, under `turn1`, `cache_path` and `recompute_path` of each
 probe, with `prompt_tokens`, `completion_tokens`, `cached_tokens`, `finish_reason` and the answer. The second
 test of a probe has the same fields under `second_test`, with a `status`: `confirmed`, `no_difference`,
-`other_answers`, `not_valid` or `failed`. `probes_diverged` counts the confirmed probes, and
+`other_answers`, `not_valid`, `failed`, or `not_run` if the run stopped before it. `probes_diverged` counts the confirmed probes, and
 `probes_differed_first` those that differed in the first test.
 
 `preflight` holds the first check, with its `outcome`: `yes`, `no` or `not clear`. If the replies carried a
 `system_fingerprint`, `server` has it as `fingerprint_reported_not_checked`, and `reported_fingerprint_constant` is
-false if it changed.
+false if it changed. The model name of the replies is there as `model_reported_not_checked`. If it was a path, the
+report has only the file name, and `model_reported_was_path` is true. `model_was_path` says the same of `model`.
+A path that the command recognises in an error message of the server is removed too. A path in such a message is not always
+recognised, so read the message before you share it. Answers, `--extra-body` and the address of the server are
+written as they are.
+
+`client` has the operating system and its release, the machine type and the Python version of the computer that ran the
+command. That is not always the computer of the server. `date_utc` is the time the report was written, not the start.
+`stopped` says why a run ended early, and `not_run_probes` lists the probes that were left.
+
+In each probe `telemetry_unknown` is true if a reply lacks a token count, or gives 0 for the prompt or the answer.
+`inconsistent_comparison` is true if the numbers or finish reasons of its requests do not fit together, so that the answers cannot be compared. `problems` says why.
 
 To repeat a run, take these fields: `model`, `runtime` and `base_url` for the options of the same names,
 `probes_planned` in `summary` for `--n`, and from
 `settings` `max_tokens`, `seed`, `hit_tolerance`, `timeout`, `no_think`, `num_ctx`, `extra_body` and
 `cold_timeout`. With `--no-text`, `extra_body` holds only the names of the fields, so note the values yourself.
+If `model_was_path` is true, note the path yourself.
 A `cold_path` of `call: lmstudio` stands for `--unload-call lmstudio`. `confirm` is false after `--no-confirm`. `probe_id` names the probes. The built-in ones are fixed
 in a version, and for your own you need the file. `probe_file_sha256` shows if it is the same one. The
 report does not hold the name of the variable with the key. Of the cold command it holds only the SHA-256.

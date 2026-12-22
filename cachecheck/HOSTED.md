@@ -31,11 +31,37 @@ this line.** The commands of a first real run are in
 ## Install it
 
 This command is not in `llm-cachecheck` 0.7.0 on PyPI. Install it from a copy of this
-repository that has `cachecheck/hosted.py`. In the repository root, run:
+repository that has `cachecheck/hosted.py`.
+
+Get the repository, make a virtual environment and install into it:
 
 ```sh
+git clone https://github.com/aditi-p31/cache-divergence-study
+cd cache-divergence-study
+python3 -m venv cachecheck-env
+. cachecheck-env/bin/activate        # Windows: cachecheck-env\Scripts\activate
 python3 -m pip install ./cachecheck
 ```
+
+Or in one line, without a clone:
+
+```sh
+python3 -m pip install "https://github.com/aditi-p31/cache-divergence-study/archive/REF.zip#subdirectory=cachecheck"
+```
+
+Put a commit, a branch or a tag in place of `REF`. It must hold the file `cachecheck/hosted.py`. The
+release of 0.7.0 does not. This one-line install was not run by us.
+
+**On a network without internet access,** build the package once on a computer that has the repository, and
+carry the one file over. It needs no other package:
+
+```sh
+python3 -m pip wheel --no-deps --wheel-dir wheels ./cachecheck      # gets the build tool hatchling from the internet
+python3 -m pip install --no-index wheels/llm_cachecheck-*.whl       # on the other computer
+```
+
+An install with `--no-index` into a new virtual environment was done on 2026-12-22 on macOS, with
+Python 3.9.6 and 3.12.13. That file was built with `uv build`, not with `pip wheel`.
 
 It needs Python 3.8 or newer and no other package. Without an install, use
 `python3 hosted.py` in the folder `cachecheck/` in place of `llm-cachecheck-hosted`.
@@ -622,6 +648,12 @@ were valid by then and a difference in one of them was confirmed.
 llm-cachecheck-hosted --provider anthropic --from-responses FOLDER
 ```
 
+**An earlier report is not lost in silence.** Without `--out`, the earlier `cachecheck_hosted_report.json` and `.md` are
+moved to names with their own date, such as `cachecheck_hosted_report.2026-12-22T160927Z.json`, and a line says so.
+So the report of the live run stays when you check its saved calls. A file that you name in `--out`, `--markdown` or
+`--junit` is replaced, and so is the Markdown file whose name comes from your `--out`. The line "Report written to" then
+says that.
+
 This sends nothing. It uses the same rules on calls that `--save` or your own code saved. For
 `compatible`, give the same `--isolation-field`. Each probe has a folder, and each call has two
 files with the JSON exactly as it was sent and received:
@@ -677,7 +709,10 @@ it is absent, give `--model`. Without either there is no verdict. `--profile-mod
 live run.
 
 `--save` also writes `cachecheck-run.json`. It holds the planned number of probes, the number of
-repeats, whether there is a second test, why the run stopped and which probes failed. With it a stopped or failed run gives the same outcome offline. A
+repeats, whether there is a second test, why the run stopped and which probes failed. With it a stopped or failed run gives the same outcome offline.
+It also holds the time the calls started, the settings and the `id` of each probe. The offline report shows that time as
+"Calls made" and its own as "Checked", keeps the settings, and names each probe by its `id` with the folder beside it. A
+folder without the time says "date of the calls unknown". Folders saved by an earlier version can still be read. A
 folder that you made yourself has no such file. Then the probe folders are counted, and the report
 says that the planned number is unknown.
 

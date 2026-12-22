@@ -1,13 +1,20 @@
 """Report files for CI, made from the JSON reports of the hosted and the local command.
 
 junit() gives JUnit XML and local_markdown() a short summary of a local run. Neither
-holds text of a prompt, of an answer or of a server message. See CI.md.
+holds text of a prompt, of an answer or of a server message. See CI.md. make_room() keeps an
+earlier report, so that a new one does not replace it.
 
 Standard library only. Python 3.8 or newer.
 """
 
+import argparse
 from collections import Counter
+import json
+import os
 import re
+import textwrap
+import time
+import urllib.parse
 import xml.etree.ElementTree as ElementTree
 
 # Everything that XML 1.0 does not allow, half of a character pair included.
@@ -25,14 +32,175 @@ def plain(value):
     return NOT_XML.sub("?", str(value))
 
 
+class Help(argparse.HelpFormatter):
+    """Leaves the address of the guide in one piece."""
+
+    def _fill_text(self, text, width, indent):
+        return textwrap.fill(" ".join(text.split()), width, initial_indent=indent,
+                             subsequent_indent=indent, break_long_words=False,
+                             break_on_hyphens=False)
+
+
+def one_line(value, most=100):
+    """A name that a server or a file gave, as one short line."""
+    return " ".join("".join(c if c.isprintable() else " " for c in str(value)).split())[:most]
+
+
+# A path of a computer names folders, and often a user. Of a path only the file name is shown.
+PATH_WORDS = "(from a path, only the file name is kept)"
+# The start of a path in the text of a server message. Not an address, and not /v1/ or /api/.
+PATH_START = (r"(?:file:|~[^\s/\\\"'`]*[/\\]|\.{1,2}[/\\]|[A-Za-z]:[/\\]|\\\\"
+              r"|/(?!/|v[0-9]+/|api/)(?=[^\s/\\\"'`]*[/\\]))")
+PATH_IN_TEXT = re.compile(
+    r"([\"'`])%s(?:(?!\1).)*"          # in quotes: up to the closing one
+    r"|(?<![\w./~-])%s[^\s\"'`]*"    # else to the next space, and on if a later word has a slash
+    r"(?:(?: [^\s/\\\"'`]+){0,3} [^\s/\\\"'`]*[/\\][^\s\"'`]*)*" % (PATH_START, PATH_START), re.S)
+
+
+def is_path(name):
+    """True if a model name is a path. org/name and name:tag are none."""
+    name = name.strip(" \t\r\n\"'")
+    return "\\" in name or bool(re.match(r"/|~|\.{1,2}/|[A-Za-z]:/|file:", name, re.I))
+
+
+def file_name(name):
+    """The last part of a path. Any other name comes back as it is."""
+    if not is_path(name):
+        return name
+    name = name.strip(" \t\r\n\"'")
+    text = re.sub("^file:", "", name, flags=re.I)
+    parts = [urllib.parse.unquote(p) if text != name else p
+             for p in re.split(r"(?:[/\\]|%2f|%5c)+", text, flags=re.I) if p.strip()]
+    network = re.match(r"\\\\|//[^/]", text)       # the first two parts are a computer and a share
+    if (len(parts) < (3 if network else 1) or parts[-1] in (".", "..")
+            or len(parts) == 1 and re.match("~|[A-Za-z]:$", parts[0])):
+        return "(no file name)"
+    return one_line(parts[-1], None)
+
+
+def with_words(name, was_path):
+    return "%s %s" % (name, PATH_WORDS) if was_path else name
+
+
+def short_name(name):
+    """A model name for one line of text, without the folders of a path."""
+    return with_words(one_line(file_name(name)), is_path(name))
+
+
+def fits(name, model):
+    """True if a server's name for a model is the one asked for, or the file name of that path."""
+    if is_path(name) and is_path(model):
+        name, model = (re.sub(r"[/\\]+", "/", n.strip()).rstrip("/") for n in (name, model))
+    else:
+        name, model = file_name(name), file_name(model)
+    return name in (model, model + ":latest")
+
+
+def hide_paths(text, known=()):
+    """The text of a server message without the folders of a path.
+
+    known: names that can be a path. Of these the file name stays, any other path is removed."""
+    forms = {}
+    for name in known:
+        if is_path(name) and len(name.strip()) > 3:
+            for form in (name, json.dumps(name)[1:-1], json.dumps(name, ensure_ascii=False)[1:-1],
+                         name.replace("/", "\\/")):
+                forms[form] = short_name(name)
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, forms[form])
+    return PATH_IN_TEXT.sub(lambda m: (m.group(1) or "") + "[path removed]", text)
+
+
+def report_date(path):
+    """The date that a report file carries, or the time the file was last changed. UTC."""
+    date = None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        found = re.search(r"^\| (?:Date|Checked) \(UTC\) \| (\S+) \|$", text, re.M)
+        date = found.group(1) if found else json.loads(text)["date_utc"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+    if not (isinstance(date, str)
+            and re.fullmatch(r"[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z", date)):
+        date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(os.path.getmtime(path)))
+    return date.replace(":", "")
+
+
+def keep_earlier(path):
+    """Move the file at this path to a free name with its own date. Returns that name."""
+    stem, end = os.path.splitext(path)
+    stem, number = "%s.%s" % (stem, report_date(path)), 1
+    while True:
+        new = stem + (".%d" % number if number > 1 else "") + end
+        try:
+            open(new, "x").close()      # takes the name, and never one that exists
+            break
+        except FileExistsError:
+            number += 1
+    try:
+        os.replace(path, new)
+    except OSError:
+        os.remove(new)
+        raise
+    return new
+
+
+def make_room(files):
+    """Before the files of a run are written. files: (path, True if the user gave the name).
+
+    An earlier file under a default name is moved. One whose name the user gave will be replaced.
+    Returns (lines that say where the earlier files went, the paths that will be replaced)."""
+    lines, replaced = [], []
+    for path, given in files:
+        if path and os.path.isfile(path):
+            if not given:
+                lines.append("The earlier file %s was kept as %s." % (path, keep_earlier(path)))
+            elif os.path.getsize(path):
+                replaced.append(path)
+    return lines, replaced
+
+
+def check_room(files):
+    """Raise OSError if an earlier file under a default name could not be moved."""
+    for path, given in files:
+        folder = os.path.dirname(path or "") or "."
+        if path and not given and os.path.isfile(path) and not os.access(folder, os.W_OK):
+            raise OSError("the earlier file %s cannot be kept, because no file can be added to "
+                          "its folder" % path)
+
+
+def reported_model(server, model):
+    """The model name of the replies, if it is not the one that was asked for. One line."""
+    value = server.get("model_reported_not_checked")
+    other = server.get("model_reported_other_path")
+    if value is None or value in (model, model + ":latest") and not other:
+        return None
+    return "%s (reported by the server, not checked%s)" % (
+        with_words(one_line(value), server.get("model_reported_was_path")),
+        ". It is another path than --model" if other else "")
+
+
+def second_left(results):
+    """(second tests that were not run, second tests that were needed)."""
+    needed = [r["second_test"]["status"] for r in results if r.get("second_test")]
+    return needed.count("not_run"), len(needed)
+
+
+def cut_note(summary, tested):
+    """The sentence on answers that were cut at the token limit, or None."""
+    cut = summary["probes_truncated"]
+    return ("%d of %d probes had answers that were cut at the token limit. Only the text up to the "
+            "cut was compared." % (cut, tested)) if cut else None
+
+
 def fingerprint(server):
     """The fingerprint that the replies of a local server carried, or None. One line."""
     value = server.get("fingerprint_reported_not_checked")
     if value is None:
         return None
-    text = " ".join("".join(c if c.isprintable() else " " for c in value).split())[:100]
     return "%s (reported by the server, not checked%s)" % (
-        text, "" if server["reported_fingerprint_constant"] else ", and it changed during the run")
+        one_line(value), "" if server["reported_fingerprint_constant"] else ", and it changed during the run")
 
 
 def names(report, planned):
@@ -110,6 +278,10 @@ def junit(report, planned=()):
             "classname": kind, "name": shown.get(number, "probe %d" % number)})
         cases.append(case)
         entry = entries.get(number)
+        # The folder of saved calls, where the name of the case does not show it.
+        folder = (entry or {}).get("folder")
+        place_of = (" Folder of the saved calls: %s." % plain(folder)
+                    if folder and folder != entry["probe_id"] else "")
         if entry:
             calls = entry.get("calls", []) + ((entry.get("second_test") or {}).get("calls", []))
             times = [c["seconds"] for c in calls if c.get("seconds") is not None]
@@ -123,14 +295,15 @@ def junit(report, planned=()):
                 " A second test gave the same two answers again." if report.get("confirm") else "")
             failure = ElementTree.SubElement(case, "failure", {
                 "type": "divergence", "message": text})
-            failure.text = text + " The JSON report has the numbers of each call."
+            failure.text = text + " The JSON report has the numbers of each call." + place_of
             failures += 1
             continue
         reason = (skip_reason(entry, report) if entry else
                   "A request of this probe failed. The log of the command has the message."
-                  if number in lost else "Not run. " + report["reason"]
+                  if number in lost else "Not run. " + (report.get("stopped") or report["reason"])
                   if number in not_run else "Not run. The run stopped early.")
         if reason:
+            reason += place_of
             ElementTree.SubElement(case, "skipped", {"message": plain(reason)}).text = plain(reason)
             skipped += 1
     totals = {"tests": str(len(cases)), "failures": str(failures), "errors": "0"}
@@ -164,16 +337,22 @@ def local_markdown(report):
         lines += ["No verdict. This is no finding and no pass.", ""]
     for text in (report["reason"], report["next_step"]):
         lines += [cell(text), ""] if text else []
+    for text in (report["stopped"], cut_note(s, len(report["probes"]))):
+        lines += ["Note: " + cell(text), ""] if text else []
     lines += ["| | |", "|---|---|",
               "| Runtime | %s |" % cell(report["server"]["build_info"] or report["runtime"]),
-              "| Model | %s |" % cell(report["model"])]
+              "| Model | %s |" % cell(with_words(report["model"], report["model_was_path"]))]
+    shown = reported_model(report["server"], report["model"])
+    lines += ["| Model in the replies | %s |" % cell(shown)] if shown else []
     shown = fingerprint(report["server"])
     lines += ["| Fingerprint | %s |" % cell(shown)] if shown else []
     lines += [
               "| Date (UTC) | %s |" % report["date_utc"],
               "| Probes | %d planned, %d valid, %d different, %d failed |" % (
                   s["probes_planned"], s["probes_valid"], s["probes_diverged"],
-                  s["probes_failed"]),
+                  s["probes_failed"])]
+    lines += ["| Not run | %d probes |" % s["probes_not_run"]] if s["probes_not_run"] else []
+    lines += [
               "| Second test | %s |" % (
                   "off" if not report["confirm"] else
                   "%d of %d probes that differed were confirmed" % (
@@ -196,6 +375,8 @@ def local_markdown(report):
                          "same" if e["valid"] else "inconclusive", "; ".join(e["problems"]), e)
             for e in report["probes"]}
     rows.update({e["probe"]: ("failed", "a request failed", e) for e in report["failed_probes"]})
+    if report["stopped"]:
+        rows.update({e["probe"]: ("not run", "", e) for e in report["not_run_probes"]})
     for number in sorted(rows):
         result, note, entry = rows[number]
         if result == "different" and entry["first_difference_char"] is not None:

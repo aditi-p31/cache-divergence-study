@@ -968,6 +968,7 @@ class RealRunTest(Case):
         self.assertEqual(self.tool(server, *argv, n=5), 0, self.text)
         self.assertEqual(self.report["server"], {
             "build_info": None, "model_digest": None, "reported_fingerprint_constant": True,
+            "model_reported_not_checked": MODEL,
             "fingerprint_reported_not_checked": "b10434-7e4c0a968"})
         self.assertIn("\nengine build: (fill in engine and version), fingerprint b10434-7e4c0a968 "
                       "(reported by the server, not checked)\n", self.text)
@@ -991,7 +992,8 @@ class RealRunTest(Case):
         server = self.serve("plain")
         server.patch = lambda reply: dict(reply, system_fingerprint=None)
         self.assertEqual(self.tool(server, *self.cold(server)), 0)
-        self.assertEqual(self.report["server"], {"build_info": None, "model_digest": None})
+        self.assertEqual(self.report["server"], {"build_info": None, "model_digest": None,
+                                                 "model_reported_not_checked": MODEL})
         self.assertIn("\nengine build: (fill in engine and version)\n", self.text)
         self.assertEqual(self.tool(self.serve("ollama"), runtime="ollama"), 0)
         self.assertEqual(set(self.report["server"]), {"build_info", "model_digest"})

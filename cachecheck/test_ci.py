@@ -264,9 +264,8 @@ class JUnitTest(Case):
                 self.assertEqual(found(), names)
                 if scripted:
                     self.assertEqual(self.read(self.out)["summary"]["probes_not_run"], 2)
-                # Offline the ids are the names of the folders.
                 self.offline("anthropic", folder, "--junit", self.junit)
-                self.assertEqual(found(), ["probe %d: probe-%03d" % (k, k) for k in (1, 2, 3)])
+                self.assertEqual(found(), names)
         # The first two outcomes, no verdict, each probe failed, and an early stop.
         for kind in ("reuses", "differs", "differs-once", "no-reuse", "fails", "no-signal"):
             for argv in ([], ["--no-preflight"]):
@@ -995,7 +994,7 @@ class ExampleTest(Case):
         shutil.copy(os.path.join(CI, "cachecheck_gate.py"), self.work)
         shutil.copy(os.path.join(CI, name), os.path.join(self.work, "test_cache.py"))
         argv = [sys.executable, "-B"] + argv
-        for kind, code, words in (("same", 0, ""), ("differs", 1, "probe-001, probe-002"),
+        for kind, code, words in (("same", 0, ""), ("differs", 1, "register-1, register-2"),
                                   ("differs-once", 0, skipped)):
             with self.subTest(kind):
                 self.saved(kind)

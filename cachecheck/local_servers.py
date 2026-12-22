@@ -16,8 +16,10 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shlex
 import signal
+import socket
 import subprocess
 import time
 import urllib.error
@@ -26,9 +28,10 @@ import urllib.request
 
 if __package__:
     import llm_cachecheck as cc
-    from llm_cachecheck import hosted
+    from llm_cachecheck import ci_report, hosted
 else:
     import cachecheck as cc
+    import ci_report
     import hosted
 
 
@@ -49,6 +52,53 @@ FIXED_FIELDS = {"model", "messages", "temperature", "max_tokens", "max_completio
 
 class ColdError(cc.RequestError):
     """The cold state could not be reached. It will most likely fail again."""
+
+
+class GoneError(ColdError):
+    """The server did not answer again after the cold command."""
+
+
+def timed_out(exc):
+    """True if a request ended because no reply came within --timeout."""
+    return any(isinstance(getattr(e, "reason", None) or e, (socket.timeout, TimeoutError))
+               for e in causes_of(exc))
+
+
+def causes_of(exc):
+    """The error and those that led to it. The commands put their own words around an error."""
+    found = []
+    while exc is not None and exc not in found:
+        found.append(exc)
+        exc = exc.__cause__ or exc.__context__
+    return found
+
+
+def unanswered(exc):
+    """True if a request timed out or could not connect. An answer with an error is an answer."""
+    for e in causes_of(exc):
+        reason = getattr(e, "reason", None)
+        if isinstance(e, (GoneError, ConnectionRefusedError)) or (
+                isinstance(reason, OSError)
+                and not isinstance(reason, (ConnectionResetError, BrokenPipeError))):
+            return True
+    return timed_out(exc)
+
+
+def context_refusal(text):
+    """(prompt tokens, context length) if a server refused a prompt that is too long, else None.
+
+    Knows two texts, both seen on 2026-12-22: the one of Ollama 0.40.25, which has no numbers,
+    and the one of llama-server b10434. Another server's text is not recognised."""
+    if not re.match("HTTP 400", text):
+        return None
+    if "the prompt is longer than the context length currently available to the model" in text:
+        return None, None
+    if ("exceed_context_size_error" not in text
+            and "exceeds the available context size" not in text):
+        return None
+    found = re.search(r"request \(([0-9]{1,9}) tokens\) exceeds the available context size "
+                      r"\(([0-9]{1,9}) tokens\)", text)
+    return (int(found.group(1)), int(found.group(2))) if found else (None, None)
 
 
 class Key(hosted.Secrets):
@@ -137,6 +187,21 @@ def reported_reuse(data):
     return counts.pop() if len(counts) == 1 else None
 
 
+def without_folders(name):
+    """A name that the server gave, or None. Of a path only the file name, and words that say so."""
+    return name and ci_report.with_words(ci_report.file_name(name), ci_report.is_path(name))
+
+
+def listed_models(raw):
+    """The names in a reply of /v1/models. Empty if it is not a list in the usual form."""
+    try:
+        data = cc.strict_json(raw.decode("utf-8"))
+        names = [m["id"] for m in data["data"]]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return []
+    return names if all(isinstance(name, str) and name.strip() for name in names) else []
+
+
 class OpenAICompatible:
     """A server that answers POST /v1/chat/completions."""
 
@@ -152,6 +217,7 @@ class OpenAICompatible:
         self.args, self.url = args, args.base_url
         self.setup_change = None
         self.identity = {}
+        self.listed = []                # the names under /v1/models, if the server gives a list
         self.fingerprints = []          # each different value, in the order of the replies
         self.unload_note = None
         handlers = [hosted.NoRedirect]          # a redirect could take the text or the key away
@@ -207,7 +273,9 @@ class OpenAICompatible:
                 path, type(cause).__name__ if not isinstance(cause, str) else "failed")) from exc
 
     def _refused(self, status, raw, path):
-        text = " ".join(self.args.secrets.key(raw.decode("utf-8", "replace")).split())[:300]
+        names = [self.args.model, self.identity.get("model") or ""] + self.listed
+        text = self.args.secrets.key(raw.decode("utf-8", "replace"))    # first: it can hold a slash
+        text = " ".join(ci_report.hide_paths(text, names).split())[:300]     # before it is cut
         return "HTTP %d from %s: %s" % (status, path, "".join(
             c if c.isprintable() else " " for c in text))
 
@@ -227,6 +295,7 @@ class OpenAICompatible:
         if status in (401, 403):
             raise cc.RequestError("%s. The server wants a key. Name its variable in --key-env"
                                   % self._refused(status, raw, "/v1/models"))
+        self.listed = listed_models(raw) if status == 200 else []
         return {"build_info": None, "model_digest": None}
 
     def _documented_call(self):
@@ -252,7 +321,7 @@ class OpenAICompatible:
         run_program(self.args.cold_words, self.args.cold_timeout)
         while not self._answers(max(0.1, min(5.0, end - time.monotonic()))):
             if time.monotonic() > end:
-                raise ColdError("the server did not answer again after the cold command. "
+                raise GoneError("the server did not answer again after the cold command. "
                                 "See --cold-timeout")
             time.sleep(0.1)
         return end
@@ -313,7 +382,7 @@ class OpenAICompatible:
                 "prompt_tokens": prompt,
                 "completion_tokens": cc.token_count(usage.get("completion_tokens")),
                 "cached_tokens": cached,
-                "system_fingerprint": data.get("system_fingerprint"),
+                "system_fingerprint": without_folders(data.get("system_fingerprint")),
                 "prompt_eval_duration_ns": None, "load_duration_ns": None}
 
     def _check_identity(self, data):
@@ -325,17 +394,30 @@ class OpenAICompatible:
             self.fingerprints.append(now["system_fingerprint"])
         self.identity = self.identity or now
         if now != self.identity:
-            self.setup_change = self.setup_change or {"first": self.identity, "changed": now}
+            first, changed = ({k: without_folders(v) for k, v in names.items()}
+                              for names in (self.identity, now))
+            if first == changed:
+                changed["model"] = "%s, another path" % changed["model"]
+            self.setup_change = self.setup_change or {"first": first, "changed": changed}
             self.args.serving_identity_changed = True
 
     def finish(self):
         """Leave the server as the last request left it. A model may stay loaded."""
 
     def reported(self):
-        """The fingerprint that the replies carried, for the head of the report. Not checked."""
+        """The model name and the fingerprint that the replies carried. Not checked."""
         names = [name for name in self.fingerprints if name]
-        return {"fingerprint_reported_not_checked": names[0],
-                "reported_fingerprint_constant": len(self.fingerprints) == 1} if names else {}
+        model = self.identity.get("model")
+        out = {"model_reported_not_checked": ci_report.file_name(model)} if model else {}
+        if model and ci_report.is_path(model):
+            out["model_reported_was_path"] = True
+            wanted = self.args.model
+            if (not ci_report.fits(model, wanted)
+                    and ci_report.fits(ci_report.file_name(model), wanted)):
+                out["model_reported_other_path"] = True
+        return dict(out, **{"fingerprint_reported_not_checked": without_folders(names[0]),
+                            "reported_fingerprint_constant": len(self.fingerprints) == 1}
+                    if names else {})
 
     def settings(self):
         """What was sent and done, so that the run can be repeated from the report."""

@@ -57,6 +57,8 @@ SCHEMA, SCHEMA_VERSION = "llm-cachecheck-hosted-report", 1
 RUN_SCHEMA, RUN_FILE = "llm-cachecheck-hosted-run", "cachecheck-run.json"
 DOCS_READ = "2026-12-21"
 GUIDE = "https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md"
+REPORT_NAME, UNKNOWN_DATE = "cachecheck_hosted_report.json", "date of the calls unknown"
+DATE = r"[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z"
 EXTRA_CALLS = 10            # room for retries in the default --max-calls
 BUILTIN_PROBES = 10
 REPLY_BYTES = 16 * 1024 ** 2
@@ -1146,6 +1148,13 @@ def describe_probe(args, number, probe_id, calls, failure, secrets, flaws=()):
     return entry
 
 
+def shown_id(entry):
+    """The id of a probe for a table, with the folder of its saved calls beside it."""
+    name = entry["probe_id"] if entry["probe_id"] is not None else entry["probe"]
+    folder = entry.get("folder")
+    return "%s (%s)" % (name, folder) if folder and folder != name else name
+
+
 def tokens_read(entry, role):
     return " and ".join("unknown" if c["cached_tokens"] is None else str(c["cached_tokens"])
                         for c in entry["calls"] if c["role"] == role) or "none sent"
@@ -1189,6 +1198,10 @@ def read_run(folder):
                         [p["failure"] for p in probes] + [p.get("second_test_failure") for p in probes]
                         + [run[k] for k in (
                             "stopped", "provider", "miss_by", "isolation_field", "profile_model")]))
+        # Fields that a folder saved by an earlier version does not have.
+        good = (good and isinstance(run.get("settings", {}), dict)
+                and ("date_utc" not in run or re.fullmatch(DATE, run["date_utc"]))
+                and isinstance(run.get("planned_ids", []), list))
     except (ValueError, KeyError, TypeError, RecursionError):
         good = False
     if not good:
@@ -1203,11 +1216,33 @@ def save_run(args, results, stopped, finished, secrets):
            "isolation_field": args.isolation if args.miss_by == "key" else None,
            "profile_model": secrets.ids(args.profile_model), "repeats": args.repeats,
            "confirm": args.confirm,
+           # When the calls started, what they were sent with, and the id of each planned probe.
+           "date_utc": args.calls_date, "settings": live_settings(args, secrets),
+           "planned_ids": args.planned_ids,
            "probes_planned": args.n, "finished": finished, "stopped": stopped,
            "probes": [{"folder": "probe-%03d" % r["probe"], "probe_id": r["probe_id"],
                        "failure": r["problems"][0] if r["result"] == "failed" else None,
                        "second_test_failure": second_failure(r)} for r in results]}
     write_text(os.path.join(args.save, RUN_FILE), json.dumps(secrets.clean(run), indent=1) + "\n")
+
+
+def live_settings(args, secrets):
+    """What the calls of a live run were sent with, for the report and the run file."""
+    return {"address": args.base_url if args.keep_ids or not args.custom_url else "custom",
+            "max_tokens": args.max_tokens, "temperature": args.temperature,
+            "extra_body": each_text(args.extra_body, secrets.key), "pause_seconds": args.pause,
+            "anthropic_version": args.anthropic_version if args.provider == "anthropic" else None,
+            "miss_by": args.miss_by, "isolation_field": (
+                args.isolation if args.miss_by == "key" else None),
+            "probe_set": "own file" if args.probes else "built-in",
+            "probe_file_sha256": args.probe_sha,
+            "prompt_tokens_aimed": None if args.probes else (args.prompt_tokens
+                                                             or args.provider_info.min_tokens)}
+
+
+def saved_id(value, folder):
+    """The id that a run file has for a probe, or the name of the folder."""
+    return value if type(value) is int or isinstance(value, str) and value else folder
 
 
 def second_failure(entry):
@@ -1381,7 +1416,9 @@ def markdown(report):
              "| Provider | %s |" % cell(report["provider_label"]),
              "| Model | %s |" % cell(", ".join(report["models_reported"]) or
                                      report["model_requested"] or "not named"),
-             "| Date (UTC) | %s |" % report["date_utc"],
+             *(["| Date (UTC) | %s |" % report["date_utc"]] if report["source"] == "live calls" else
+               ["| Calls made (UTC) | %s |" % (report["calls_date_utc"] or UNKNOWN_DATE),
+                "| Checked (UTC) | %s |" % report["date_utc"]]),
              "| Source | %s |" % report["source"],
              "| Probes | %d planned, %d valid, %d different |" % (
                  s["probes_planned"], s["probes_valid"], s["probes_diverged"]),
@@ -1410,7 +1447,7 @@ def markdown(report):
             note = "; ".join(filter(None, [note, "first difference at character %d"
                                            % entry["first_difference_char"]]))
         lines.append("| %s | %s | %s | %s | %s | %s |" % (
-            cell(entry["probe_id"] if entry["probe_id"] is not None else entry["probe"]),
+            cell(shown_id(entry)),
             entry["result"], shown(entry, "miss"), shown(entry, "hit"),
             shown(entry, "hit", "prompt_tokens").split(",")[0], cell(note)))
     twice = [e for e in report["probes"] if e["second_test"]]
@@ -1420,7 +1457,7 @@ def markdown(report):
     for entry in twice:
         again = entry["second_test"]
         lines.append("| %s | %s | %s | %s | %s |" % (
-            cell(entry["probe_id"] if entry["probe_id"] is not None else entry["probe"]),
+            cell(shown_id(entry)),
             again["status"].replace("_", " "), shown(again, "miss"), shown(again, "hit"),
             cell("; ".join(again["problems"]))))
     for note in report["notes"]:
@@ -1446,14 +1483,14 @@ class Parser(argparse.ArgumentParser):
 
 def parse(argv):
     ap = Parser(
-        prog="llm-cachecheck-hosted",
+        prog="llm-cachecheck-hosted", formatter_class=ci_report.Help,
         description="Compare the answers of a hosted model on prompt-cache hits and misses, with "
                     "your own key. Prints the plan and sends nothing without --yes.",
         epilog="Exit status: 0 no difference, 1 a valid probe differs and a second test gave the "
                "same two answers again, 2 inconclusive, which is "
                "no finding and no pass. Below 80%% valid probes it is always 2. Built from "
                "the providers' documentation as read on %s and tested against stand-in servers. "
-               "Not yet run against a real provider. See HOSTED.md." % DOCS_READ)
+               "Not yet run against a real provider. The guide: %s" % (DOCS_READ, GUIDE))
     ap.add_argument("--provider", required=True, choices=sorted(PROVIDERS))
     ap.add_argument("--model", help="model name, the deployment name on Azure, or the model ID on "
                                     "Bedrock, where only Anthropic Claude models get a verdict")
@@ -1527,7 +1564,9 @@ def parse(argv):
                     help="put no answer text and no provider message in the output")
     ap.add_argument("--keep-ids", action="store_true",
                     help="keep response ids in --save files, and ids and the address in the output")
-    ap.add_argument("--out", default="cachecheck_hosted_report.json", help="JSON report")
+    ap.add_argument("--out", help="JSON report (default: %s). Without this option an earlier "
+                                  "report is kept under a name with its date. A file that you "
+                                  "name is replaced" % REPORT_NAME)
     ap.add_argument("--markdown", metavar="FILE",
                     help="Markdown summary (default: the name of --out with .md)")
     ap.add_argument("--junit", metavar="FILE",
@@ -1537,6 +1576,10 @@ def parse(argv):
     args = ap.parse_args(argv)
 
     info = args.provider_info = PROVIDERS[args.provider]
+    args.out_given = args.out is not None
+    # The default name of the summary comes from --out, so with --out both are named by the user.
+    args.markdown_given = args.out_given or args.markdown is not None
+    args.out = args.out if args.out_given else REPORT_NAME
     if args.markdown is None:
         args.markdown = os.path.splitext(args.out)[0] + ".md"
     files = [os.path.abspath(p) for p in (args.out, args.markdown, args.junit) if p]
@@ -1926,6 +1969,7 @@ def make_report(args, planned, results, kept, again, stopped, plan, client, secr
         "schema": SCHEMA, "schema_version": SCHEMA_VERSION,
         "tool": "llm-cachecheck " + cc.__version__, "command": "llm-cachecheck-hosted",
         "date_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "calls_date_utc": args.calls_date,
         "source": "live calls" if live else "saved responses",
         "outcome": outcome, "exit_code": code, "issues": issues, "stopped": stopped,
         "reason": reason, "next_step": step, "repeats": args.repeats, "confirm": args.confirm,
@@ -1939,17 +1983,7 @@ def make_report(args, planned, results, kept, again, stopped, plan, client, secr
                             "cache_write": add("written_tokens"),
                             "output": add("completion_tokens")},
         "plan": plan,
-        "settings": None if not live else {
-            "address": args.base_url if args.keep_ids or not args.custom_url else "custom",
-            "max_tokens": args.max_tokens, "temperature": args.temperature,
-            "extra_body": each_text(args.extra_body, secrets.key), "pause_seconds": args.pause,
-            "anthropic_version": args.anthropic_version if args.provider == "anthropic" else None,
-            "miss_by": args.miss_by, "isolation_field": (
-                args.isolation if args.miss_by == "key" else None),
-            "probe_set": "own file" if args.probes else "built-in",
-            "probe_file_sha256": args.probe_sha,
-            "prompt_tokens_aimed": None if args.probes else (args.prompt_tokens
-                                                             or info.min_tokens)},
+        "settings": live_settings(args, secrets) if live else args.saved_settings,
         "documentation": {"page": info.page, "read": DOCS_READ if info.page else None,
                           "miss": miss_text(args) if live else None, "note": info.note or None},
         "notes": make_notes(args, results, live, planned_known, outcome, seen),
@@ -1959,6 +1993,9 @@ def make_report(args, planned, results, kept, again, stopped, plan, client, secr
 
 def print_summary(report, say):
     s, seen = report["summary"], report["observations"]["answers_that_differ"]
+    if report["source"] != "live calls":
+        say("Calls made: %s. Checked: %s." % (report["calls_date_utc"] or UNKNOWN_DATE,
+                                              report["date_utc"]))
     say("")
     if report["outcome"] == "inconclusive":
         say("NO VERDICT. " + report["reason"])
@@ -2010,6 +2047,8 @@ def run(argv):
     plan = client = stopped = None
     planned_known = True
     outputs = [p for p in (args.out, args.markdown, args.junit) if p]
+    files = [(args.out, args.out_given), (args.markdown, args.markdown_given), (args.junit, True)]
+    args.calls_date = args.saved_settings = None
     if args.from_responses:
         args.base_url, args.probe_sha = None, None
         try:
@@ -2052,15 +2091,23 @@ def run(argv):
             args.confirm = args.confirm is not False and args.miss_by is not None
             for path in outputs:
                 check_out(path)
+            ci_report.check_room(files)
         except (OSError, ValueError) as exc:
             say("NO VERDICT. " + str(exc))
             return 2
         results, kept, again = [], [], []
+        old = old or {}
+        args.calls_date, args.saved_settings = old.get("date_utc"), old.get("settings")
+        ids = {p["folder"]: saved_id(p.get("probe_id"), p["folder"]) for p in old.get("probes", [])}
         for i, (name, (calls, failure, flaws), _) in enumerate(saved, 1):
-            entry = describe_probe(args, i, name, calls, failure, secrets, flaws)
+            probe_id = ids.get(name, name)
+            entry = dict(describe_probe(args, i, probe_id, calls, failure, secrets, flaws),
+                         folder=name)
             results.append(entry)
             kept.append(calls)
-            say("probe %2d/%d (%s): %s" % (i, len(saved), name, line_for(entry)))
+            say("probe %2d/%d (%s%s): %s" % (
+                i, len(saved), name, "" if probe_id == name else
+                ", id " + ci_report.one_line(probe_id), line_for(entry)))
         planned, planned_known = old["probes_planned"] if old else len(saved), bool(old)
         if old and not (old["finished"] and old["stopped"] is None):
             stopped = ("the saved run did not finish" if old["stopped"] is None or args.no_text
@@ -2096,6 +2143,9 @@ def run(argv):
         try:
             for path in outputs:
                 check_out(path)
+            ci_report.check_room(files)
+            args.calls_date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            args.planned_ids = [p.get("id") for p in probes]
             if args.save:
                 os.makedirs(args.save, exist_ok=True)
                 if os.listdir(args.save):
@@ -2116,18 +2166,25 @@ def run(argv):
                          planned_known)
     print_summary(report, say)
     try:
+        moved, replaced = ci_report.make_room(files)
         # The report was cleaned value by value. Its own field names stay as they are.
         write_text(args.out, json.dumps(report, indent=1) + "\n")
         write_text(args.markdown, markdown(report))
         if args.junit:
-            ids = (["probe-%03d" % k for k in range(1, planned + 1)] if args.from_responses
-                   else [p.get("id") for p in probes])
+            ids = [p.get("id") for p in probes or []]
+            if args.from_responses:
+                ids = (old.get("planned_ids", []) + [None] * planned)[:planned]
+                ids = [saved_id(value, "probe-%03d" % k) for k, value in enumerate(ids, 1)]
             write_text(args.junit, ci_report.junit(report, secrets.clean(ids)))
     except OSError as exc:
         say("NO VERDICT. The report could not be written: %s" % exc)
         return 2
     say("outcome: %s (exit %d)" % (report["outcome"], report["exit_code"]))
-    say("Report written to %s and %s." % (", ".join(outputs[:-1]), outputs[-1]))
+    for line in moved:
+        say(line)
+    say("Report written to %s and %s.%s" % (
+        ", ".join(outputs[:-1]), outputs[-1],
+        " An earlier file was replaced: %s." % ", ".join(replaced) if replaced else ""))
     if args.save:
         say("Requests and responses are in %s. They hold the full text." % args.save)
     say("Method: " + cc.CITATION)

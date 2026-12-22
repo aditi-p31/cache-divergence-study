@@ -221,6 +221,8 @@ llama.cpp, see [What was run](LOCAL.md#what-was-run). `gate.sh` was not used in 
 
 The run starts with the [first check](LOCAL.md#the-first-check). If its outcome is "no", the run ends after at most 9
 requests with exit 2. If it is "not clear", the log has one warning line, and the full run goes on and decides.
+If the server stops answering, the run ends early and marks the rest of the probes as not run, see
+[Run it](LOCAL.md#run-it).
 In a script of your own, read the first line of `--preflight`: `First check: yes.`, `First check: not clear.`
 or `First check: no.` The exit code is 0, 0 and 2.
 
@@ -298,7 +300,8 @@ without a new version number. A field is not removed or changed without one.
 
 A probe that differed once is skipped and not passed, because the run gives no verdict on it. The names
 start with the number of the probe, because GitLab keeps only the first of two tests with one name [6]. After it
-comes the `id` of the probe, if it has one. The names are the same in every outcome, also for a probe that was not run.
+comes the `id` of the probe, if it has one. The names are the same in every outcome, also for a probe that was not run,
+and for saved calls that have the ids of the live run. The text of a failure or a skip then also names the folder.
 The suite has the properties `outcome`, `exit_code`, `tool`, `tool_version` and the counts. GitLab does not read
 them. A report without a failure can still be exit 2, so do not use the JUnit file alone as the gate.
 

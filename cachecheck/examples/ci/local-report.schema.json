@@ -17,7 +17,8 @@
   },
   "date_utc": {
    "type": "string",
-   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+   "description": "When the report was written, at the end of the run. Not the start"
   },
   "runtime": {
    "type": "string"
@@ -39,6 +40,7 @@
     "no_verdict_no_cold_path",
     "no_verdict_reuse_not_reported",
     "no_verdict_setup_changed",
+    "no_verdict_stopped_by_user",
     "no_verdict_too_few_valid_probes"
    ]
   },
@@ -60,7 +62,15 @@
    "type": [
     "string",
     "null"
-   ]
+   ],
+   "description": "What to do about a run without a verdict, or after a divergence. null if there is nothing to say"
+  },
+  "stopped": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "Why the run ended before its last probe: the server stopped answering, or the user stopped it. null for a run that was not stopped, and after a first check with the outcome no"
   },
   "confirm": {
    "type": "boolean",
@@ -70,7 +80,12 @@
    "type": "string"
   },
   "model": {
-   "type": "string"
+   "type": "string",
+   "description": "The value of --model. If it was a path, only its last part, the file name"
+  },
+  "model_was_path": {
+   "type": "boolean",
+   "description": "true if the value of --model was a path. The full path is not in the report"
   },
   "server": {
    "type": "object",
@@ -87,6 +102,18 @@
       "null"
      ]
     },
+    "model_reported_not_checked": {
+     "type": "string",
+     "description": "The model name in the first reply. The server reports it. It is not checked, and it can differ from model. Left out if no reply had one, and with the runtime ollama. If it was a path, only its last part, the file name"
+    },
+    "model_reported_was_path": {
+     "const": true,
+     "description": "The server named the model by a path. The full path is not in the report. Left out if the name was no path"
+    },
+    "model_reported_other_path": {
+     "const": true,
+     "description": "The server named the model by a path with the same file name as the path in --model, but it is not the same path. Left out otherwise"
+    },
     "fingerprint_reported_not_checked": {
      "type": "string",
      "description": "The first system_fingerprint in the replies. The server reports it. It is not checked, and it is no product name. Left out if no reply had one"
@@ -99,6 +126,30 @@
    "required": [
     "build_info",
     "model_digest"
+   ]
+  },
+  "client": {
+   "type": "object",
+   "description": "The computer that ran the command. It is not always the computer of the server",
+   "properties": {
+    "os": {
+     "type": "string"
+    },
+    "os_release": {
+     "type": "string"
+    },
+    "machine": {
+     "type": "string"
+    },
+    "python": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "machine",
+    "os",
+    "os_release",
+    "python"
    ]
   },
   "settings": {
@@ -116,7 +167,8 @@
     },
     "hit_tolerance": {
      "type": "integer",
-     "minimum": 0
+     "minimum": 0,
+     "description": "How many tokens the reported reuse of a warm request may fall short of the first turn and its answer"
     },
     "no_think": {
      "type": "boolean"
@@ -277,6 +329,30 @@
       "null"
      ],
      "description": "The message of a failed request, or only its HTTP status with --no-text"
+    },
+    "message_kind": {
+     "enum": [
+      null,
+      "context_length",
+      "timed_out"
+     ],
+     "description": "context_length: the server refused a prompt that is too long, in one of the two texts that the command knows. timed_out: no reply came within timeout. null: another message, or none"
+    },
+    "refused_prompt_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0,
+     "description": "With context_length: the length of the refused prompt, if the server gave it"
+    },
+    "server_context_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0,
+     "description": "With context_length: the context length of the server, if it gave it"
     }
    },
    "required": [
@@ -284,11 +360,14 @@
     "expected_shape",
     "first_prompt_tokens",
     "message",
+    "message_kind",
     "outcome",
     "possible",
     "problem",
     "problems",
+    "refused_prompt_tokens",
     "reuse_reported",
+    "server_context_tokens",
     "tries",
     "tries_not_valid",
     "warm_expected_tokens",
@@ -318,6 +397,11 @@
     "probes_failed": {
      "type": "integer",
      "minimum": 0
+    },
+    "probes_not_run": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Probes that were not started or not finished, because the run ended before"
     },
     "probes_valid": {
      "type": "integer",
@@ -366,13 +450,15 @@
     "probes_differed_first",
     "probes_diverged",
     "probes_failed",
+    "probes_not_run",
     "probes_planned",
     "probes_truncated",
     "probes_valid"
    ]
   },
   "observations": {
-   "type": "object"
+   "type": "object",
+   "description": "What was seen, also in a run without a verdict: probes that repeated, how many of these differed, and the median prompt times. None of it proves that the cache was used"
   },
   "setup_change": {
    "type": [
@@ -413,7 +499,7 @@
      "probe_id"
     ]
    },
-   "description": "Every probe, if the first check stopped the run"
+   "description": "Probes that were not started or not finished: every probe if the first check stopped the run, else those that were left when the run stopped"
   },
   "probes": {
    "type": "array",
@@ -427,6 +513,7 @@
  },
  "required": [
   "base_url",
+  "client",
   "command",
   "confirm",
   "date_utc",
@@ -434,6 +521,7 @@
   "failed_probes",
   "method",
   "model",
+  "model_was_path",
   "next_step",
   "not_run_probes",
   "observations",
@@ -449,6 +537,7 @@
   "server",
   "settings",
   "setup_change",
+  "stopped",
   "summary",
   "tool",
   "verdict"
@@ -603,10 +692,12 @@
      "type": "boolean"
     },
     "telemetry_unknown": {
-     "type": "boolean"
+     "type": "boolean",
+     "description": "true if a reply lacks a token count, or if its count of prompt or answer tokens is 0"
     },
     "inconsistent_comparison": {
-     "type": "boolean"
+     "type": "boolean",
+     "description": "true if the numbers or finish reasons of the requests do not fit together, so that the answers cannot be compared. problems says which"
     },
     "problems": {
      "type": "array",
@@ -629,7 +720,8 @@
     },
     "cache_hit": {
      "type": "array",
-     "items": {}
+     "items": {},
+     "description": "For each of the two warm requests, how many tokens were reused of those that the first turn and its answer have. Text for a reader"
     },
     "recompute_cached_tokens": {
      "type": "array",
@@ -687,7 +779,7 @@
     "object",
     "null"
    ],
-   "description": "null if the probe was not tested again. A failed test has only status, valid and problems",
+   "description": "null if the probe was not tested again. A failed test, and one that was not run because the run stopped, have only status, valid and problems",
    "properties": {
     "status": {
      "enum": [
@@ -695,7 +787,8 @@
       "no_difference",
       "other_answers",
       "not_valid",
-      "failed"
+      "failed",
+      "not_run"
      ]
     },
     "valid": {
@@ -722,7 +815,8 @@
     },
     "cache_hit": {
      "type": "array",
-     "items": {}
+     "items": {},
+     "description": "As in the first test"
     },
     "recompute_cached_tokens": {
      "type": "array",
