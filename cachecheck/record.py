@@ -305,19 +305,21 @@ class Recorder(ThreadingHTTPServer):
             reports = [self._session(number, name, calls, drafts)
                        for number, (name, calls) in enumerate(sessions.items(), 1)]
             # Import refuses every trace up to here, and the whole run is incomplete to the end.
-            for draft, size in drafts:
+            for draft, size, _ in drafts:
                 path = draft.with_suffix(".jsonl")
-                _require(not os.path.lexists(path), "output_exists")    # rename would replace it
-                os.rename(draft, path)
+                _settle(draft, path)
                 os.truncate(path, size)
             self.capture.seek(len(b'{"state":'))
             self.capture.write(COMPLETE)
             self.capture.flush()
         finally:
-            self.capture.close()
-            for draft, _ in drafts:
-                if draft.exists():
-                    draft.unlink()
+            for draft, _, known in drafts:
+                _remove(draft, known)
+            try:
+                self.capture.close()
+            except OSError:     # it tries once more to write the row that did not fit
+                _require(not self.capture_lost, "capture_write_failed")
+                raise
         good = [r for r in reports if r["status"] == "trace_written"]
         counts = Counter(call.reason or "recorded" for call in self.calls)
         result = dict(status="recorded" if good and len(good) == len(reports) else
@@ -357,6 +359,7 @@ class Recorder(ThreadingHTTPServer):
 
     def _draft(self, draft, name, calls, drafts):
         out = _create(draft)
+        known = os.fstat(out.fileno())
         try:
             with out:
                 for position, call in enumerate(calls, 1):
@@ -385,10 +388,9 @@ class Recorder(ThreadingHTTPServer):
             # Import sees one trace, so it cannot find this.
             _require(self.shared.isdisjoint(call.reply_id for call in calls), "reply_in_two_sessions")
         except BaseException:
-            if draft.exists():
-                draft.unlink()
+            _remove(draft, known)
             raise
-        drafts.append((draft, size))
+        drafts.append((draft, size, known))
         return "unverified" if self.history == "transformed" else "append_only"
 
     def _slice(self, where):
@@ -713,6 +715,25 @@ def _is_local(address):
             return True
         except OSError:
             return False
+
+
+def _settle(draft, path):
+    """Give a draft its name, but never in place of a file that has this name already."""
+    try:
+        os.link(draft, path)
+    except FileExistsError:
+        raise replay.InvalidReplay("output_exists") from None
+    except OSError:         # no hard links in this folder
+        _require(not os.path.lexists(path), "output_exists")
+        os.rename(draft, path)
+    else:
+        os.unlink(draft)
+
+
+def _remove(draft, known):
+    """Remove a draft of ours, and not a file that has got its name since."""
+    if os.path.lexists(draft) and os.path.samestat(os.lstat(draft), known):
+        os.unlink(draft)
 
 
 def _create(path):

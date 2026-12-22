@@ -62,8 +62,10 @@ thinking is on by default for a model that can think. The second turn sends
 back only the visible answer, so the reuse check would probably fall short.
 
 `--out` names the report file (default `cachecheck_local_report.json`). An earlier report
-of this command is replaced. Any other file that is not empty is kept, also the one you give
-to `--probes`: the command stops with exit 2 before it sends anything.
+of this command is replaced, once the new one is complete. Any other file that is not empty is
+kept, also the one you give to `--probes`: the command stops with exit 2 before it sends anything.
+If a file appears there during the run, it is kept too. The new report then stays beside it, and
+the command prints its name.
 
 `--timeout` is the number of seconds to wait for one reply (default 300). It
 includes the model load. Raise it for a large model that loads slowly.

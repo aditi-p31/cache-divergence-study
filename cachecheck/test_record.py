@@ -760,6 +760,35 @@ class Safety(Case):
         self.assertEqual((self.out / "trace-1.jsonl").read_text(), "mine")
         self.assertEqual(self.rows()[0]["state"], "incomplete")
 
+    def test_file_that_takes_a_name_at_the_last_moment_is_kept(self):
+        for links in (True, False):
+            with self.subTest(links=links):
+                self.out = self.root / str(links)
+                self.record()
+                for number in (1, 2):
+                    self.send(post(turn(number)))
+                path, real = self.out / "trace-1.jsonl", os.link
+
+                def link(draft, target):
+                    path.write_text("mine")
+                    if links:
+                        real(draft, target)
+                    raise OSError("no hard links here")
+                self.recorder.shutdown()
+                with patch.object(record.os, "link", link), \
+                        self.assertRaisesRegex(replay.InvalidReplay, "^output_exists$"):
+                    self.recorder.finish()
+                self.assertEqual(path.read_text(), "mine")
+                self.assertEqual(sorted(os.listdir(str(self.out))), ["calls.jsonl", "trace-1.jsonl"])
+
+    def test_folder_without_hard_links(self):
+        self.record()
+        for number in (1, 2):
+            self.send(post(turn(number)))
+        with patch.object(record.os, "link", side_effect=OSError("no hard links here")):
+            self.assertEqual(self.finish()["status"], "recorded")
+        self.assertEqual(sorted(os.listdir(str(self.out))), ["calls.jsonl", "trace-1.jsonl"])
+
     def test_files_are_private_and_hold_no_credentials(self):
         self.record()
         for number in (1, 2):
@@ -856,6 +885,28 @@ class Safety(Case):
             self.recorder.finish()
         self.assertEqual(self.rows()[0]["state"], "incomplete")
         self.assertEqual(os.listdir(str(self.out)), ["calls.jsonl"])
+
+    def test_full_disk_at_the_end_too(self):
+        """The row that did not fit is still in the buffer. Closing the file tries to write it again."""
+        self.record()
+        self.send(post(turn(1)))
+        real, full = self.recorder.capture, OSError(28, "No space left on device")
+
+        class Full:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def write(self, data):
+                raise full
+
+            def close(self):
+                real.close()
+                raise full
+        self.recorder.capture = Full()
+        self.send(post(turn(2)))
+        self.recorder.shutdown()
+        with self.assertRaisesRegex(replay.InvalidReplay, "^capture_write_failed$"):
+            self.recorder.finish()
 
     def three_sessions(self):
         self.record()

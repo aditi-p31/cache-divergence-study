@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import types
 import unittest
 from unittest.mock import patch
 
@@ -250,6 +251,37 @@ class LogConvert(unittest.TestCase):
             rows = self.rows()
             rows[2]["sent_body"]["extra_body"].update(change)
             self.refuse(reason, self.save(rows))
+
+    def test_a_file_that_took_the_name_is_not_removed(self):
+        def check(*args):
+            self.log.with_name("mine").write_text("mine")
+            os.replace(str(self.log.with_name("mine")), str(self.out))
+            raise replay.InvalidReplay("unsupported_decoding")
+        with patch.object(log_convert, "_replay_import", check):
+            report, _ = self.cli(2, self.save(self.rows()), "--expected", 3, "--target", 2)
+        self.assertEqual((report["reason"], self.out.read_text()), ("unsupported_decoding", "mine"))
+
+    def test_a_cut_line_costs_only_that_call(self):
+        rows = self.rows()
+        base = types.ModuleType("litellm.integrations.custom_logger")
+        base.CustomLogger = type("CustomLogger", (), {})
+        names = {"litellm": types.ModuleType("litellm"), base.__name__: base,
+                 "litellm.integrations": types.ModuleType("litellm.integrations")}
+        with patch.dict(sys.modules, names), patch.object(sys, "path", [str(LOGS)] + sys.path):
+            import litellm_logger
+            sys.modules.pop("litellm_logger")
+        whole = "".join(json.dumps(row) + "\n" for row in rows)
+        for before, after in (("", ""), (whole, whole), (whole + '{"sent_body": {"mod', whole + '{"sent_body": {"mod\n')):
+            with self.subTest(before=before[-20:]):
+                self.log.write_text(before, encoding="utf-8")
+                litellm_logger.RequestLog(str(self.log)).out.close()
+                self.assertEqual(self.log.read_text(encoding="utf-8"), after)
+        with open(str(self.log), "a", encoding="utf-8") as log:
+            log.write(json.dumps(self.rows("openai-tool")[0]) + "\n")
+        self.assertEqual(self.refuse("invalid_data", self.log, "--session", "openai-plain")["line"], 4)
+        kept = self.log.read_text(encoding="utf-8").splitlines(True)
+        self.log.write_text("".join(kept[:3] + kept[4:]), encoding="utf-8")
+        self.cli(0, self.log, "--session", "openai-plain", "--expected", 3, "--target", 2)
 
     def test_answer_of_another_call_is_refused(self):
         rows = self.rows()

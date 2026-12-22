@@ -27,6 +27,7 @@ import http.client
 import json
 import math
 import os
+import stat
 import statistics
 import sys
 import time
@@ -255,18 +256,25 @@ def reason(problem):
     return problem.split(":")[0]
 
 
+def new_name(path):
+    """A free name beside the report. The new report is written there first."""
+    return "%s.%s.new" % (os.path.realpath(path), os.urandom(4).hex())
+
+
 def check_out(path):
     """Raise OSError if the report cannot be written. Leave no new file."""
-    if os.path.islink(path) and not os.path.exists(path):
-        path = os.path.realpath(path)       # or the link itself would be removed below
     if os.path.dirname(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
-    try:
-        open(path, "x").close()
-    except FileExistsError:
+    if os.path.exists(path):
         open(path, "a").close()
-    else:
-        os.remove(path)
+    if is_screen(path) or is_open_file(path):
+        return
+    new = new_name(path)
+    try:
+        open(new, "x").close()
+    except OSError as exc:      # name the place that the user gave
+        raise OSError(exc.errno, exc.strerror, os.path.dirname(path) or ".") from None
+    os.remove(new)
 
 
 def is_report(path):
@@ -282,6 +290,8 @@ def is_report(path):
 
 def is_screen(path):
     """True for the file that this command prints to, for example with --out /dev/stdout > FILE."""
+    if not os.path.exists(path):
+        return False
     try:
         with open(path, "a") as fh:     # os.stat gives /dev/stdout another device number
             # Python sets sys.stdout to None if number 1 is closed at the start. Then a file that
@@ -299,24 +309,58 @@ def keep_files(out, probes):
     if not os.path.exists(path):
         return
     if probes and os.path.exists(probes) and os.path.samefile(path, probes):
-        raise NotAReport("--out is the same file as --probes: %s. It was not changed." % out)
+        raise NotAReport("--out is the same file as --probes: %s. It was not changed" % out)
     if (os.path.isfile(path) and os.path.getsize(path) and not is_screen(path)
             and not is_report(path)):
         raise NotAReport("%s exists and is not an earlier report of this command. "
-                         "It was not changed." % out)
+                         "It was not changed" % out)
 
 
-def open_out(path, probes):
-    """Open the report file. Look at it again, because a run takes its time."""
-    fh = open(path, "a", encoding="utf-8")      # "w" would empty the file before the look
+def is_open_file(path):
+    """True for a place that cannot be replaced: /dev/null, a named pipe, or /dev/stderr 2> FILE."""
+    return os.path.exists(path) and (not os.path.isfile(path) or os.path.abspath(path).startswith(
+        ("/dev/std", "/dev/fd/")))
+
+
+def write_report(report, path, probes):
+    """Write the report in full beside its place first, so that an earlier one is not lost."""
+    if is_screen(path):         # a second way into the same file would write over the first
+        json.dump(report, sys.stdout, indent=1)
+        sys.stdout.flush()
+        return
+    if is_open_file(path):
+        with open(path, "a", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=1)
+        return
+    target, new = os.path.realpath(path), new_name(path)
+    with open(new, "x", encoding="utf-8") as fh:
+        try:
+            json.dump(report, fh, indent=1)
+            fh.flush()
+        except BaseException:
+            os.remove(new)
+            raise
     try:
-        keep_files(path, probes)
-        if os.path.isfile(path) and not is_screen(path):
-            fh.truncate(0)
-    except BaseException:
-        fh.close()
-        raise
-    return fh
+        keep_files(path, probes)        # look again, because a run takes its time
+        if os.path.exists(target):
+            os.chmod(new, stat.S_IMODE(os.stat(target).st_mode))
+            os.replace(new, target)
+        else:
+            settle(new, target)
+    except OSError as exc:
+        raise NotAReport("%s. The new report is complete, in %s" % (exc, new)) from None
+
+
+def settle(new, target):
+    """Give the file its name, but not in place of a file that has got this name since."""
+    try:
+        os.link(new, target)
+    except FileExistsError:
+        raise NotAReport("%s appeared during the run. It was not changed" % target) from None
+    except OSError:             # no hard links in this folder
+        os.rename(new, target)
+    else:
+        os.remove(new)
 
 
 def judge(planned, results, signal_reported, changed, other_model):
@@ -520,14 +564,13 @@ def run(argv):
               "setup_change": runtime.setup_change,
               "probes": results, "method": cc.CITATION}
     try:
-        with open_out(args.out, args.probes) as fh:
-            json.dump(report, fh, indent=1)
+        write_report(report, args.out, args.probes)
     except NotAReport as exc:
-        print("NO VERDICT. The report could not be written: %s" % exc)
+        print("NO VERDICT. The report could not get its name: %s" % exc)
         return 2
     except OSError as exc:
         print("NO VERDICT. The report could not be written: %s" % exc)
-        print("The file %s is missing or incomplete." % args.out)
+        print("There is no new report. An earlier one was not changed.")
         return 2
 
     print_summary(report, runtime)

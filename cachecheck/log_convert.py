@@ -174,12 +174,15 @@ def _write(trace, args):
         out = open(args.out, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
     except FileExistsError:
         raise replay.InvalidReplay("output_file_exists") from None
+    known = os.fstat(out.fileno())
     try:
         with out:
             out.writelines(replay._encode(row) + b"\n" for row in trace)
         return _replay_import(args.out, args.expected, args.target, args.history)
     except BaseException:
-        os.unlink(args.out)
+        # Another program can have put its own file there while the check ran.
+        if os.path.lexists(args.out) and os.path.samestat(os.lstat(args.out), known):
+            os.unlink(args.out)
         raise
 
 

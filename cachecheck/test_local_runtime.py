@@ -465,8 +465,62 @@ class LocalRuntimeTest(unittest.TestCase):
             code = local_runtime.main(["--base-url", server.url, "--model", TAG,
                                        "--n", "1", "--out", self.out])
         self.assertEqual((code, self.read(self.out)), (2, "mine"))
-        self.assertIn("The report could not be written: " + self.out, text.getvalue())
-        self.assertNotIn("missing or incomplete", text.getvalue())
+        self.assertIn("The report could not get its name: " + self.out, text.getvalue())
+        # The answers of the run are not lost.
+        new = text.getvalue().split("The new report is complete, in ")[1].split("\n")[0]
+        self.assertEqual(len(json.loads(self.read(new))["probes"]), 1)
+
+    def test_file_that_appears_at_the_last_moment_is_kept(self):
+        server, real = self.serve("reuses"), os.link
+
+        def link(new, target):
+            self.write(target, "mine")
+            return real(new, target)
+        with mock.patch.object(local_runtime.os, "link", link):
+            code, text, _ = self.run_tool(server, "--n", "1", "--out", self.out + "2")
+        self.assertEqual((code, self.read(self.out + "2")), (2, "mine"))
+        self.assertIn("appeared during the run", text)
+
+    def test_an_earlier_report_stays_until_the_new_one_is_complete(self):
+        server, real = self.serve("reuses"), json.dump
+        self.run_tool(server)
+        first, others = self.read(self.out), os.listdir(os.path.dirname(self.out))
+
+        def cut(report, fh, **options):
+            fh.write(json.dumps(report)[:5000])
+            fh.flush()
+            raise problem
+        for problem in (OSError(28, "No space left on device"), KeyboardInterrupt()):
+            with self.subTest(problem=problem), mock.patch.object(local_runtime.json, "dump", cut):
+                if isinstance(problem, OSError):
+                    code, text, _ = self.run_tool(server, "--n", "1")
+                    self.assertEqual(code, 2)
+                    self.assertIn("An earlier one was not changed", text)
+                else:
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.run_tool(server, "--n", "1")
+            self.assertEqual(self.read(self.out), first)
+            self.assertEqual(os.listdir(os.path.dirname(self.out)), others)
+        os.chmod(self.out, 0o600)
+        self.assertEqual(self.run_tool(server, "--n", "1")[0], 0)       # and it does not block the next run
+        self.assertEqual(os.stat(self.out).st_mode & 0o777, 0o600)
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), others)
+
+    @unittest.skipUnless(os.path.exists("/bin/sh"), "needs /bin/sh")
+    def test_report_in_the_file_of_the_screen(self):
+        server = self.serve("reuses")
+        for out, end in ((self.out, '> "$0"'), ("/dev/stdout", '> "$0"'), (self.out, '>> "$0"')):
+            with self.subTest(out=out, end=end):
+                if os.path.exists(self.out):
+                    os.remove(self.out)
+                command = ["/bin/sh", "-c", 'exec "$@" ' + end, self.out, sys.executable, "-B",
+                           local_runtime.__file__, "--base-url", server.url, "--model", TAG, "--n", "1", "--out", out]
+                self.assertEqual(subprocess.call(command), 0)
+                text = self.read(self.out)
+                self.assertTrue(text.startswith("ollama 0.0.0-fake"), text[:80])
+                report, end = json.JSONDecoder().raw_decode(text, text.index("{\n"))
+                self.assertEqual((report["verdict"], len(report["probes"])), ("no_difference_detected", 1))
+                self.assertIn("Report written to", text[end:])
 
     def test_path_check_keeps_a_link_to_a_file_that_is_not_there(self):
         target = self.out + ".target"

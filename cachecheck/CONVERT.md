@@ -70,7 +70,9 @@ llm-cachecheck-convert calls.jsonl --session support-1 --expected 2 --target 2 -
 ```
 
 A session needs at least two calls. Check that `calls.jsonl` grows by one row per
-call. LiteLLM hides an error that happens while it logs a call.
+call. LiteLLM hides an error that happens while it logs a call. A full disk can cut the last
+row. The next start of your application begins a new line, so the other rows stay good. The
+command names the line that was cut (`invalid_data`). Delete that line and run it again.
 
 - Give every call of one conversation the same `litellm_session_id`. Without it
   LiteLLM gives each call its own random id, and the command cannot tell which

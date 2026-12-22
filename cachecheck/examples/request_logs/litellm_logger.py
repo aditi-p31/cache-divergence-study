@@ -26,8 +26,14 @@ class RequestLog(CustomLogger):
         super().__init__()
         self.lock, self.calls = threading.Lock(), {}
         # Open it now. LiteLLM hides an error that happens while it logs a call.
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         self.out = open(fd, "a", encoding="utf-8")
+        # A full disk or a kill can cut the last line. Begin a new one, so that only that call is lost.
+        if os.fstat(fd).st_size:
+            os.lseek(fd, -1, os.SEEK_END)
+            if os.read(fd, 1) != b"\n":
+                self.out.write("\n")
+                self.out.flush()
 
     def call(self, kwargs):
         empty = {"sent_body": None, "answer": None, "attempts": 0}
