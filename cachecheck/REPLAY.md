@@ -56,7 +56,9 @@ or truncations. Position checks cannot detect an already edited export.
 
 Retries can warm the cache even if the final answer looks complete. Import
 checks these optional fields directly inside `response` in both history modes.
-Every supplied field must agree with a successful first attempt.
+Live replay now applies the same checks to the returned response body, even
+when the HTTP request succeeded. Every supplied field must agree with a
+successful first attempt.
 
 | Field | Required value when present |
 |---|---|
@@ -100,7 +102,7 @@ while normalizing JSON whitespace and number formatting. The command
 creates owner-only files on POSIX and refuses overwrites.
 If a row fails, exit 2 includes a fixed `reason` and one-based
 `position`, without the request or response. A missing row at the end points
-to the next expected position. The trace limit is 16 MiB. The normal 2 MiB
+to the next expected position. The default trace limit is 16 MiB. The 2 MiB
 response and 8 MiB plan limits also apply.
 
 If a request number would change value when saved, import stops with
@@ -122,14 +124,66 @@ If the original application intentionally summarized or rewrote the history,
 use `--history transformed` on import and retain its `history_status: unverified`
 report. This skips only the check between adjacent requests. It keeps the
 individual requests unchanged and still checks each request's tool linkage.
-Plain `validate` keeps the original plan checks. Add `--history append-only`
-to recheck continuity against a saved baseline. Keep the import report with
-the plan because the plan itself does not store a history verdict.
+For version 1 plans, plain `validate` keeps the original checks. Add
+`--history append-only` to recheck continuity against a saved baseline.
+Keep the import report with the plan because version 1 does not store a
+history verdict.
 
 Historical replies can omit usage or cache readings. If usage or timings
 are supplied, include positive prompt and completion counts in `usage`.
 Any reported fingerprint must remain consistent across the trace. Historical
 readings never stand in for measurements from the new warm and cold runs.
+
+## Replay a long append-only history
+
+An agent may send the same policy, function definitions and conversation
+prefix on every turn. If the repeated data makes the original trace or plan
+too large, try `--compact`. Use the same JSONL export and independent count.
+For the example above, run these commands in a new private directory
+containing `example.jsonl`.
+
+```sh
+llm-cachecheck replay import example.jsonl --expected 2 --target 2 --compact
+llm-cachecheck replay import example.jsonl --expected 2 --target 2 --compact --out compact.json
+llm-cachecheck replay validate compact.json
+```
+
+The first command checks the input without writing a file. The second
+creates a version 2 plan. Use `compact.json` as the plan for every `run`
+and `compare` below. The commands recognize the format automatically.
+Do not combine receipts from different plan files. Each receipt binds to
+its plan's representation, including the target and original baseline.
+
+| Limit | Default import | Compact import |
+|---|---|---|
+| JSONL file | 16 MiB | 256 MiB |
+| One JSONL record, including line ending | Within the file limit | 8 MiB |
+| Saved plan | 8 MiB | 8 MiB |
+| One response | 2 MiB | 2 MiB |
+| Number of requests | 2–128 | 2–128 |
+| History | Append-only or explicitly transformed | Append-only |
+
+Version 2 stores repeated settings once and carries forward messages in
+order. It keeps the exact appended messages from each request separately
+from the archived answer. This preserves the original tool-call IDs, tool
+results, key order and any changes in request settings. It never executes
+tools. The cold run sends the complete request at the target, including
+all earlier messages that were present there.
+
+Before contacting a server, CacheCheck reconstructs and checks the entire
+sequence one request at a time. It checks append-only continuity, each
+request digest, and `expanded_sha256` for the equivalent version 1 import
+including the baseline. The digest uses CacheCheck's compact UTF-8 JSON
+encoding without a trailing newline. Reconstructed requests are limited to
+8 MiB each and 256 MiB combined. The report includes `plan_schema_version`
+of 2 and `history_status` of `append_only` after a successful compact import
+or validation.
+
+Short traces can grow slightly because of the integrity checks. A large
+unique prompt or a long series of distinct tool definitions can still
+exceed the limits. Keep the original trace and avoid truncating it to fit.
+Use the default import with `--history transformed` if the agent rewrote
+prior turns. Both formats contain private data.
 
 ## Prepare a private plan
 
@@ -139,7 +193,7 @@ format reference. Both use invented data. The latter deliberately fixes the
 expected responses, so a real model can easily miss that baseline.
 
 Export **one sequence per plan** from a trusted trace. Keep it in a private
-directory. A plan is a UTF-8 JSON object with these keys.
+directory. A version 1 plan is a UTF-8 JSON object with these keys.
 
 | Key | Value |
 |---|---|
@@ -243,6 +297,62 @@ A positive cache reading can reflect only a shared system prefix. Inspect
 `warm_target_cached_tokens` alongside `target_prompt_tokens` and your server
 logs. The check does not establish which bytes were reused or prove that
 caching caused an output change. Later requests on the cold path may have hits.
+
+## Reproduce the first difference with fewer requests
+
+Suppose the original session has ten requests. It resumes at request 4
+and the first repeatable difference is at request 8. You can try dropping
+requests 9 and 10 before sharing a private reproducer with an authorized
+operator. The warm run still sends requests 1 through 8. The cold run sends
+4 through 8. Request 4 stays the restart point even if the first answers
+that differ came later.
+
+Use the full original plan and all its receipts. Both plan formats work.
+The original must have an append-only history, a baseline matching every
+warm answer and a stable difference before the last request. A difference
+only at the final request yields `no_shorter_prefix`.
+
+```sh
+llm-cachecheck replay trim plan.json w1.json c1.json c2.json w2.json --out shorter
+llm-cachecheck replay validate shorter/plan.json
+```
+
+`trim` runs offline. It creates a new private directory with the candidate
+`plan.json` and a `source.json` record binding it to the original plan and
+receipts. Keep both files unchanged. A `candidate_written` result only means
+the candidate is ready for testing. All retained requests still contain
+their full histories, which may include sensitive data.
+
+Repeat the [fresh server procedure](#run-on-a-controlled-local-server) with
+`shorter/plan.json` and new receipt paths. Keep the same number of repeats
+per arm and the same model, hardware, launch settings and isolation. Confirm
+each fresh process and its actual settings from independent service records.
+For two repeats per arm, name the four new receipts `sw1.json`, `sc1.json`,
+`sc2.json` and `sw2.json`. Then verify offline.
+
+```sh
+llm-cachecheck replay verify-trim plan.json w1.json c1.json c2.json w2.json \
+  --candidate shorter --reruns sw1.json sc1.json sc2.json sw2.json
+```
+
+| Exit | Status | Meaning |
+|---|---|---|
+| 0 | `reproduced` | The retained request and answer digests, prompt, completion and cached-token counts matched the original for each arm. Both comparisons first differed at the same request. |
+| 1 | `not_reproduced` | A fresh cold answer differed from its original counterpart. This includes a difference at the same position with a different answer. Check `first_changed_answer` and `candidate_first_difference`. |
+| 2 | `inconclusive` | A control failed or evidence was incomplete. Check `reason` before retrying. |
+
+Verification rechecks the original comparison and rebuilds the expected
+files. It rejects reused run or response IDs across the two experiments,
+even IDs from the discarded suffix. A changed fingerprint or a fingerprint
+reported by only one run blocks verification. If all runs omit it, the
+report says `fingerprint_status: unavailable`. Add `--require-fingerprint`
+to either command to stop in that case. A consistent reported fingerprint
+alone cannot verify deployment identity.
+
+The answer comparison follows the same rules as `compare`, including how
+it treats generated tool-call IDs. A successful check establishes that
+the recorded difference repeated on this prefix. It cannot identify the
+cause or establish that this is the shortest possible reproducer.
 
 ## Troubleshooting and privacy
 

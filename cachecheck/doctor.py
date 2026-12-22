@@ -28,6 +28,7 @@ _GUIDANCE = {
     "invalid_arguments": "Run llm-cachecheck-doctor --help. Choose --preflight or --expected N for join.",
     "invalid_input": "Check local UTF-8 JSON, file sizes and field types. Keep private inputs unchanged.",
     "invalid_reply": "Use complete, untruncated raw chat replies with a single successful assistant choice.",
+    "unverified_attempt": "Check original HTTP outcomes and retries. Repeat from a fresh server, preserving every attempt.",
     "invalid_request": "Use the original greedy, nonstreaming serial chat request with an explicit token limit.",
     "invalid_engine_event": "Export one completed per-request event per attempt. Include measured counts and the original request digest.",
     "invalid_capture": "Check the capture fields and one-based schedule in DOCTOR.md.",
@@ -66,6 +67,10 @@ def _report(status, code=0, **fields):
 
 def _counter(response, role=None):
     """Distinguish a genuinely absent observation from an invalid or conflicting value."""
+    try:
+        replay._check_trace_attempt(response)
+    except replay.InvalidReplay:
+        raise Hold("unverified_attempt", role) from None
     usage = response.get("usage")
     if type(usage) is not dict:
         raise Hold("missing_usage", role)

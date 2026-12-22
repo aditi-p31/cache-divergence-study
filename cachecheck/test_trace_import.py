@@ -294,13 +294,16 @@ class TraceImport(unittest.TestCase):
                     self.assertEqual((result["reason"], result["position"]), (reason, 2))
             response[key] = success[key]
 
-    def test_live_reply_keeps_existing_transport_contract(self):
+    def test_live_and_archived_replies_require_successful_first_attempt(self):
         row = self.rows[1]
         reply = row["response"]
         reply["usage"]["prompt_tokens_details"] = {"cached_tokens": 0}
         observation = replay._observe(reply, row["request"])
-        reply.update(status_code=503, retry=True, attempts=2)
+        reply.update(status_code=200, retry=False, attempts=1)
         self.assertEqual(replay._observe(reply, row["request"]), observation)
+        reply.update(status_code=503, retry=True, attempts=2)
+        with self.assertRaisesRegex(replay.InvalidReplay, "invalid_http_status"):
+            replay._observe(reply, row["request"])
         self.save(self.rows)
         self.failure("invalid_http_status", 2)
 

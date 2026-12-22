@@ -2,7 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import doctor
 import replay
+import serial_collect
 import serial_trial as trial
 import stability as st
 import study
@@ -182,6 +183,133 @@ class InstalledWorkflow(unittest.TestCase):
         report = self.cli(2, "prepare", self.job, self.folder / "other.json")
         self.assertIn("duplicate_request", report["reasons"])
         self.post.assert_not_called()
+
+    def test_same_chat_with_other_options_cannot_serve_as_a_control(self):
+        self.setup_job("routing")
+        job = json.loads(self.job.read_bytes())
+        source = job["requests"]["a1"]
+        for override in (dict(temperature=0.0), dict(stream=False), dict(n=1), dict(stop=None),
+                         dict(top_p=1.0), dict(seed=42), dict(max_tokens=128),
+                         dict(response_format={"type": "text"})):
+            with self.subTest(override=override):
+                job["requests"]["c1"] = dict(source, **override)
+                self.job.write_bytes(replay._encode(job))
+                dest = self.folder / "other.json"
+                report = self.cli(2, "prepare", self.job, dest, "--answers", self.key)
+                self.assertIn("duplicate_request", report["reasons"])
+                self.assertFalse(dest.exists())
+        self.post.assert_not_called()
+
+    def test_assistant_defaults_cannot_create_a_control(self):
+        self.setup_job("routing")
+        job = json.loads(self.job.read_bytes())
+        first, second = job["requests"].values()
+        start = dict(role="user", content=PRIVATE)
+        reply = dict(role="assistant", content="OK")
+        end = dict(role="user", content="And now?")
+        for left, right in (({}, {"refusal": None}), ({}, {"annotations": []}),
+                            ({}, {"tool_calls": []}), ({}, {"tool_calls": None}),
+                            ({}, {"reasoning": "", "audio": None, "function_call": None}),
+                            ({"reasoning": "thought"}, {"reasoning_content": "thought"})):
+            with self.subTest(left=left, right=right):
+                first["messages"] = [start, dict(reply, **left), end]
+                second["messages"] = [start, dict(reply, **right), end]
+                self.job.write_bytes(replay._encode(job))
+                dest = self.folder / "other.json"
+                self.assertIn("duplicate_request", self.cli(2, "prepare", self.job, dest)["reasons"])
+                self.assertFalse(dest.exists())
+                legacy, _ = serial_collect.prepare(job)
+                self.plan.write_bytes(replay._encode(dict(legacy, schema_version=2, trial_id="d" * 64)))
+                checked = self.cli(2, "validate", self.plan, "--job", self.job)
+                self.assertIn("duplicate_request", checked["reasons"])
+        self.post.assert_not_called()
+
+    def test_tool_ids_are_local_but_result_bindings_matter(self):
+        self.setup_job("routing")
+        job = json.loads(self.job.read_bytes())
+        first, second = job["requests"].values()
+
+        def messages(ids):
+            calls = [dict(type="function", id=key, function=dict(name="lookup", arguments=arg))
+                     for key, arg in zip(ids, ('{"a":1}', '{"a":2}'))]
+            return [dict(role="user", content=PRIVATE), dict(role="assistant", tool_calls=calls),
+                    dict(role="tool", tool_call_id=ids[0], content="x"),
+                    dict(role="tool", tool_call_id=ids[1], content="y")]
+
+        first["messages"] = messages(("a", "b"))
+        other = second["messages"] = messages(("c", "d"))
+        other[1]["content"] = None
+        other[2]["name"] = "lookup"
+        self.job.write_bytes(replay._encode(job))
+        dest = self.folder / "other.json"
+        self.assertIn("duplicate_request", self.cli(2, "prepare", self.job, dest)["reasons"])
+        self.assertFalse(dest.exists())
+        # Exchanging which call got each result must keep the histories distinct.
+        other[2]["tool_call_id"], other[3]["tool_call_id"] = "d", "c"
+        self.job.write_bytes(replay._encode(job))
+        self.plan = dest
+        self.pin = self.cli(0, "prepare", self.job, dest)["plan_sha256"]
+        self.collect("on")
+        self.assertEqual([replay._encode(c[0][1]) for c in self.post.call_args_list],
+                         [replay._encode(first), replay._encode(second)] * 3)
+
+    def test_old_plan_with_distinct_wire_digests_but_identical_chat(self):
+        self.setup_job("routing")
+        job = json.loads(self.job.read_bytes())
+        source = job["requests"]["a1"]
+        copy = dict(source, temperature=0.0,
+                    messages=[dict(reversed(list(source["messages"][0].items())))])
+        self.assertNotEqual(trial.digest(source), trial.digest(copy))
+        job["requests"]["c1"] = copy
+        self.job.write_bytes(replay._encode(job))
+        # The legacy workflow still accepts these two distinct wire bodies.
+        legacy, _ = serial_collect.prepare(job)
+        plan = dict(legacy, schema_version=2, trial_id="d" * 64)
+        self.plan.write_bytes(replay._encode(plan) + b"\n")
+        pin = sha256(self.plan.read_bytes()).hexdigest()
+        self.cli(0, "validate", self.plan, "--plan-sha256", pin)
+        dest = self.folder / "on.jsonl"
+        for args in (("validate", self.plan, "--job", self.job),
+                     ("collect", self.job, self.plan, "on", LOCAL, dest)):
+            report = self.cli(2, *args, "--plan-sha256", pin)
+            self.assertIn("duplicate_request", report["reasons"])
+        self.assertFalse(dest.exists())
+        self.post.assert_not_called()
+
+    def test_distinct_chat_order_and_original_wire_hash_are_preserved(self):
+        self.setup_job("routing")
+        job = json.loads(self.job.read_bytes())
+        first, second = job["requests"].values()
+        messages = first["messages"] + second["messages"]
+        first.update(messages=messages, temperature=0.0)
+        second.update(messages=messages[::-1], stream=False)
+        self.job.write_bytes(replay._encode(job))
+        self.plan = self.folder / "other.json"
+        self.pin = self.cli(0, "prepare", self.job, self.plan)["plan_sha256"]
+        rows = list(st._rows(self.collect("on")))
+        self.assertEqual([r["request_sha256"] for r in rows],
+                         [trial.digest(first), trial.digest(second)] * 3)
+        self.assertEqual([replay._encode(c[0][1]) for c in self.post.call_args_list],
+                         [replay._encode(first), replay._encode(second)] * 3)
+
+    def test_bound_python_plan_is_independent_and_rechecked_before_sending(self):
+        for edit in ("order", "choices", "control", "domains"):
+            with self.subTest(edit=edit):
+                job, _ = serial_collect._example("routing", 3)
+                plan, domains = serial_collect.prepare(job, trial_id="1" * 64)
+                before = trial._plan_digest(plan)
+                if edit == "order":
+                    job["order"].reverse()
+                elif edit == "choices":
+                    job["pairs"][0]["affected"]["labels"].reverse()
+                elif edit == "control":
+                    job["requests"]["c1"] = dict(job["requests"]["a1"], n=1)
+                else:
+                    domains.pop("c1")
+                self.assertEqual(trial._plan_digest(plan), before)
+                with self.assertRaises(st.InvalidInput):
+                    serial_collect.collect(job, plan, domains, "on", None, BytesIO())
+                self.post.assert_not_called()
 
     def test_incomplete_reply_blocks_collection(self):
         self.setup_job()
