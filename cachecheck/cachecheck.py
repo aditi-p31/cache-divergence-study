@@ -67,7 +67,7 @@ import urllib.parse
 import urllib.request
 from contextlib import nullcontext
 
-__version__ = "0.8.0.dev1"
+__version__ = "0.8.0.dev2"
 MANIFEST_VERSION = 2
 
 CITATION = (
@@ -919,7 +919,7 @@ class _ProbeValue(argparse.Action):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in ("doctor", "serial", "study", "replay", "inspect"):
+    if argv and argv[0] in ("doctor", "serial", "study", "replay", "inspect", "concurrency"):
         # Keep the standalone, single-file probe free of import-time dependencies.
         if not __package__:
             sys.stderr.write("Install llm-cachecheck to use these commands. The standalone probe accepts --help.\n")
@@ -943,7 +943,8 @@ def run_cli(argv, parser):
     ap = parser(
         description="Measure how often prompt caching changes greedy answers.",
         epilog=("Installed commands: llm-cachecheck doctor for readiness, serial for ordered trials, "
-                "study for impacts across sites, inspect for Inspect AI logs and replay for saved agent requests. "
+                "study for impacts across sites, inspect for Inspect AI logs, replay for saved agent requests "
+                "and concurrency for scheduler records. "
                 "Try llm-cachecheck serial demo offline.") if __package__ else None)
     ap.add_argument("--base-url", required=True,
                     help="server root, e.g. http://127.0.0.1:8080")

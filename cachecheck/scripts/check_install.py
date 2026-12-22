@@ -77,7 +77,10 @@ def check_trial_files(archive):
                  "controls.py", "serial_trial.py", "replay.py", "serial_collect.py",
                  "DOCTOR.md", "STUDY.md", "doctor.py", "study.py", "test_serial_collect.py",
                  "test_doctor.py", "test_study.py", "test_trace_import.py", "test_long_replay.py",
-                 "test_trim_replay.py",
+                 "test_trim_replay.py", "test_study_coverage.py",
+                 "concurrency.py", "CONCURRENCY.md", "test_concurrency.py",
+                 "examples/concurrency/README.md", "examples/concurrency/capture.py",
+                 "examples/concurrency/scheduler.cpp",
                  "INSPECT.md", "inspect_reader.py", "inspect_export.py", "test_inspect_export.py",
                  "examples/inspect/check_inspect.py",
                  "examples/stability/plan.json", "examples/stability/observations.jsonl",
@@ -95,7 +98,7 @@ def check_trial_files(archive):
 
 
 def check_workflows(run, examples, version):
-    for suffix in ("doctor", "study", "serial", "replay"):
+    for suffix in ("doctor", "study", "serial", "replay", "concurrency"):
         name = "llm-cachecheck-" + suffix
         if run(name, "--version") != version or not run(name, "--help"):
             raise SystemExit(f"Unexpected version or missing help for {name}")
@@ -104,11 +107,31 @@ def check_workflows(run, examples, version):
             raise SystemExit(f"Installed alias for {name} differs from its command")
         if suffix == "doctor" and demo["report"]["cached_tokens"] != [0, 16, 0]:
             raise SystemExit("Missing verified telemetry in doctor demo")
+        if suffix == "concurrency" and demo["report"]["changed_requests"] != 1:
+            raise SystemExit("Missing shared batch comparison")
         if suffix == "study":
             m = demo["report"]["sites"]["left"]["metrics"]
             if [m[x]["disagreements"] for x in ("ranking", "winner", "top_k")] != [3, 0, 3]:
                 raise SystemExit("Installed study demo missed a changed shortlist")
         print("  OK", name, "and installed alias")
+    if "--require-matched-cache-counts" not in run("llm-cachecheck", "study", "compare", "--help"):
+        raise SystemExit("Missing strict cache count comparison")
+    pin = run("python", "-IB", "-c", """
+import hashlib, json, pathlib, sys
+data = json.loads(sys.argv[1])
+for i, launch in enumerate(data["launches"]):
+    pathlib.Path(f"launch-{i}.json").write_text(json.dumps(launch), encoding="utf-8")
+raw = json.dumps(data["plan"]).encode()
+pathlib.Path("schedule.json").write_bytes(raw)
+print(hashlib.sha256(raw).hexdigest())
+""", run("llm-cachecheck", "concurrency", "demo", "--example"))
+    run("llm-cachecheck", "concurrency", "validate", "schedule.json", "--plan-sha256", pin)
+    grouped = json.loads(run("llm-cachecheck-concurrency", "check", "schedule.json",
+                             *[f"launch-{i}.json" for i in range(4)],
+                             "--plan-sha256", pin, "--require-shared-microbatches",
+                             "--require-shared-decode", expected=1))
+    if grouped["changed_requests"] != 1 or grouped["launches"][1]["shared_microbatches"] != 2:
+        raise SystemExit("Unexpected concurrency decision")
     for task in ("prices", "routing", "search"):
         run("llm-cachecheck", "serial", "init", task, "--example", task)
         job = str(Path(task) / "job.json")

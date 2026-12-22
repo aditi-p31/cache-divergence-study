@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- [Concurrency](CONCURRENCY.md) checks recorded serial and shared batches
+  offline. Require observed internal microbatches, joint decoding or both.
+  An optional [CPU example](examples/concurrency/README.md) exercises the
+  difference between overlapping requests and shared model calls.
+- [Study](STUDY.md) can require exact cache counts for each probe and pass
+  with `compare --require-matched-cache-counts`. Existing comparisons keep
+  their previous requirements unless you select this option.
 - Check and import one complete [Inspect AI sample](INSPECT.md) offline.
   The optional reader requires Inspect in the same Python environment.
 - [Compact replay](REPLAY.md) preserves the original message sequence and

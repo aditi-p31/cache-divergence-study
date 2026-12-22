@@ -17,6 +17,8 @@ in a fresh virtual environment.
 
 | Question | How to check |
 |---|---|
+| Can grouping requests change the generated tokens? | [Compare serial and shared batches](CONCURRENCY.md) with `llm-cachecheck concurrency demo`. For real comparisons, provide four instrumented launches with per-request scheduler records. |
+| Did both deployments reuse exactly the same number of tokens? | Add `--require-matched-cache-counts` to [study compare](STUDY.md#check-that-the-inputs-are-comparable) to check each probe and pass before comparing outcomes. |
 | Can I replay one Inspect AI sample after a restart? | [Import the native log](INSPECT.md) with the optional Inspect reader. Check the sample and epoch against an independent request count before saving a plan. |
 | Will a long history fit into a plan? | Use [replay import](REPLAY.md) with `--compact` for append-only histories. It verifies every reconstructed request before any server call. |
 | Which calls do I need to reproduce a difference? | Use `replay trim` to keep all calls through the first difference. [Verify the shorter run](REPLAY.md) with fresh controls and `replay verify-trim`. |
