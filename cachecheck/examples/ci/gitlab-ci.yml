@@ -1,0 +1,19 @@
+# Checks a hosted model with your key, as a job of GitLab CI. Paid calls: 40, and at most 75 if
+# every probe differs. Set ANTHROPIC_API_KEY as a masked and protected CI/CD variable. Put the
+# full commit of the version you want in place of REF, and your model in place of MODEL.
+# This file was not run on GitLab.
+cachecheck:
+  image: python:3.12-slim
+  script:
+    - python3 -m pip install "https://github.com/aditi-p31/cache-divergence-study/archive/REF.zip#subdirectory=cachecheck"
+    - llm-cachecheck-hosted --provider anthropic --model MODEL --n 5 --repeats 3 --max-calls 80 --no-text --out cachecheck.json --junit cachecheck-junit.xml --yes
+  # Exit 1 fails the job. Exit 2 is no verdict: the job then has a warning and the pipeline goes on.
+  allow_failure:
+    exit_codes: 2
+  artifacts:
+    when: always
+    paths:
+      - cachecheck.json
+      - cachecheck.md
+    reports:
+      junit: cachecheck-junit.xml

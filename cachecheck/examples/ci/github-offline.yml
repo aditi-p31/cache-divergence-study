@@ -1,0 +1,24 @@
+# Checks saved calls that are in the repository. Needs no key and sends nothing, so it also works
+# for a pull request from a fork. Make the folder with llm-cachecheck-hosted --save.
+# The saved calls hold the full text of prompts and answers. Commit only text that may be read by
+# everyone who can read the repository. Put the full commit of the version you want in place of
+# REF. This file was not run on GitHub.
+name: CacheCheck offline
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  cachecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - id: cachecheck
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@REF
+        with:
+          mode: offline
+          provider: anthropic
+          responses: tests/cachecheck-calls
+      # A run without a verdict does not fail the step above. This line makes it fail the job.
+      - if: steps.cachecheck.outputs.outcome == 'inconclusive'
+        run: exit 1

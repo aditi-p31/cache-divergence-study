@@ -1,0 +1,422 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Report of llm-cachecheck-local, version 1",
+ "type": "object",
+ "properties": {
+  "schema": {
+   "const": "llm-cachecheck-local-report"
+  },
+  "schema_version": {
+   "const": 1
+  },
+  "tool": {
+   "type": "string"
+  },
+  "command": {
+   "const": "llm-cachecheck-local"
+  },
+  "date_utc": {
+   "type": "string",
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+  },
+  "runtime": {
+   "type": "string"
+  },
+  "outcome": {
+   "enum": [
+    "divergence",
+    "no_difference_detected",
+    "inconclusive"
+   ]
+  },
+  "verdict": {
+   "enum": [
+    "divergence",
+    "no_difference_detected",
+    "no_verdict_every_probe_failed",
+    "no_verdict_reuse_not_reported",
+    "no_verdict_setup_changed",
+    "no_verdict_too_few_valid_probes"
+   ]
+  },
+  "exit_code": {
+   "enum": [
+    0,
+    1,
+    2
+   ]
+  },
+  "base_url": {
+   "type": "string"
+  },
+  "model": {
+   "type": "string"
+  },
+  "server": {
+   "type": "object",
+   "properties": {
+    "build_info": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "model_digest": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "build_info",
+    "model_digest"
+   ]
+  },
+  "settings": {
+   "type": "object"
+  },
+  "probe_set": {
+   "enum": [
+    "own file",
+    "built-in"
+   ]
+  },
+  "probe_file_sha256": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "pattern": "^[0-9a-f]{64}$"
+  },
+  "summary": {
+   "type": "object",
+   "properties": {
+    "probes_planned": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "probes_failed": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "probes_valid": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "probes_diverged": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Probes that count as different. Exit 1 needs at least one"
+    },
+    "probes_truncated": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "inconclusive_reasons": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "hit_check": {
+     "enum": [
+      "on",
+      "not possible"
+     ]
+    }
+   },
+   "required": [
+    "hit_check",
+    "inconclusive_reasons",
+    "probes_diverged",
+    "probes_failed",
+    "probes_planned",
+    "probes_truncated",
+    "probes_valid"
+   ]
+  },
+  "observations": {
+   "type": "object"
+  },
+  "setup_change": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "failed_probes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "probe": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "probe_id": {}
+    },
+    "required": [
+     "probe",
+     "probe_id"
+    ]
+   }
+  },
+  "probes": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/probe"
+   }
+  },
+  "method": {
+   "type": "string"
+  }
+ },
+ "required": [
+  "base_url",
+  "command",
+  "date_utc",
+  "exit_code",
+  "failed_probes",
+  "method",
+  "model",
+  "observations",
+  "outcome",
+  "probe_file_sha256",
+  "probe_set",
+  "probes",
+  "runtime",
+  "schema",
+  "schema_version",
+  "server",
+  "settings",
+  "setup_change",
+  "summary",
+  "tool",
+  "verdict"
+ ],
+ "oneOf": [
+  {
+   "type": "object",
+   "properties": {
+    "outcome": {
+     "const": "no_difference_detected"
+    },
+    "exit_code": {
+     "const": 0
+    }
+   },
+   "required": [
+    "exit_code",
+    "outcome"
+   ]
+  },
+  {
+   "type": "object",
+   "properties": {
+    "outcome": {
+     "const": "divergence"
+    },
+    "exit_code": {
+     "const": 1
+    }
+   },
+   "required": [
+    "exit_code",
+    "outcome"
+   ]
+  },
+  {
+   "type": "object",
+   "properties": {
+    "outcome": {
+     "const": "inconclusive"
+    },
+    "exit_code": {
+     "const": 2
+    }
+   },
+   "required": [
+    "exit_code",
+    "outcome"
+   ]
+  }
+ ],
+ "$defs": {
+  "reply": {
+   "type": "object",
+   "properties": {
+    "finish_reason": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "prompt_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "completion_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "cached_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "content": {
+     "type": "string"
+    },
+    "reasoning": {
+     "type": "string"
+    },
+    "answer_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "answer_chars": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "system_fingerprint": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "prompt_eval_duration_ns": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "load_duration_ns": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    }
+   },
+   "required": [
+    "cached_tokens",
+    "completion_tokens",
+    "finish_reason",
+    "prompt_tokens"
+   ],
+   "anyOf": [
+    {
+     "required": [
+      "content",
+      "reasoning"
+     ]
+    },
+    {
+     "required": [
+      "answer_sha256",
+      "answer_chars"
+     ]
+    }
+   ],
+   "description": "content and reasoning, or their hash and length with --no-text"
+  },
+  "probe": {
+   "type": "object",
+   "properties": {
+    "probe": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "probe_id": {},
+    "valid": {
+     "type": "boolean"
+    },
+    "truncated": {
+     "type": "boolean"
+    },
+    "telemetry_unknown": {
+     "type": "boolean"
+    },
+    "inconsistent_comparison": {
+     "type": "boolean"
+    },
+    "problems": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "paths_differ": {
+     "type": "boolean"
+    },
+    "reasoning_differs": {
+     "type": "boolean"
+    },
+    "first_difference_char": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "cache_hit": {
+     "type": "array",
+     "items": {}
+    },
+    "recompute_cached_tokens": {
+     "type": "array",
+     "items": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0
+     }
+    },
+    "turn1": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/reply"
+     }
+    },
+    "cache_path": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/reply"
+     }
+    },
+    "recompute_path": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/reply"
+     }
+    }
+   },
+   "required": [
+    "cache_hit",
+    "cache_path",
+    "first_difference_char",
+    "inconsistent_comparison",
+    "paths_differ",
+    "probe",
+    "probe_id",
+    "problems",
+    "reasoning_differs",
+    "recompute_cached_tokens",
+    "recompute_path",
+    "telemetry_unknown",
+    "truncated",
+    "turn1",
+    "valid"
+   ]
+  }
+ }
+}

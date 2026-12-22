@@ -32,6 +32,9 @@ provider sent.
 They make two misses and two hits. The default K of the command is the same. For K of 3, add
 `miss-3` and `hit-3` to the list of names. In `save_deepseek.py` and `save_fireworks.py` also change
 `"12"` to `"123"`. The check takes K from the file names.
+If the check says that a difference has no second test, run the script again with the same text file
+and another folder. Then move the folder of the probe into the first one, under the name `confirm`. See
+"Check saved calls" in [HOSTED.md](../../HOSTED.md).
 They limit an answer to 256 tokens. For a model that thinks first, raise that number.
 
 An official SDK works as well. Save the fields you passed and the response as JSON under the same
@@ -42,6 +45,6 @@ service without an isolation field and for Bedrock with a model that is not Clau
 observations and exit 2. A saved request must hold its prompt.
 
 `chance.py` is not a save script. It measures how often the command reports a difference that is only
-chance, against a stand-in inside its own process. See "Chance" in [HOSTED.md](../../HOSTED.md).
+chance, with one test and with the second test, against a stand-in inside its own process. See "Chance" in [HOSTED.md](../../HOSTED.md).
 
 To make the first real run of the command itself, see [FIRST_REAL_RUN.md](FIRST_REAL_RUN.md).

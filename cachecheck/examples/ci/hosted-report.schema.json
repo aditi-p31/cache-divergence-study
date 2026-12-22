@@ -1,0 +1,706 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Report of llm-cachecheck-hosted, version 1",
+ "type": "object",
+ "properties": {
+  "schema": {
+   "const": "llm-cachecheck-hosted-report"
+  },
+  "schema_version": {
+   "const": 1
+  },
+  "tool": {
+   "type": "string"
+  },
+  "command": {
+   "const": "llm-cachecheck-hosted"
+  },
+  "date_utc": {
+   "type": "string",
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+  },
+  "source": {
+   "enum": [
+    "live calls",
+    "saved responses"
+   ]
+  },
+  "outcome": {
+   "enum": [
+    "divergence",
+    "no_difference_detected",
+    "inconclusive"
+   ]
+  },
+  "exit_code": {
+   "enum": [
+    0,
+    1,
+    2
+   ]
+  },
+  "issues": {
+   "type": "array",
+   "items": {
+    "enum": [
+     "run_stopped",
+     "no_miss_control",
+     "request_failed",
+     "serving_identity_changed",
+     "telemetry_unknown",
+     "recompute_cache_reuse",
+     "low_coverage",
+     "difference_not_confirmed"
+    ]
+   }
+  },
+  "stopped": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "reason": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "next_step": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "repeats": {
+   "type": "integer",
+   "minimum": 2,
+   "maximum": 5
+  },
+  "confirm": {
+   "type": "boolean",
+   "description": "true if a probe that differs was tested once more"
+  },
+  "provider": {
+   "type": "string"
+  },
+  "provider_label": {
+   "type": "string"
+  },
+  "model_requested": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "profile_model_stated_by_user": {
+   "type": [
+    "string",
+    "null"
+   ]
+  },
+  "models_reported": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "summary": {
+   "type": "object",
+   "properties": {
+    "probes_planned": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "probes_failed": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "probes_valid": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "probes_diverged": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Probes that count as different. Exit 1 needs at least one"
+    },
+    "probes_truncated": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "inconclusive_reasons": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "probes_needed": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "probes_not_run": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "probes_differed_first": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Valid probes that differed in the first test"
+    },
+    "probes_confirmed": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0,
+     "description": "null with --no-confirm"
+    },
+    "misses_compared": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "misses_agreed": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "hits_compared": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "hits_agreed": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "planned_number_known": {
+     "type": "boolean"
+    },
+    "valid_coverage_percent": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 100
+    }
+   },
+   "required": [
+    "hits_agreed",
+    "hits_compared",
+    "inconclusive_reasons",
+    "misses_agreed",
+    "misses_compared",
+    "planned_number_known",
+    "probes_confirmed",
+    "probes_differed_first",
+    "probes_diverged",
+    "probes_failed",
+    "probes_needed",
+    "probes_not_run",
+    "probes_planned",
+    "probes_truncated",
+    "probes_valid",
+    "valid_coverage_percent"
+   ]
+  },
+  "observations": {
+   "type": "object",
+   "properties": {
+    "answers_that_differ": {
+     "type": "object",
+     "properties": {
+      "miss_and_miss": {
+       "type": "object",
+       "properties": {
+        "pairs": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "different": {
+         "type": "integer",
+         "minimum": 0
+        }
+       },
+       "required": [
+        "different",
+        "pairs"
+       ]
+      },
+      "hit_and_hit": {
+       "type": "object",
+       "properties": {
+        "pairs": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "different": {
+         "type": "integer",
+         "minimum": 0
+        }
+       },
+       "required": [
+        "different",
+        "pairs"
+       ]
+      },
+      "miss_and_hit": {
+       "type": "object",
+       "properties": {
+        "pairs": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "different": {
+         "type": "integer",
+         "minimum": 0
+        }
+       },
+       "required": [
+        "different",
+        "pairs"
+       ]
+      }
+     },
+     "required": [
+      "hit_and_hit",
+      "miss_and_hit",
+      "miss_and_miss"
+     ]
+    }
+   },
+   "required": [
+    "answers_that_differ"
+   ]
+  },
+  "spend": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "properties": {
+    "calls": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "retries": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "calls",
+    "retries"
+   ]
+  },
+  "tokens_reported": {
+   "type": "object",
+   "properties": {
+    "input": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "cache_read": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "cache_write": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "output": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "cache_read",
+    "cache_write",
+    "input",
+    "output"
+   ]
+  },
+  "plan": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "additionalProperties": {
+    "type": "integer",
+    "minimum": 0
+   }
+  },
+  "settings": {
+   "type": [
+    "object",
+    "null"
+   ]
+  },
+  "documentation": {
+   "type": "object"
+  },
+  "notes": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "probes": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/probe"
+   }
+  },
+  "method": {
+   "type": "string"
+  }
+ },
+ "required": [
+  "command",
+  "confirm",
+  "date_utc",
+  "documentation",
+  "exit_code",
+  "issues",
+  "method",
+  "model_requested",
+  "models_reported",
+  "next_step",
+  "notes",
+  "observations",
+  "outcome",
+  "plan",
+  "probes",
+  "profile_model_stated_by_user",
+  "provider",
+  "provider_label",
+  "reason",
+  "repeats",
+  "schema",
+  "schema_version",
+  "settings",
+  "source",
+  "spend",
+  "stopped",
+  "summary",
+  "tokens_reported",
+  "tool"
+ ],
+ "oneOf": [
+  {
+   "type": "object",
+   "properties": {
+    "outcome": {
+     "const": "no_difference_detected"
+    },
+    "exit_code": {
+     "const": 0
+    }
+   },
+   "required": [
+    "exit_code",
+    "outcome"
+   ]
+  },
+  {
+   "type": "object",
+   "properties": {
+    "outcome": {
+     "const": "divergence"
+    },
+    "exit_code": {
+     "const": 1
+    }
+   },
+   "required": [
+    "exit_code",
+    "outcome"
+   ]
+  },
+  {
+   "type": "object",
+   "properties": {
+    "outcome": {
+     "const": "inconclusive"
+    },
+    "exit_code": {
+     "const": 2
+    }
+   },
+   "required": [
+    "exit_code",
+    "outcome"
+   ]
+  }
+ ],
+ "$defs": {
+  "call": {
+   "type": "object",
+   "properties": {
+    "role": {
+     "enum": [
+      "opening",
+      "miss",
+      "write",
+      "hit"
+     ]
+    },
+    "request_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "answer_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "answer_chars": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "seconds": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "prompt_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "cached_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "written_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "completion_tokens": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "finish_reason": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "system_fingerprint": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "model": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "answer_chars",
+    "answer_sha256",
+    "cached_tokens",
+    "completion_tokens",
+    "finish_reason",
+    "model",
+    "prompt_tokens",
+    "request_sha256",
+    "role",
+    "seconds",
+    "system_fingerprint",
+    "written_tokens"
+   ]
+  },
+  "second_test": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "properties": {
+    "status": {
+     "enum": [
+      "confirmed",
+      "no_difference",
+      "other_answers",
+      "not_valid",
+      "failed",
+      "not_run"
+     ]
+    },
+    "valid": {
+     "type": "boolean"
+    },
+    "problems": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "paths_differ": {
+     "type": "boolean"
+    },
+    "misses_agree": {
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
+    "hits_agree": {
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
+    "first_difference_char": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "difference": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "miss": {
+       "type": "string"
+      },
+      "hit": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "hit",
+      "miss"
+     ],
+     "description": "Up to 40 characters of each answer. null with --no-text"
+    },
+    "calls": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/call"
+     }
+    }
+   },
+   "required": [
+    "calls",
+    "problems",
+    "status",
+    "valid"
+   ],
+   "description": "The second test. null if this probe needed none"
+  },
+  "probe": {
+   "type": "object",
+   "properties": {
+    "probe": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "probe_id": {},
+    "result": {
+     "enum": [
+      "same",
+      "different",
+      "inconclusive",
+      "failed"
+     ]
+    },
+    "truncated": {
+     "type": "boolean"
+    },
+    "second_test": {
+     "$ref": "#/$defs/second_test"
+    },
+    "write_same_as_miss": {
+     "type": "boolean"
+    },
+    "valid": {
+     "type": "boolean"
+    },
+    "problems": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "paths_differ": {
+     "type": "boolean"
+    },
+    "misses_agree": {
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
+    "hits_agree": {
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
+    "first_difference_char": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "difference": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "miss": {
+       "type": "string"
+      },
+      "hit": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "hit",
+      "miss"
+     ],
+     "description": "Up to 40 characters of each answer. null with --no-text"
+    },
+    "calls": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/call"
+     }
+    }
+   },
+   "required": [
+    "calls",
+    "difference",
+    "first_difference_char",
+    "hits_agree",
+    "misses_agree",
+    "paths_differ",
+    "probe",
+    "probe_id",
+    "problems",
+    "result",
+    "second_test",
+    "truncated",
+    "valid"
+   ]
+  }
+ }
+}

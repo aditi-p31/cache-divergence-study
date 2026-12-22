@@ -1,0 +1,105 @@
+name: CacheCheck
+description: Check if a model gives another answer when its prompt cache is reused
+# This action uses no other action. It needs python3 (3.8 or newer) on the runner.
+# Put the key of a hosted provider in the env of the step, never in an input:
+#   env:
+#     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+# See CI.md in the folder above.
+
+inputs:
+  mode:
+    description: hosted (paid calls with your key), offline (saved calls, no key) or local (Ollama)
+    required: true
+  provider:
+    description: "hosted and offline: the --provider of llm-cachecheck-hosted"
+    default: ""
+  model:
+    description: "hosted and local: the model. offline: only if the saved calls do not name it"
+    default: ""
+  base-url:
+    description: "hosted: API root, for azure and compatible. local: root of the server"
+    default: ""
+  key-env:
+    description: "hosted: NAME of the variable that holds the key, not the key. Inputs can show in the log"
+    default: ""
+  isolation-field:
+    description: "hosted and offline, provider compatible: request field that separates caches"
+    default: ""
+  probes:
+    description: "hosted and local: file with your own conversations, as JSON Lines"
+    default: ""
+  n:
+    description: "hosted and local: number of probes"
+    default: ""
+  repeats:
+    description: "hosted: misses and hits for each probe, 2 to 5 (3 if empty). Set it to 2 for gemini, compatible without isolation-field and bedrock models other than Claude. They give observations only. offline: only to check the number in the files"
+    default: ""
+  confirm:
+    description: "hosted and offline: true or false. true tests a probe that differs once more"
+    default: ""
+  max-calls:
+    description: "hosted: most calls to send"
+    default: ""
+  max-output-tokens:
+    description: "hosted: most output tokens for the whole run"
+    default: ""
+  responses:
+    description: "offline: folder with the saved calls"
+    default: ""
+  args:
+    description: more options for the command, as in a shell. They are printed. Put no key here
+    default: ""
+  fail-on:
+    description: divergence fails the step on exit 1. never does not fail it on any result
+    default: divergence
+
+outputs:
+  outcome:
+    description: divergence, no_difference_detected or inconclusive
+    value: ${{ steps.check.outputs.outcome }}
+  exit-code:
+    description: 0, 1 or 2, the exit code of the command
+    value: ${{ steps.check.outputs.exit-code }}
+  probes:
+    description: planned probes. Empty if there is no report
+    value: ${{ steps.check.outputs.probes }}
+  valid:
+    description: valid probes. Empty if there is no report
+    value: ${{ steps.check.outputs.valid }}
+  differing:
+    description: probes that count as different. Empty if there is no report
+    value: ${{ steps.check.outputs.differing }}
+  report:
+    description: path of the JSON report. Empty if there is none
+    value: ${{ steps.check.outputs.report }}
+  markdown:
+    description: path of the Markdown report. Empty if there is none
+    value: ${{ steps.check.outputs.markdown }}
+  junit:
+    description: path of the JUnit XML file. Empty if there is none
+    value: ${{ steps.check.outputs.junit }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        CACHECHECK_INPUT_MODE: ${{ inputs.mode }}
+        CACHECHECK_INPUT_PROVIDER: ${{ inputs.provider }}
+        CACHECHECK_INPUT_MODEL: ${{ inputs.model }}
+        CACHECHECK_INPUT_BASE_URL: ${{ inputs.base-url }}
+        CACHECHECK_INPUT_KEY_ENV: ${{ inputs.key-env }}
+        CACHECHECK_INPUT_ISOLATION_FIELD: ${{ inputs.isolation-field }}
+        CACHECHECK_INPUT_PROBES: ${{ inputs.probes }}
+        CACHECHECK_INPUT_N: ${{ inputs.n }}
+        CACHECHECK_INPUT_REPEATS: ${{ inputs.repeats }}
+        CACHECHECK_INPUT_CONFIRM: ${{ inputs.confirm }}
+        CACHECHECK_INPUT_MAX_CALLS: ${{ inputs.max-calls }}
+        CACHECHECK_INPUT_MAX_OUTPUT_TOKENS: ${{ inputs.max-output-tokens }}
+        CACHECHECK_INPUT_RESPONSES: ${{ inputs.responses }}
+        CACHECHECK_INPUT_ARGS: ${{ inputs.args }}
+        CACHECHECK_INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        python="$(command -v python3 || command -v python)"
+        "$python" -B "$GITHUB_ACTION_PATH/run.py"

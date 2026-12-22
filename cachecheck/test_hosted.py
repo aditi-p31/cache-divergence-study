@@ -10,10 +10,12 @@ import contextlib
 import glob
 import html
 import io
+import itertools
 import json
 import os
 import re
 import runpy
+import shutil
 import socket
 import ssl
 import subprocess
@@ -37,7 +39,7 @@ ACCOUNT = "123456789012"
 SHAPES = ("anthropic", "openai-chat", "openai-responses", "azure", "bedrock", "deepseek",
           "gemini", "compatible")
 VERDICTS = tuple(p for p in SHAPES if p != "gemini")
-KINDS = ("same", "differs", "misses-vary", "hits-vary", "no-usage", "never-reads", "always-reads",
+KINDS = ("same", "differs", "differs-once", "misses-vary", "hits-vary", "no-usage", "never-reads", "always-reads",
          "no-read-field", "cut-short")
 
 
@@ -72,6 +74,8 @@ class StandIn(ThreadingHTTPServer):
         self.patch = {}          # fields to override in a normal reply
         self.answer = None
         self.answers = {}        # request number: text, for this request only
+        self.hits = {}           # prompt: hits so far
+        self.once = 2            # hits that differ with the kind differs-once
         self.stall = None        # event that a reply waits for
         self.url = "http://127.0.0.1:%d" % self.server_address[1]
 
@@ -124,7 +128,10 @@ class StandIn(ThreadingHTTPServer):
             read = size - 1
         text = self.answers.get(number) or self.answer or (
             "The total for this list is %d and the check is done." % size)
-        if self.kind == "differs" and read:
+        if read:
+            self.hits[words] = self.hits.get(words, 0) + 1
+        if read and (self.kind == "differs" or (self.kind == "differs-once"
+                                                and self.hits[words] <= self.once)):
             text = text.replace("and the check is done", "but one line needs a second look")
         if (self.kind == "misses-vary" and not read) or (self.kind == "hits-vary" and read):
             text += " Call %d." % number
@@ -646,8 +653,9 @@ class SpendTest(Case):
     def test_dry_run_needs_no_key_and_shows_the_plan(self):
         code = self.command("--provider", "openai-responses", "--model", "m", "--dry-run")
         self.assertEqual(code, 0)
-        for words in ("OPENAI_API_KEY (NOT SET)", "calls: 30 (6 for each probe), at most 40",
-                      "output tokens: at most 40960", "api.openai.com"):
+        for words in ("OPENAI_API_KEY (NOT SET)", "calls: 30 (6 for each probe), at most 65 with "
+                      "second tests and retries", "tested once more, with 5 calls. That is at most "
+                      "25 calls, and none if no probe differs", "output tokens: at most 66560", "api.openai.com"):
             self.assertIn(words, self.text)
 
     def test_the_plan_is_an_upper_bound(self):
@@ -956,6 +964,20 @@ class KeyTest(Case):
                                               "--dry-run", *argv), 2)
                 self.assert_no_key()
 
+    def test_a_key_that_looks_like_a_variable_name_is_not_repeated(self):
+        typed = "AIzaSyMadeUpMadeUpMadeUp"
+        for more in (["--dry-run"], ["--yes"]):
+            with self.subTest(more):
+                self.command("--provider", "anthropic", "--model", "m", "--base-url",
+                             "http://127.0.0.1:9", "--key-env", typed, *more)
+                self.assertNotIn(typed, self.everything())
+                self.assertIn("key: from the environment variable named in --key-env (NOT SET)",
+                              self.text)
+        self.assertIn("The environment variable named in --key-env is not set", self.text)
+        os.environ[typed] = KEY         # the name of a variable that exists is no secret
+        self.command("--provider", "anthropic", "--model", "m", "--key-env", typed, "--dry-run")
+        self.assertIn("environment variable %s (set)" % typed, self.text)
+
     def test_missing_or_broken_key_sends_nothing(self):
         with StandIn("anthropic") as server:
             for value in (None, "", "short", KEY + "\n", "two words in a key"):
@@ -1034,7 +1056,7 @@ class KeyTest(Case):
 
 
 class OfflineTest(Case):
-    KEYS = ("outcome", "exit_code", "issues", "stopped", "summary", "reason", "next_step",
+    KEYS = ("confirm", "outcome", "exit_code", "issues", "stopped", "summary", "reason", "next_step",
             "repeats")
 
     def same_offline(self, shape, folder, *argv):
@@ -1069,12 +1091,13 @@ class OfflineTest(Case):
                 self.assertIn("request_failed", self.report["issues"])
 
     def test_a_difference_before_the_stop_counts_with_enough_probes(self):
-        for stop, code in ((8, 2), (20, 2), (26, 1)):
+        for stop, code, low in ((8, 2, True), (20, 2, True), (26, 1, False)):
             with self.subTest(stop), StandIn("anthropic", "differs") as server:
                 folder = os.path.join(self.dir, "calls-%d" % stop)
                 server.scripted[stop] = error("anthropic", 401, "authentication_error", "No")
-                self.assertEqual(self.live(server, "--n", 5, "--save", folder), code)
-                if code == 2:
+                self.assertEqual(self.live(server, "--n", 5, "--no-confirm", "--save", folder),
+                                 code)
+                if low:
                     self.assertIn("The run stopped early. Only ", self.report["reason"])
                     self.assertIn("this is not a finding", self.report["reason"])
                 self.same_offline("anthropic", folder)
@@ -1147,7 +1170,7 @@ class OfflineTest(Case):
                                                         modelId="anthropic.claude-other")))
             self.assertEqual(self.offline("bedrock", folder), 2)
             self.assertIn("do not all name the same model", self.text)
-            for path in files:
+            for path in glob.glob(os.path.join(folder, "**", "*.request.json"), recursive=True):
                 body = self.read(path)
                 del body["modelId"]
                 hosted.write_text(path, json.dumps(body))
@@ -1191,24 +1214,37 @@ class OfflineTest(Case):
         env.update(AZURE_OPENAI_ENDPOINT="https://stand-in.openai.azure.com",
                    AWS_REGION="us-east-1")
         real = hosted.urllib.request.Request
-        for shape in SHAPES:
-            with self.subTest(shape), StandIn(shape) as server:
-                hosts, folder = [], os.path.join(self.dir, "saved-" + shape)
+        for shape, kind in [(s, "same") for s in SHAPES] + [(s, "differs") for s in VERDICTS]:
+            with self.subTest((shape, kind)), StandIn(shape, kind) as server:
+                hosts, folder = [], os.path.join(self.dir, "saved-%s-%s" % (shape, kind))
 
                 def request(url, *args, **kwargs):
                     hosts.append(url)
                     return real(server.url + Handler.PATHS[shape], *args, **kwargs)
 
                 script = os.path.join(HERE, "examples", "hosted", "save_%s.py" % names[shape])
-                with mock.patch.dict(os.environ, env), \
-                        mock.patch.object(sys, "argv", [script, model_for(shape), prompt,
-                                                           folder]), \
-                        mock.patch("urllib.request.Request", request), \
-                        mock.patch("time.sleep"), contextlib.redirect_stdout(io.StringIO()):
-                    runpy.run_path(script)
+
+                def save(place):
+                    with mock.patch.dict(os.environ, env), \
+                            mock.patch.object(sys, "argv", [script, model_for(shape), prompt,
+                                                            place]), \
+                            mock.patch("urllib.request.Request", request), \
+                            mock.patch("time.sleep"), contextlib.redirect_stdout(io.StringIO()):
+                        runpy.run_path(script)
+
+                save(folder)
                 path = Handler.PATHS[shape].replace("stand-in", CLAUDE.replace(":", "%3A"))
                 self.assertTrue(all(h.startswith("https://") and h.endswith(path)
                                     for h in hosts), hosts)
+                if kind == "differs":       # the second test as HOSTED.md says how to make it
+                    self.assertEqual(self.offline(shape, folder), 2)
+                    self.assertIn("In the second test: 1 not run.", self.text)
+                    save(folder + "-again")
+                    os.rename(os.path.join(folder + "-again", "first"),
+                              os.path.join(folder, "first", "confirm"))
+                    self.assertEqual(self.offline(shape, folder), 1, self.text)
+                    self.assertIn("second test: CONFIRMED", self.text)
+                    continue
                 self.assertEqual(self.offline(shape, folder), 2 if shape == "gemini" else 0,
                                  self.text)
                 self.assertIn("probe  1/1 (first)", self.text)
@@ -1343,6 +1379,59 @@ class OfflineTest(Case):
         self.assertNotEqual(hosted.same_request(marked, None), hosted.same_request(other, None))
 
 
+class SavedFolderTest(Case):
+    """Two rules of the command line that also hold for a saved folder."""
+
+    def test_the_isolation_field_of_a_run_file(self):
+        for shape in ("compatible", "anthropic"):
+            with StandIn(shape) as server:
+                folder = os.path.join(self.dir, shape)
+                self.assertEqual(self.live(server, "--n", 1, "--save", folder), 0)
+            path = os.path.join(folder, hosted.RUN_FILE)
+            run = self.read(path)
+            # The hits get another prompt. A field that hides this must not be taken.
+            for name in glob.glob(os.path.join(folder, "*", "hit-*.request.json")):
+                hosted.write_text(name, json.dumps(dict(self.read(name), messages=[
+                    {"role": "user", "content": "another prompt"}])))
+            for miss_by in ("key", "off"):
+                for field in ("messages", "input", "model", "no such field"):
+                    with self.subTest((shape, miss_by, field)):
+                        hosted.write_text(path, json.dumps(dict(run, isolation_field=field,
+                                                                miss_by=miss_by)))
+                        code = self.command("--provider", shape, "--from-responses", folder,
+                                            "--out", self.out)
+                        self.assertEqual(code, 2, self.text)
+                        self.assertIn("cannot be used" if miss_by == "key" else
+                                      "the request changed between the calls" if
+                                      shape == "anthropic" else "no way to get a second miss",
+                                      self.text)
+        hosted.write_text(path, json.dumps(dict(run, provider="compatible", miss_by="key",
+                                                isolation_field=FIREWORKS)))
+        self.assertEqual(self.command("--provider", "compatible", "--isolation-field", "other",
+                                      "--from-responses", folder, "--out", self.out), 2)
+        self.assertIn("not the one of --isolation-field", self.text)
+
+    def test_more_than_five_misses_or_hits(self):
+        with StandIn("anthropic", "differs") as server:
+            folder = os.path.join(self.dir, "calls")
+            self.assertEqual(self.live(server, "--n", 1, "--repeats", 5, "--no-confirm", "--save",
+                                       folder), 1)
+        os.remove(os.path.join(folder, hosted.RUN_FILE))
+        self.assertEqual(self.offline("anthropic", folder, "--no-confirm"), 1)
+        for role in ("miss", "hit"):
+            for number in (6, 12):
+                for kind in ("request", "response"):
+                    name = os.path.join(folder, "probe-001", "%s-%%d.%s.json" % (role, kind))
+                    shutil.copy(name % 5, name % number)
+                with self.subTest((role, number)):
+                    self.assertEqual(self.offline("anthropic", folder, "--no-confirm"), 2)
+                    self.assertIn("holds %s-%d. At most 5 misses and 5 hits" % (role, number),
+                                  self.text)
+                for kind in ("request", "response"):
+                    os.remove(os.path.join(folder, "probe-001", "%s-%d.%s.json" % (
+                        role, number, kind)))
+
+
 class ChanceTest(Case):
     """A model that does not repeat itself must not look like a finding."""
 
@@ -1362,7 +1451,7 @@ class ChanceTest(Case):
             self.assertEqual(self.report["outcome"], "inconclusive")
             seen = self.report["summary"]
             self.assertEqual([seen[k] for k in (
-                "probes_valid", "probes_needed", "probes_diverged", "misses_compared",
+                "probes_valid", "probes_needed", "probes_differed_first", "misses_compared",
                 "misses_agreed", "hits_compared", "hits_agreed")], [2, 4, 1, 5, 3, 5, 3])
             for words in ("The model did not repeat itself often enough on this run for a "
                           "difference to be told from chance. Only 2 of 5 probes were valid, and "
@@ -1445,7 +1534,8 @@ class ChanceTest(Case):
                      "that agree can be chance. %s" % (k, k, again))
             folder = os.path.join(self.dir, str(k))
             with self.subTest(k), StandIn("openai-chat", "differs") as server:
-                self.assertEqual(self.live(server, "--repeats", k, "--save", folder), 1)
+                self.assertEqual(self.live(server, "--repeats", k, "--no-confirm", "--save",
+                                           folder), 1)
                 for _ in range(2):
                     self.assertIn(words, self.text)
                     self.assertIn(words, self.markdown())
@@ -1479,7 +1569,7 @@ class ChanceTest(Case):
                                     ([differ, vary, vary, same, same], 2, False)):
             with self.subTest((code, there)), StandIn("anthropic") as server:
                 server.answers = self.answers(*probes)
-                self.assertEqual(self.live(server, "--n", 5), code)
+                self.assertEqual(self.live(server, "--n", 5, "--no-confirm"), code)
                 self.assertEqual(words in self.text, there)
                 self.assertEqual(words in self.markdown(), there)
                 if there:
@@ -1492,36 +1582,60 @@ class ChanceTest(Case):
     def test_seeded_chance_and_a_true_difference(self):
         """A small version of the tables in HOSTED.md."""
         shares = self.script()["shares"]
-        for rate, n, repeats, before, after in ((0.5, 5, 2, 0.43, 0.02), (0.1, 5, 2, 0.06, 0.03),
-                                                (0.5, 5, 3, 0.13, 0.0), (0.1, 10, 3, 0.03, 0.0)):
+        for rate, n, repeats, single, twice in ((0.5, 5, 2, 0.02, 0.0), (0.1, 5, 2, 0.03, 0.0),
+                                                (0.5, 5, 3, 0.0, 0.0), (0.1, 10, 3, 0.0, 0.0)):
             with self.subTest((rate, n, repeats)):
-                new, old = shares("2026", 100, rate, 0.0, n, repeats)
-                self.assertEqual((old[1], new[1]), (before, after))
-                self.assertAlmostEqual(sum(new), 1)
+                two, one = shares("2026", 100, rate, 0.0, n, repeats)
+                self.assertEqual((one[1], two[1]), (single, twice))
+                self.assertAlmostEqual(sum(two), 1)
+                self.assertAlmostEqual(sum(one), 1)
         for share, found in ((1.0, 1.0), (0.5, 1.0), (0.1, 0.67)):
             with self.subTest(share):
-                self.assertEqual(shares("2026", 100, 0.0, share, 10, 3)[0][1], found)
+                two, one = shares("2026", 100, 0.0, share, 10, 3)
+                self.assertEqual((two[1], one[1]), (found, found))
 
     def test_steady_prompts_do_not_hide_a_few_that_vary(self):
         """The worst case: enough probes stay valid, so the coverage rule does not help."""
         script = self.script()
         for repeats, found in ((2, 0.25), (3, 0.08), (5, 0.0)):
             with self.subTest(repeats):
-                new, _ = script["shares"]("2026", 100, 0.5, 0.0, 10, repeats, 2)
-                self.assertEqual((new[1], new[2]), (found, 0))
-                self.assertAlmostEqual(
-                    script["exact_false_alarm"]([0.5] * 2 + [0] * 8, repeats),
-                    1 - (1 - 2 * 0.25 ** repeats) ** 2)
+                two, one = script["shares"]("2026", 100, 0.5, 0.0, 10, repeats, 2)
+                self.assertEqual((one[1], one[2]), (found, 0))
+                self.assertLessEqual(two[1], 0.02)
+                self.assertAlmostEqual(two[1] + two[2], one[1])
+                for confirm, power in ((False, repeats), (True, 2 * repeats)):
+                    self.assertAlmostEqual(
+                        script["exact_false_alarm"]([0.5] * 2 + [0] * 8, repeats, confirm),
+                        1 - (1 - 2 * 0.25 ** power) ** 2)
+
+    def test_the_formula_for_a_second_test_against_every_outcome(self):
+        """All answers of a small run, counted one by one."""
+        exact, rates, k = self.script()["exact_false_alarm"], (0.5, 0.2), 2
+        kinds = []
+        for rate in rates:
+            shares = {"same": 0.0, "bad": 0.0, "found": 0.0, "lost": 0.0}
+            for bits in itertools.product((0, 1), repeat=4 * k):
+                chance = 1.0
+                for bit in bits:
+                    chance *= rate if bit else 1 - rate
+                a, b, c, d = (set(bits[i * k:i * k + k]) for i in range(4))
+                shares["bad" if len(a) > 1 or len(b) > 1 else "same" if a == b else
+                       "found" if (a, b) == (c, d) else "lost"] += chance
+            kinds.append(shares)
+        # Two probes need two valid ones. At least one difference has to come back.
+        valid = [sum(v for key, v in s.items() if key != "bad") for s in kinds]
+        none = [s["same"] + s["lost"] for s in kinds]
+        self.assertAlmostEqual(exact(rates, k, True), valid[0] * valid[1] - none[0] * none[1])
 
     def test_a_chance_run_with_low_coverage_never_exits_1(self):
         one_run, low = self.script()["one_run"], 0
         for i in range(60):
-            code, old = one_run(self.dir, "low/%d" % i, 0.3, 0.0, 5, 2)
+            code, single = one_run(self.dir, "low/%d" % i, 0.3, 0.0, 5, 2)
             report = self.read(self.out)
             if "low_coverage" in report["issues"]:
-                self.assertEqual(code, 2)
-                low += old == 1
-        self.assertGreater(low, 5)      # the old order gave exit 1 here
+                self.assertEqual((code, single), (2, 2))
+                low += report["summary"]["probes_differed_first"] > 0
+        self.assertGreater(low, 5)      # a rule without coverage would give exit 1 here
 
     def test_exact_formula_and_the_script_as_a_command(self):
         script = self.script()
@@ -1533,6 +1647,7 @@ class ChanceTest(Case):
             script["main"](["--runs", "2", "--n", "1", "--repeats", "2", "--rates", "0.5"])
         self.assertIn("| 0.5 | 1 | 2 |", out.getvalue())
         self.assertIn("12.50%", out.getvalue())
+        self.assertIn("0.781%", out.getvalue())
 
     def test_the_guide_holds_the_output_of_the_script(self):
         """Exact numbers are computed again. The measured ones need the full run."""
@@ -1540,22 +1655,317 @@ class ChanceTest(Case):
             guide = fh.read()
         script = self.script()
         exact = script["exact_false_alarm"]
-        rows = re.findall(r"^\| (0\.\d+) \| (\d+) \| (\d) \|.* (\d+\.\d\d)% \|$", guide, re.M)
+
+        def shown(rates, repeats):
+            return ("%.2f" % (100 * exact(rates, repeats)),
+                    "%.3f" % (100 * exact(rates, repeats, True)))
+
+        cells = r".* (\d+\.\d\d)% \| \d+\.\d% \| \d+\.\d% \| (\d+\.\d{3})% \|$"
+        rows = re.findall(r"^\| (0\.\d+) \| (\d+) \| (\d) \|" + cells, guide, re.M)
         self.assertEqual(len(rows), 24)
-        for rate, n, repeats, shown in rows:
-            self.assertEqual("%.2f" % (100 * exact([float(rate)] * int(n), int(repeats))), shown)
-        rows = re.findall(r"^\| (\d) of (\d+) \| (0\.\d) \| \d+ \| (\d) \|.* (\d+\.\d\d)% \|$",
-                          guide, re.M)
+        for rate, n, repeats, one, two in rows:
+            self.assertEqual(shown([float(rate)] * int(n), int(repeats)), (one, two))
+        rows = re.findall(r"^\| (\d) of (\d+) \| (0\.\d) \| \d+ \| (\d) \|" + cells, guide, re.M)
         self.assertEqual(len(rows), 36)
-        for varying, n, rate, repeats, shown in rows:
+        for varying, n, rate, repeats, one, two in rows:
             rates = [float(rate)] * int(varying) + [0] * (int(n) - int(varying))
-            self.assertEqual("%.2f" % (100 * exact(rates, int(repeats))), shown)
-        rows = re.findall(r"^\| (\d+) \| (\d) \| (\d+\.\d\d)% \| (\d) \| (0\.\d) \|$", guide, re.M)
+            self.assertEqual(shown(rates, int(repeats)), (one, two))
+        half = r" (\d+\.\d{3})% \| (\d) \| (0\.\d) \| (\d+\.\d{3})% \|"
+        rows = re.findall(r"^\| (\d+) \| (\d) \|" + half + half + "$", guide, re.M)
         self.assertEqual(len(rows), 8)
-        for n, repeats, shown, varying, rate in rows:
-            top = script["largest_false_alarm"](int(n), int(repeats))
-            self.assertEqual(("%.2f" % (100 * top[0]), str(top[1]), str(top[2])),
-                             (shown, varying, rate))
+        for row in rows:
+            for confirm, part in ((False, row[2:6]), (True, row[6:])):
+                top = script["largest_false_alarm"](int(row[0]), int(row[1]), confirm)
+                self.assertEqual(("%.3f" % (100 * top[0]), str(top[1]), str(top[2])), part[:3])
+                self.assertEqual(part[3], part[0])      # own rates gave no larger share
+        self.assertEqual("%.3f" % (100 * script["search_own_rates"]("2026", 5, 2, True, 2)),
+                         "1.556")
+        rows = re.findall(r"^\| (\d+) \| ([\d.]+)% \| ([\d.]+)% \| ([\d.]+)% \| ([\d.]+)% \|$",
+                          guide, re.M)
+        self.assertEqual([int(row[0]) for row in rows], list(script["OWN"]))
+        for n, *shares in rows:
+            for repeats, share in enumerate(shares, 2):
+                top = script["largest_for_many"](int(n), repeats)
+                self.assertEqual("%.3f" % (100 * top), share)
+                if int(n) <= 10:        # the same as the other formula
+                    other = script["largest_false_alarm"](int(n), repeats, True)
+                    self.assertAlmostEqual(top, other[0])
+                # The bound of the last line of the table.
+                self.assertLess(float(share), 100 * int(n) * 2 * 0.25 ** (2 * repeats) + 0.001)
+
+    def test_the_gate_in_the_guide_is_the_cheapest_that_the_rule_allows(self):
+        with open(os.path.join(HERE, "HOSTED.md"), encoding="utf-8") as fh:
+            guide = fh.read()
+        script = self.script()
+        table = script["gate_table"]((5, 10), (2, 3, 5))
+        for n, repeats, confirm, calls, most, tokens, top in table:
+            self.assertIn("| %d | %d | %s | %d | %d | %d | %.3f%% | %s |" % (
+                n, repeats, "yes" if confirm else "no", calls, most, tokens, 100 * top,
+                "yes" if top <= 0.01 else "no"), guide)
+        best = next(row for row in table if row[-1] <= 0.01)
+        self.assertEqual(best[:5], (5, 3, True, 40, 75))
+        self.assertLessEqual(script["largest_false_alarm"](5, 2, True)[0], 0.02)
+        for name in ("HOSTED.md", "CI.md", "examples/hosted/FIRST_REAL_RUN.md"):
+            with open(os.path.join(HERE, name), encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIn("--n 5 --repeats 3", text, name)
+            self.assertNotIn("--n 10 --repeats 5", text, name)
+
+
+class ConfirmTest(Case):
+    """The second test of a probe that differed."""
+
+    def test_a_difference_that_comes_back(self):
+        for shape in VERDICTS:
+            for miss_by in ("off", "key") if hosted.PROVIDERS[shape].can_choose else (None,):
+                with self.subTest((shape, miss_by)), StandIn(shape, "differs") as server:
+                    folder = os.path.join(self.dir, "%s-%s" % (shape, miss_by))
+                    more = ["--miss-by", miss_by] if miss_by else []
+                    self.assertEqual(self.live(server, "--save", folder, *more), 1, self.text)
+                    plan, s = self.report["plan"], self.report["summary"]
+                    self.assertEqual(len(server.requests),
+                                     plan["calls"] + plan["second_test_calls_at_most"])
+                    self.assertEqual(self.report["spend"]["calls"], len(server.requests))
+                    self.assertEqual((s["probes_differed_first"], s["probes_confirmed"],
+                                      s["probes_diverged"]), (2, 2, 2))
+                    for entry in self.report["probes"]:
+                        again = entry["second_test"]
+                        self.assertEqual(again["status"], "confirmed")
+                        for role in ("miss", "hit"):
+                            first, second = ([c["answer_sha256"] for c in e["calls"]
+                                              if c["role"] == role] for e in (entry, again))
+                            self.assertEqual(first, second)
+                            self.assertEqual(len(second), 2)
+                        self.assertEqual({c["cached_tokens"] for c in again["calls"]
+                                          if c["role"] == "miss"}, {0})
+                    self.assertIn("second test: CONFIRMED, the same two answers again", self.text)
+                    self.assertIn("Second test: 2 of 2 probes that differed gave the same two "
+                                  "answers again", self.text)
+                    self.assertIn("This can still be chance", self.markdown())
+                    self.assertIn("| register-1 | confirmed | 0, 0 |", self.markdown())
+                    if miss_by == "key" or shape in ("deepseek", "compatible"):
+                        field = FIREWORKS if shape == "compatible" else (
+                            hosted.PROVIDERS[shape].isolation)
+                        keys = [b[field] for _, _, b in server.requests]
+                        self.assertEqual(len(set(keys)), 2 * 3 + 2 * 2)     # all caches are new
+                    before = self.report
+                    self.assertEqual(self.offline(shape, folder), 1, self.text)
+                    for key in OfflineTest.KEYS:
+                        self.assertEqual(self.report[key], before[key])
+
+    def test_a_difference_that_does_not_come_back(self):
+        with StandIn("anthropic", "differs-once") as server:
+            folder = os.path.join(self.dir, "calls")
+            self.assertEqual(self.live(server, "--save", folder), 2, self.text)
+            for _ in range(2):
+                self.assertEqual(self.report["outcome"], "inconclusive")
+                self.assertEqual(self.report["issues"], ["difference_not_confirmed"])
+                words = ("A difference was seen once and did not come back. 2 of 2 valid probes "
+                         "differed in the first test. In the second test: 2 without a difference. "
+                         "This is no finding and no pass.")
+                self.assertEqual(self.report["reason"], words)
+                self.assertIn("NO VERDICT. " + words, self.text)
+                self.assertIn(words, self.markdown())
+                self.assertIn("second test: not confirmed, the hits gave the same answer as the "
+                              "misses", self.text)
+                self.assertIn("a higher --repeats", self.report["next_step"])
+                s = self.report["summary"]
+                self.assertEqual((s["probes_differed_first"], s["probes_confirmed"],
+                                  s["probes_diverged"]), (2, 0, 0))
+                for entry in self.report["probes"]:
+                    self.assertEqual(entry["result"], "different")
+                    self.assertEqual(entry["second_test"]["status"], "no_difference")
+                    self.assertEqual(len(entry["second_test"]["calls"]), 5)
+                self.assertEqual(self.offline("anthropic", folder), 2)
+        with StandIn("anthropic", "differs-once") as server:
+            self.assertEqual(self.live(server, "--no-confirm"), 1)
+            self.assertEqual(len(server.requests), 12)
+            self.assertIn("second test: off", self.text)
+            self.assertIsNone(self.report["probes"][0]["second_test"])
+            self.assertIsNone(self.report["summary"]["probes_confirmed"])
+
+    def test_every_way_a_second_test_can_fail(self):
+        # opening, miss, write, hit, miss, hit. Then miss, write, hit, miss, hit.
+        base = {2: "no", 4: "yes", 5: "no", 6: "yes"}
+        for name, answers, status, words in (
+                ("back", ["no", "yes", "no", "yes"], "confirmed", None),
+                ("same", ["no"] * 4, "no_difference", "did not come back"),
+                ("turned", ["yes", "no", "yes", "no"], "other_answers", "was not confirmed"),
+                ("hit", ["no", "maybe", "no", "maybe"], "other_answers", "was not confirmed"),
+                ("miss", ["maybe", "yes", "maybe", "yes"], "other_answers", "was not confirmed"),
+                ("vary", ["no", "yes", "yes", "yes"], "not_valid", "was not confirmed")):
+            with self.subTest(name), StandIn("anthropic") as server:
+                folder = os.path.join(self.dir, name)
+                server.answers = dict(base)
+                server.answers.update(zip((7, 9, 10, 11), answers))
+                code = 1 if status == "confirmed" else 2
+                self.assertEqual(self.live(server, "--n", 1, "--save", folder), code, self.text)
+                for _ in range(2):
+                    self.assertEqual(self.report["probes"][0]["second_test"]["status"], status)
+                    if words:
+                        self.assertIn("A difference was seen once and " + words,
+                                      self.report["reason"])
+                    self.assertEqual(self.offline("anthropic", folder), code)
+
+    def test_a_failed_call_and_a_stop_in_the_second_test(self):
+        for name, reply, status, stopped in (
+                ("broken", (200, {}, b"not json"), "failed", False),
+                ("refused", error("anthropic", 401, "authentication_error", "No"), "failed", True)):
+            with self.subTest(name), StandIn("anthropic", "differs") as server:
+                folder = os.path.join(self.dir, name)
+                server.scripted[14] = reply     # the second call of the first second test
+                self.assertEqual(self.live(server, "--save", folder), 2 if stopped else 1)
+                for _ in range(2):
+                    found = [e["second_test"]["status"] for e in self.report["probes"]]
+                    self.assertEqual(found, [status, "not_run" if stopped else "confirmed"])
+                    self.assertIn("request_failed", self.report["issues"])
+                    if stopped:
+                        self.assertIn("The run stopped early. A difference was seen once and was "
+                                      "not confirmed. 2 of 2 valid probes differed in the first "
+                                      "test. In the second test: 1 with a failed call, 1 not run.",
+                                      self.report["reason"])
+                        self.assertIn("Remove the cause and run it again", self.report["next_step"])
+                    else:
+                        self.assertIn("1 of the probes that differed was not confirmed and is not "
+                                      "counted", self.text)
+                        self.assertEqual(self.report["summary"]["probes_diverged"], 1)
+                    self.offline("anthropic", folder)
+
+    def test_a_model_that_changes_in_the_second_test(self):
+        with StandIn("openai-chat", "differs") as server:
+            changed = json.dumps(server.openai_chat({"model": "other"}, "x", 90, 0, 0, 1))
+            server.scripted[8] = (200, {}, changed.encode("ascii"))
+            self.assertEqual(self.live(server, "--n", 1), 2)
+            self.assertIn("serving_identity_changed", self.report["issues"])
+
+    def test_the_limits_hold_for_the_second_test(self):
+        for option, value, calls in (("--max-calls", 12, 12), ("--max-calls", 14, 14),
+                                     ("--max-calls", 17, 17), ("--max-calls", 22, 22),
+                                     ("--max-output-tokens", 12 * 256, None)):
+            with self.subTest((option, value)), StandIn("anthropic", "differs") as server:
+                if calls is None:       # every answer is as long as its limit
+                    server.patch["usage"] = None
+                    server.reply = self.full(server.reply)
+                code = self.live(server, option, value)
+                room = (value if calls else 12) - 12
+                self.assertEqual(len(server.requests), 12 + room)
+                self.assertEqual(code, 1 if room >= 5 else 2, self.text)
+                self.assertEqual("your limits leave room for %s%d of them" % (
+                    "" if calls else "at least ", room) in self.text, room < 10)
+                self.assertEqual("run_stopped" in self.report["issues"], room < 10)
+                if code == 2:
+                    self.assertIn("Raise %s and run it again" % option, self.report["next_step"])
+                    self.assertNotIn("more probes", self.report["next_step"])
+        with StandIn("anthropic", "differs") as server:     # short answers leave more room
+            self.assertEqual(self.live(server, "--n", 1, "--max-output-tokens", 7 * 256), 1)
+            self.assertIn("your limits leave room for at least 1 of them", self.text)
+            self.assertEqual(len(server.requests), 11)
+        with StandIn("anthropic") as server:       # nothing differs: nothing more is sent
+            self.assertEqual(self.live(server, "--max-calls", 12), 0)
+            self.assertEqual(len(server.requests), 12)
+            self.assertIn("none if no probe differs", self.text)
+            self.assertIn("not needed, no valid probe differed", self.markdown())
+
+    @staticmethod
+    def full(reply):
+        def longest(body, number):
+            data = reply(body, number)
+            on = "cache_control" in body
+            read = on and longest.seen.get(json.dumps(body["messages"]))
+            if on:
+                longest.seen[json.dumps(body["messages"])] = True
+            data["usage"] = {"input_tokens": 10, "output_tokens": 256,
+                             "cache_read_input_tokens": 90 if read else 0,
+                             "cache_creation_input_tokens": 0 if read else 90}
+            if not on or read:
+                data["usage"]["input_tokens"] = 10 if read else 100
+                data["usage"]["cache_creation_input_tokens"] = 0
+            return data
+        longest.seen = {}
+        return longest
+
+    def test_low_coverage_costs_no_second_test(self):
+        with StandIn("anthropic") as server:
+            server.answers = {2: "no", 4: "yes", 5: "no", 6: "yes", 8: "a", 11: "b"}
+            self.assertEqual(self.live(server), 2)
+            self.assertEqual(len(server.requests), 12)
+            self.assertIn("low_coverage", self.report["issues"])
+            self.assertIsNone(self.report["probes"][0]["second_test"])
+
+    def test_no_second_test_where_no_miss_can_be_proven(self):
+        with StandIn("gemini", "differs") as server:
+            self.assertEqual(self.live(server, "--confirm"), 2)
+            self.assertNotIn("second test", self.text)
+            self.assertIs(self.report["confirm"], False)
+
+    def test_offline_layout(self):
+        with StandIn("anthropic", "differs") as server:
+            folder = os.path.join(self.dir, "calls")
+            self.assertEqual(self.live(server, "--n", 1, "--save", folder), 1)
+        again = os.path.join(folder, "probe-001", "confirm")
+        self.assertEqual({n.split(".")[0] for n in os.listdir(again)},
+                         {"miss-1", "miss-2", "write-1", "hit-1", "hit-2"})
+        self.assertIs(self.read(os.path.join(folder, hosted.RUN_FILE))["confirm"], True)
+        os.rename(again, os.path.join(self.dir, "away"))
+        self.assertEqual(self.offline("anthropic", folder), 2)
+        # The run file fixes the choice of the run, so --no-confirm is no way out here.
+        self.assertIn("a folder confirm inside", self.report["next_step"])
+        self.assertNotIn("--no-confirm", self.report["next_step"])
+        os.rename(os.path.join(self.dir, "away"), again)
+        self.assertEqual(self.offline("anthropic", folder, "--no-confirm"), 2)
+        self.assertIn("says that the run was made with --confirm", self.text)
+        os.remove(os.path.join(folder, hosted.RUN_FILE))
+        self.assertEqual(self.offline("anthropic", folder), 1, self.text)
+        # The second test must be about the same request.
+        paths = glob.glob(os.path.join(again, "*.request.json"))
+        kept = {p: self.read(p) for p in paths}
+        for path in paths:
+            hosted.write_text(path, json.dumps(dict(kept[path], max_tokens=1)))
+        self.assertEqual(self.offline("anthropic", folder), 2)
+        self.assertIn("the request is not the one of the first test", self.text)
+        for path in paths:
+            hosted.write_text(path, json.dumps(kept[path]))
+        for kind in ("request", "response"):        # one hit is not enough
+            os.rename(os.path.join(again, "hit-2.%s.json" % kind),
+                      os.path.join(self.dir, "hit-2.%s.json" % kind))
+        self.assertEqual(self.offline("anthropic", folder), 2)
+        self.assertIn("only 1 hit call, 2 are needed", self.text)
+        shutil.rmtree(again)
+        self.assertEqual(self.offline("anthropic", folder), 2)
+        self.assertIn("In the second test: 1 not run.", self.text)
+        self.assertIn("hold no second test for 1 of these probes. Put its calls into a folder "
+                      "confirm inside the folder of the probe, or use --no-confirm",
+                      self.report["next_step"])
+        self.assertEqual(self.offline("anthropic", folder, "--no-confirm"), 1)
+        hosted.write_text(os.path.join(folder, "probe-001", "confirm"), "a file")
+        self.assertEqual(self.offline("anthropic", folder), 2)
+        self.assertIn("unexpected file name confirm", self.text)
+
+    def test_a_run_file_from_before_the_second_test(self):
+        with StandIn("anthropic", "differs") as server:
+            folder = os.path.join(self.dir, "calls")
+            self.assertEqual(self.live(server, "--no-confirm", "--save", folder), 1)
+        path = os.path.join(folder, hosted.RUN_FILE)
+        run = self.read(path)
+        del run["confirm"]
+        hosted.write_text(path, json.dumps(run))
+        self.assertEqual(self.offline("anthropic", folder), 1)
+        self.assertEqual(self.offline("anthropic", folder, "--confirm"), 2)
+        self.assertIn("made with --no-confirm", self.text)
+        for value in ("yes", 1, None):
+            hosted.write_text(path, json.dumps(dict(run, confirm=value)))
+            self.assertEqual(self.offline("anthropic", folder), 2)
+            self.assertIn("is damaged", self.text)
+
+    def test_no_key_and_no_text_from_the_second_test(self):
+        with StandIn("anthropic", "differs") as server:
+            server.answer = "Header " + KEY + " and the check is done"
+            folder = os.path.join(self.dir, "calls")
+            self.assertEqual(self.live(server, "--no-text", "--save", folder), 1)
+            self.assertIn("Header", self.everything())      # only in the saved calls
+            self.assert_no_key()
+            shutil.rmtree(folder)
+            self.assertNotIn("Header", self.everything())
 
 
 class RepeatsTest(Case):

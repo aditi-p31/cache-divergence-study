@@ -23,10 +23,12 @@ Standard library only. Python 3.8 or newer.
 
 import argparse
 from collections import Counter
+import hashlib
 import http.client
 import json
 import math
 import os
+import re
 import statistics
 import sys
 import time
@@ -35,9 +37,13 @@ import types
 
 if __package__:
     import llm_cachecheck as cc
+    from llm_cachecheck import ci_report
 else:
     import cachecheck as cc
+    import ci_report
 
+
+SCHEMA, SCHEMA_VERSION = "llm-cachecheck-local-report", 1
 
 # run_probe's words for args.serving_identity_changed, and what this mode saw.
 FINGERPRINT_PROBLEM = "reported model or server fingerprint changed during run"
@@ -242,6 +248,28 @@ def check_out(path):
         os.remove(path)
 
 
+def error_text(exc, no_text):
+    """A server can repeat a prompt in its error message. With no_text keep only the status."""
+    found = re.match(r"HTTP [0-9]{3}", str(exc))
+    return found.group() if no_text and found else str(exc)
+
+
+def without_text(results):
+    """The same results with a hash and a length in place of each answer."""
+    def short(reply):
+        out = {k: v for k, v in reply.items() if k not in ("content", "reasoning")}
+        text = json.dumps([reply["content"], reply["reasoning"]])
+        return dict(out, answer_sha256=hashlib.sha256(text.encode("ascii")).hexdigest(),
+                    answer_chars=len(reply["content"]))
+    return [dict(r, **{path: [short(x) for x in r[path]]
+                       for path in ("turn1", "cache_path", "recompute_path")}) for r in results]
+
+
+def write_text(path, text):
+    with open(path, "w", encoding="utf-8", errors="backslashreplace", newline="\n") as fh:
+        fh.write(text)
+
+
 def judge(planned, results, signal_reported, changed):
     """Return (verdict, exit code). No reuse report means no verdict."""
     valid = [r for r in results if r["valid"]]
@@ -339,7 +367,14 @@ def parse(argv):
     ap.add_argument("--no-think", action="store_true",
                     help="turn thinking off. Use it for a model that sends thinking text")
     ap.add_argument("--out", default="cachecheck_local_report.json",
-                    help="report file. It holds every answer")
+                    help="report file. It holds every answer, unless --no-text is given")
+    ap.add_argument("--no-text", action="store_true",
+                    help="put no answer and no server message in the output. The report has a "
+                         "hash of each answer instead")
+    ap.add_argument("--markdown", metavar="FILE", help="also write a short Markdown summary")
+    ap.add_argument("--junit", metavar="FILE",
+                    help="also write a JUnit XML file, with one test case for each probe and no "
+                         "text of prompts or answers. See CI.md")
     ap.add_argument("--version", action="version", version=cc.__version__)
     args = ap.parse_args(argv)
     if not args.model.strip():
@@ -347,6 +382,9 @@ def parse(argv):
     if (args.max_tokens <= 0 or args.num_ctx <= 0 or args.hit_tolerance < 0
             or not math.isfinite(args.timeout) or args.timeout <= 0):
         ap.error("invalid settings")
+    files = [os.path.abspath(p) for p in (args.out, args.markdown, args.junit) if p]
+    if len(set(files)) < len(files):
+        ap.error("--out, --markdown and --junit need different files")
     args.probe_sha = None
     probes = cc.builtin_probes()
     if args.probes:
@@ -371,10 +409,12 @@ def run(argv):
     try:
         props = runtime.describe()
     except cc.RequestError as exc:
-        print("NO VERDICT. Cannot start: %s" % exc)
+        print("NO VERDICT. Cannot start: %s" % error_text(exc, args.no_text))
         return 2
     try:
-        check_out(args.out)
+        for path in (args.out, args.markdown, args.junit):
+            if path:
+                check_out(path)
     except OSError as exc:
         print("NO VERDICT. Cannot write the report: %s" % exc)
         return 2
@@ -382,7 +422,7 @@ def run(argv):
     print("model digest: %s" % props["model_digest"])
 
     run_probe = bind_probe(runtime)
-    results, failures = [], 0
+    results, failed = [], []
     try:
         for i, probe in enumerate(probes, 1):
             try:
@@ -391,8 +431,9 @@ def run(argv):
                 print("NO VERDICT. Stopped at probe %d: %s" % (i, exc))
                 return 2
             except cc.RequestError as exc:
-                failures += 1
-                print("probe %2d/%d: request failed: %s" % (i, len(probes), exc), flush=True)
+                failed.append({"probe": i, "probe_id": probe.get("id")})
+                print("probe %2d/%d: request failed: %s" % (
+                    i, len(probes), error_text(exc, args.no_text)), flush=True)
                 continue
             r["problems"] = [SETUP_PROBLEM if p == FINGERPRINT_PROBLEM else p
                              for p in r["problems"]]
@@ -407,15 +448,21 @@ def run(argv):
     valid = [r for r in results if r["valid"]]
     signal_reported = any(x["cached_tokens"] is not None for r in results for x in replies(r))
     verdict, code = judge(len(probes), results, signal_reported, args.serving_identity_changed)
-    summary = {"probes_planned": len(probes), "probes_failed": failures,
+    summary = {"probes_planned": len(probes), "probes_failed": len(failed),
                "probes_valid": len(valid),
                "probes_diverged": sum(r["paths_differ"] for r in valid),
                "probes_truncated": sum(r["truncated"] for r in results),
                "inconclusive_reasons": dict(Counter(reason(p) for r in results
                                                     for p in r["problems"])),
                "hit_check": "on" if signal_reported else "not possible"}
-    report = {"tool": "llm-cachecheck " + cc.__version__, "command": "llm-cachecheck-local",
-              "runtime": args.runtime, "verdict": verdict, "exit_code": code,
+    now = time.gmtime()
+    report = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION,
+              "tool": "llm-cachecheck " + cc.__version__, "command": "llm-cachecheck-local",
+              "date_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", now),
+              "runtime": args.runtime,
+              # The word that llm-cachecheck-hosted uses. verdict says why there is none.
+              "outcome": "inconclusive" if code == 2 else verdict,
+              "verdict": verdict, "exit_code": code,
               "base_url": args.base_url, "model": args.model, "server": props,
               "settings": {"max_tokens": args.max_tokens, "num_ctx": args.num_ctx,
                            "seed": args.seed, "temperature": 0, "repeat_penalty": 1.0,
@@ -423,11 +470,16 @@ def run(argv):
               "probe_set": "own file" if args.probes else "built-in",
               "probe_file_sha256": args.probe_sha,
               "summary": summary, "observations": observe(results),
-              "setup_change": runtime.setup_change,
+              "setup_change": runtime.setup_change, "failed_probes": failed,
               "probes": results, "method": cc.CITATION}
     try:
         with open(args.out, "w", encoding="utf-8") as fh:
-            json.dump(report, fh, indent=1)
+            json.dump(dict(report, probes=without_text(results)) if args.no_text else report,
+                      fh, indent=1)
+        if args.markdown:
+            write_text(args.markdown, ci_report.local_markdown(report))
+        if args.junit:
+            write_text(args.junit, ci_report.junit(report))
     except OSError as exc:
         print("NO VERDICT. The report could not be written: %s" % exc)
         print("The file %s is missing or incomplete." % args.out)
@@ -435,10 +487,11 @@ def run(argv):
 
     print_summary(report, runtime)
     print("verdict: %s (exit %d)" % (verdict, code))
-    print("Report written to %s. It holds every answer." % args.out)
+    print("Report written to %s. It holds %s." % (
+        args.out, "no answer text" if args.no_text else "every answer"))
     print()
     args.mode = "local (%s)" % args.runtime
-    print(cc.result_block(args, props, summary, time.strftime("%Y-%m-%d %H:%M", time.gmtime())))
+    print(cc.result_block(args, props, summary, time.strftime("%Y-%m-%d %H:%M", now)))
     print("Method: " + cc.CITATION)
     return code
 

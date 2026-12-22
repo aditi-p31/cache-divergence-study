@@ -206,4 +206,17 @@ turn and its answer, and the cold request reused nothing.
   with other settings can behave differently.
 - Other traffic on the server can disturb a run.
 
-The report file holds every answer. Keep it private if your conversations are.
+The report file holds every answer. Keep it private if your conversations are, or use `--no-text`.
+
+## In a pipeline
+
+- `--no-text` puts a hash and the length of each answer in the report in place of its text. If the
+  server refuses a request, only the HTTP status is shown.
+- `--markdown FILE` also writes a short summary, and `--junit FILE` a JUnit XML file with one test case
+  for each probe. Neither holds text of a prompt or an answer.
+- The JSON report has `outcome`: `no_difference_detected`, `divergence` or `inconclusive`. `verdict`
+  still says which kind of no verdict it was. Its schema is
+  [local-report.schema.json](examples/ci/local-report.schema.json).
+
+These options were run only against the fake server, not in the two real runs above. [CI.md](CI.md) has
+a GitHub action and an example workflow.

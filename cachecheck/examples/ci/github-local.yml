@@ -1,0 +1,30 @@
+# Checks a local Ollama that an earlier step started. Needs a runner of your own that has Ollama
+# 0.33.3 or newer and the model. The command never downloads a model. It unloads and loads the
+# model many times, so nothing else may use this server. Put the full commit of the version you
+# want in place of REF, and the tag from "ollama list" in place of TAG.
+# This file was not run on GitHub.
+name: CacheCheck local
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  cachecheck:
+    runs-on: [self-hosted, ollama]
+    timeout-minutes: 60
+    env:
+      OLLAMA_HOST: 127.0.0.1:11500
+    steps:
+      - name: Start the server
+        run: |
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 30); do
+            if curl -sf "http://$OLLAMA_HOST/api/version"; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - id: cachecheck
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@REF
+        with:
+          mode: local
+          base-url: http://127.0.0.1:11500
+          model: TAG
