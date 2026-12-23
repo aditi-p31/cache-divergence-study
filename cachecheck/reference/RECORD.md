@@ -16,11 +16,10 @@ only change the base URL. The request and reply bodies are passed on unchanged.
 
 ## Install it
 
-This command is not in `llm-cachecheck` 0.7.0 on PyPI. Install it from a copy of
-this repository that has `cachecheck/record.py`. In the repository root, run:
+It needs version 0.8.0 or newer:
 
 ```sh
-python3 -m pip install ./cachecheck
+python3 -m pip install -U llm-cachecheck
 ```
 
 It needs Python 3.8 or newer and no other package. Without an install, use
@@ -31,8 +30,15 @@ active, the printed command starts with the path of that environment's Python.
 
 ## Try it without a model
 
-Use three terminals in the folder `cachecheck/`. In the first, start a stand-in
-server that gives made-up replies:
+The stand-in server is a file of this repository. Get a copy (about 2 MB):
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
+cd cache-divergence-study && git sparse-checkout set cachecheck && cd cachecheck
+```
+
+Use three terminals in this folder. In the first, start the stand-in server. It gives
+made-up replies:
 
 ```sh
 python3 examples/recorder/stand_in.py 8080

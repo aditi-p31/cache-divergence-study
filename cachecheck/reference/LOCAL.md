@@ -36,16 +36,11 @@ real server: models that send thinking text, and remote tags.
 
 ## Install it
 
-This command is not in `llm-cachecheck` 0.7.0 on PyPI. Install it from a copy
-of this repository that has `cachecheck/local_runtime.py`. In the repository
-root, run:
+It needs version 0.8.0 or newer:
 
 ```sh
-python3 -m pip install ./cachecheck
+python3 -m pip install -U llm-cachecheck
 ```
-
-If `--version` prints 0.7.0, you have a build from the repository. The PyPI
-release with that number does not have this command.
 
 ## Run it
 

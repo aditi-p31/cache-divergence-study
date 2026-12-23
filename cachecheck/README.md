@@ -43,17 +43,9 @@ probe 10/20: DIFFERENT (from character 578)
 | llama.cpp | the command above. Start the server with `-np 1 --cache-ram 0` |
 | vLLM | add `--mode one-server --model MODEL`. Start the server with `--enable-prompt-tokens-details` |
 | SGLang | add `--mode one-server --model MODEL`. Start the server with `--enable-cache-report` |
-| Ollama | [`llm-cachecheck-local --model TAG`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) (new) |
+| Ollama | [`llm-cachecheck-local --model TAG`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) |
 | Your own prompts | add [`--probes my_conversations.jsonl`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations) |
-| Your app's real conversations | [record them](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) (new) |
-
-The commands marked new are not on PyPI yet. Get them from this repository (about 2 MB):
-
-```sh
-git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
-cd cache-divergence-study && git sparse-checkout set cachecheck
-pip install ./cachecheck
-```
+| Your app's real conversations | [record them](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) |
 
 ## What you can find out
 

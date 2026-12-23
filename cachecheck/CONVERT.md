@@ -3,9 +3,7 @@
 Log the calls your app makes through LiteLLM. Then replay them on a model server on your own computer, once warm and once freshly started, and see if the answers change.
 
 ```sh
-git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
-cd cache-divergence-study && git sparse-checkout set cachecheck
-pip install ./cachecheck
+pip install -U llm-cachecheck
 ```
 
 ## 1. Log your calls

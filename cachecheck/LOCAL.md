@@ -3,9 +3,7 @@
 See if prompt caching changes the answers of a model you run in Ollama.
 
 ```sh
-git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
-cd cache-divergence-study && git sparse-checkout set cachecheck
-pip install ./cachecheck
+pip install -U llm-cachecheck
 ```
 
 Then pick a model and check it:

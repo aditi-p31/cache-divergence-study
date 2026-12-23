@@ -16,7 +16,7 @@ llm-cachecheck --base-url http://127.0.0.1:8080            # your llama.cpp serv
 
 It asks each question with and without the cache and tells you how many answers changed. On vLLM 0.33.0 it was 14 of 20.
 
-**[Get started](cachecheck/README.md)** · **[Try it in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck)** · works with vLLM, SGLang and llama.cpp. New in this repository, not on PyPI yet: Ollama and LiteLLM logs
+**[Get started](cachecheck/README.md)** · **[Try it in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck)** · works with vLLM, SGLang, llama.cpp and Ollama
 
 ## What the study found
 

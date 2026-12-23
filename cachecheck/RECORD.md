@@ -9,9 +9,7 @@ your app  ->  llm-cachecheck-record  ->  your model server
 It records chat completion calls from an app in any language. Your app needs a new base URL and nothing else to install. For the replay you need a model server on your own computer that you can restart.
 
 ```sh
-git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
-cd cache-divergence-study && git sparse-checkout set cachecheck
-pip install ./cachecheck
+pip install -U llm-cachecheck
 ```
 
 ## 1. Start the recorder
