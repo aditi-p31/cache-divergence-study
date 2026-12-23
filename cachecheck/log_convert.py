@@ -90,20 +90,28 @@ def reply_identity(reply):
     Not the id alone. It can be a short number, as in the replies of Ollama 0.32.6, and then two
     replies of the same second can have the same one by chance.
     """
-    def parts(value, *names):       # an empty field, null and a missing field are the same
-        return [value.get(name) or None for name in names] if isinstance(value, dict) else value
+    # An empty field, null and a missing field are the same. A value of another type stays as it is.
+    def called(call):
+        if not isinstance(call, dict):
+            return call
+        function = call.get("function")
+        if isinstance(function, dict):
+            function = [function.get(name) or None for name in ("name", "arguments")]
+        return [call.get("id"), function]
+
+    def answer(choice):
+        if not isinstance(choice, dict):
+            return choice
+        message = choice.get("message")
+        if isinstance(message, dict):
+            calls = message.get("tool_calls") or None
+            message = [message.get(name) or None for name in ("content", "reasoning", "reasoning_content")]
+            message.append(list(map(called, calls)) if isinstance(calls, list) else calls)
+        return [choice.get("finish_reason") or None, message]
 
     answers = reply.get("choices")
     if isinstance(answers, list):
-        answers = [parts(c, "finish_reason", "message") for c in answers]
-        for answer in answers:
-            if isinstance(answer, list):
-                message = parts(answer[1], "content", "reasoning", "reasoning_content", "tool_calls")
-                if isinstance(message, list) and isinstance(message[3], list):
-                    calls = [parts(call, "id", "function") for call in message[3]]
-                    message[3] = [[c[0], parts(c[1], "name", "arguments")] if isinstance(c, list)
-                                  else c for c in calls]
-                answer[1] = message
+        answers = list(map(answer, answers))
     return json.dumps([reply.get("id"), reply.get("created"), answers], sort_keys=True)
 
 

@@ -201,6 +201,9 @@ them to different models, and a replay uses one address only. Other reasons come
 the `position` of the request. Two are common. `unsupported_decoding` can mean that the
 request has no `"temperature": 0`. `history_answer_changed` means that the application
 did not send the last answer back as it was, for example without its thinking text.
+`invalid_serving_identity` means that a reply named another model than the request. The
+llama.cpp server names its model file unless you start it with `--alias NAME`. Then send
+the same `NAME` in the request.
 `no_chat_calls` means that nothing was recorded. A common
 cause is an application that still uses the old base URL.
 

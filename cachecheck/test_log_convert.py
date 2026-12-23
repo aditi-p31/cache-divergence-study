@@ -367,6 +367,16 @@ class LogConvert(unittest.TestCase):
             self.cli(0, self.save(rows + broken), "--session", "openai-plain", "--expected", 3, "--target", 2)
             self.out.unlink()
 
+    def test_identity_of_a_reply_with_another_shape(self):
+        shapes = [[], None, 1, ["x"], [[]], [["x"]], [{}], [{"message": ["x"]}], [{"message": {"tool_calls": 1}}],
+                  [{"message": {"tool_calls": [["x"], [], 1, {"function": ["x"]}, {"function": {}}]}}]]
+        found = [log_convert.reply_identity({"id": "a", "created": 1, "choices": shape}) for shape in shapes]
+        self.assertEqual(len(set(found)), len(shapes))
+        # Such a reply can be in a session that is not converted.
+        rows, other = self.rows(), self.rows("openai-tool")
+        other[1]["answer"] = json.dumps({"choices": [["x"]]})
+        self.cli(0, self.save(rows + other), "--session", "openai-plain", "--expected", 3, "--target", 2)
+
     def test_both_providers_keep_the_id_of_the_reply(self):
         rows = [json.loads(line) for line in lines("litellm_calls.jsonl")]
         for provider in log_convert.PROVIDERS:
