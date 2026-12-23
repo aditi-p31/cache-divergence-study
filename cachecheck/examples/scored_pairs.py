@@ -57,11 +57,11 @@ def load(path, expected):
         return summarize(rows, expected)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path)
     parser.add_argument("--expected", required=True, type=int, help="number of planned paired items")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         result = load(args.csv, args.expected)
     except (OSError, ValueError, csv.Error):

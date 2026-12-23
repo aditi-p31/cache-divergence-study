@@ -207,6 +207,19 @@ def check_install(artifact, example):
             if not run(name, *args):
                 raise SystemExit(f"{name} produced no output")
             print("  OK", name, *args)
+        menu = run("llm-cachecheck", "help")
+        commands = run("python", "-I", "-c",
+                       "import importlib.metadata as m; "
+                       "print(' '.join(e.name[15:] for e in m.distribution('llm-cachecheck').entry_points "
+                       "if e.group == 'console_scripts' and e.name.startswith('llm-cachecheck-')))")
+        for command in commands.split():
+            if not any(line.split()[:1] == [command] for line in menu.splitlines()):
+                raise SystemExit(f"Missing {command} in command menu")
+            if not run("llm-cachecheck", command, "--help"):
+                raise SystemExit(f"No help for {command}")
+        if run("llm-cachecheck", "demo", "--json") != run("llm-cachecheck-demo", "--json"):
+            raise SystemExit("The two offline demo commands disagree")
+        print("  OK command menu and installed command aliases")
         demo = json.loads(run("llm-cachecheck-demo", "--score-gate"))
         if demo["source"] != "synthetic_score_gate" or demo["report"]["exit_code"] != 1:
             raise SystemExit("Synthetic policy example failed")

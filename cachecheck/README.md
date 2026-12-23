@@ -25,6 +25,19 @@ It replays 20 saved conversations from a real model. Caching changed 3 of the an
 
 You can also [explore it in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck).
 
+## Choose a workflow
+
+In a build with the command menu, run `llm-cachecheck help`. Each command also
+keeps its original name. For example, `llm-cachecheck demo` and `llm-cachecheck-demo`
+replay the same saved answers. Use the hyphenated names with earlier releases.
+
+| I want to | Start here |
+|---|---|
+| Check a server | Follow the setup below or use `llm-cachecheck local --help` |
+| Analyze saved results | `llm-cachecheck scores --help` explains the paired CSV input |
+| Replay a session | `llm-cachecheck replay --help` lists the restart checks |
+| Compare two releases | `llm-cachecheck compare --help` shows the report inputs |
+
 ## Check your own server
 
 ```sh

@@ -1158,15 +1158,60 @@ class _ProbeValue(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
+# Keep the menu and dispatch in sync. No plugin lookup or imports from user input.
+_COMMAND_GROUPS = (
+    ("Check a server", (
+        ("demo", "demo", "try saved responses offline"),
+        ("doctor", "doctor", "check the cache counters"),
+        ("local", "local_runtime", "test a local runtime"),
+        ("hosted", "hosted", "plan a hosted test with --dry-run"),
+        ("repeat", "repeat", "compare repeated answers"),
+    )),
+    ("Analyze saved data", (
+        ("convert", "log_convert", "convert recorded logs"),
+        ("scores", "scores", "summarize paired scores"),
+        ("stability", "stability", "check ranking or label stability"),
+        ("controls", "controls", "compare matched probes"),
+        ("study", "study", "measure decision changes across sites"),
+    )),
+    ("Capture or replay requests", (
+        ("record", "record", "record requests through a local proxy"),
+        ("replay", "replay", "replay a session after a restart"),
+        ("serial", "serial_trial", "test ordered requests across passes"),
+    )),
+    ("Compare releases", (
+        ("compare", "compare", "find new differences in two reports"),
+        ("chat", "recorded_chat", "check recorded chat results"),
+        ("collect", "collect", "collect paired evaluation data"),
+        ("eval", "evaluation", "evaluate paired answers"),
+        ("score-gate", "score_gate", "check for lost answers"),
+    )),
+)
+_COMMANDS = {name: module for _, group in _COMMAND_GROUPS for name, module, _ in group}
+
+
+def _menu():
+    lines = ["Try saved answers offline with llm-cachecheck demo.",
+             "For an ordered trial, use llm-cachecheck serial demo.",
+             "Run llm-cachecheck COMMAND --help for details."]
+    for title, group in _COMMAND_GROUPS:
+        lines.extend(("", title))
+        lines.extend("  %-12s %s" % (name, purpose) for name, _, purpose in group)
+    return "\n".join(lines)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in ("doctor", "serial", "study", "replay", "repeat"):
+    if __package__ and argv == ["help"]:
+        print(_menu())
+        return 0
+    if argv and argv[0] in _COMMANDS:
         # Keep the standalone, single-file probe free of import-time dependencies.
         if not __package__:
             sys.stderr.write("Install llm-cachecheck to use these commands. The standalone probe accepts --help.\n")
             return 2
         from importlib import import_module
-        module = "serial_trial" if argv[0] == "serial" else argv[0]
+        module = _COMMANDS[argv[0]]
         return import_module("." + module, __package__).main(argv[1:])
     # Select safe diagnostics before parsing, including argparse abbreviations.
     if any(a.startswith("--sh") for a in argv):
@@ -1183,9 +1228,8 @@ def main(argv=None):
 def run_cli(argv, parser):
     ap = parser(
         description="Measure how often prompt caching changes the answers of a model.",
-        epilog=("Installed commands: llm-cachecheck doctor for readiness, serial for ordered trials, "
-                "study for impacts across sites and replay for saved agent requests. "
-                "Try llm-cachecheck serial demo offline.") if __package__ else None)
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_menu() if __package__ else None)
     ap.add_argument("--base-url", required=True,
                     help="server root, e.g. http://127.0.0.1:8080")
     ap.add_argument("--mode", choices=["llamacpp", "one-server",
