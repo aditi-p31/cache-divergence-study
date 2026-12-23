@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## Next release (0.11.0)
+## 0.11.0
 
 - `--temperature` checks sampled answers, for apps that do not run at temperature 0.
   [How it works](reference/README.md#sampled-answers).

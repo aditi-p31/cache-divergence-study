@@ -4,12 +4,12 @@ This optional example checks one condition before a larger evaluation. Can the s
 
 ## Run the example
 
-Review check_pair.py first. In a fresh directory with Python 3.8 or newer on a POSIX machine, install [llm-cachecheck 0.10.0 from PyPI](https://pypi.org/project/llm-cachecheck/0.10.0/). Use your usual approved package source. The helper depends on the recorded-chat reader from this specific version. It is a separate example and is not part of that release.
+Review check_pair.py first. In a fresh directory with Python 3.8 or newer on a POSIX machine, install [llm-cachecheck 0.11.0 from PyPI](https://pypi.org/project/llm-cachecheck/0.11.0/). Use your usual approved package source. The helper depends on the recorded-chat reader from this specific version. It is a separate example and is not part of that release.
 
 ~~~sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install llm-cachecheck==0.10.0
+python -m pip install llm-cachecheck==0.11.0
 python -IB check_pair.py warm.json cold.json
 ~~~
 

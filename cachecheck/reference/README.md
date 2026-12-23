@@ -453,7 +453,7 @@ as a CI artifact. Public JSON is unchanged.
   label and ordered probe outcomes. The checksum detects accidental changes.
   Keep these files private even when sharing the aggregate.
 
-### Upgrading to 0.10.0
+### Upgrading to 0.11.0
 
 The original diagnostic and evaluation workflows keep their exit codes.
 Use the example scripts for the installed release. Version 1 serial plans
@@ -463,7 +463,7 @@ collect all receipts with the same installed version.
 
 #### Upgrading from versions earlier than 0.5.1
 
-Collect **both** builds again using the same 0.10.0 installation. The new
+Collect **both** builds again using the same 0.11.0 installation. The new
 checks run while collecting replies. An older pair of reports can still
 agree without showing whether every reply passed these checks. Keep the
 old files for historical analysis and use fresh paths for the new runs.
@@ -618,13 +618,13 @@ paired scores. The cache probes themselves measure answer differences.
 ## Try it without a server
 
 In a fresh virtual environment, install [llm-cachecheck](https://pypi.org/project/llm-cachecheck/).
-The package named `cachecheck` is unrelated. The commands below use 0.10.0.
+The package named `cachecheck` is unrelated. The commands below use 0.11.0.
 To install from a source checkout, use
 `python3 -m pip install ./cachecheck` from the repository root in place of
 the first command.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.10.0
+python3 -m pip install llm-cachecheck==0.11.0
 llm-cachecheck --version
 llm-cachecheck-demo
 llm-cachecheck-demo --score-gate
@@ -690,10 +690,10 @@ python3 -IB cachecheck/examples/answer_key/rehearse.py
 
 The corrected answers pass. The regression produces a failed JUnit check. A conflicting cache observation stops the job before it writes a report. The rehearsal itself exits 0 when all three outcomes match. Use the [collector instructions](../examples/answer_key/COLLECT.md) for a real deployment.
 
-Install [CacheCheck 0.10.0](https://pypi.org/project/llm-cachecheck/0.10.0/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
+Install [CacheCheck 0.11.0](https://pypi.org/project/llm-cachecheck/0.11.0/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.10.0
+python3 -m pip install llm-cachecheck==0.11.0
 llm-cachecheck-demo
 llm-cachecheck-demo --score-gate
 ```
@@ -731,7 +731,7 @@ can always route to the same queue and still be wrong.
 Install the release in a fresh virtual environment.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.10.0
+python3 -m pip install llm-cachecheck==0.11.0
 llm-cachecheck doctor demo
 llm-cachecheck study demo
 ```
@@ -769,7 +769,7 @@ run offline after installation. No GPU or API key is needed.
 Run these commands in a new virtual environment.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.10.0
+python3 -m pip install llm-cachecheck==0.11.0
 llm-cachecheck-stability demo
 llm-cachecheck-controls demo
 llm-cachecheck-replay demo
