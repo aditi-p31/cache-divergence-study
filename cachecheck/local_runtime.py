@@ -69,8 +69,8 @@ class Ollama:
     """Ollama's own HTTP API.
 
     To add a runtime, write a class with the same members and add it to RUNTIMES:
-    default_url, signal, setup_change, other_models, describe(), unload() and
-    send(messages, cold).
+    default_url, signal, placement, setup_change, other_models, describe(),
+    check_version(), unload() and send(messages, cold).
     send() must return the dict that cachecheck.post_chat returns. Its
     cached_tokens must be None unless the server reported a count, and a cold
     request must raise cc.RequestError when the cold state is not confirmed.
@@ -87,6 +87,7 @@ class Ollama:
         self.args = args
         self.url = args.base_url.rstrip("/")
         self.digest = None
+        self.version = None
         self.placement = None
         self.setup_change = None
         self.other_models = []      # names in replies that are not the model asked for
@@ -116,7 +117,7 @@ class Ollama:
 
     def describe(self):
         """Read the version and the model digest. Raise if the tag is absent."""
-        version = self._call("/api/version").get("version")
+        self.version = version = self._call("/api/version").get("version")
         wanted = (self.args.model, self.args.model + ":latest")
         found = [m for m in self._models("/api/tags") if m.get("name") in wanted]
         if len(found) != 1 or not isinstance(found[0].get("digest"), str):
@@ -128,6 +129,14 @@ class Ollama:
         self.digest = found[0]["digest"]
         return {"build_info": "ollama %s" % version if isinstance(version, str) else None,
                 "model_digest": self.digest}
+
+    def check_version(self):
+        """Another server can have started during the run."""
+        version = self._call("/api/version").get("version")
+        if version != self.version:
+            self.setup_change = self.setup_change or {"first": {"version": self.version},
+                                                      "changed": {"version": version}}
+            self.args.serving_identity_changed = True
 
     def _loaded(self):
         for m in self._models("/api/ps"):
@@ -179,6 +188,9 @@ class Ollama:
         cached = cc.token_count(data.get(self.signal))
         if cached is not None and (prompt is None or cached > prompt):
             cached = None
+        rejected = {}
+        if cached is None and data.get(self.signal) is not None:
+            rejected["rejected_cached_tokens"] = data[self.signal]
         return {"content": message.get("content") or "",
                 "reasoning": message.get("thinking") or "",
                 "finish_reason": data.get("done_reason"),
@@ -187,7 +199,7 @@ class Ollama:
                 "cached_tokens": cached,
                 "system_fingerprint": None,
                 "prompt_eval_duration_ns": cc.token_count(data.get("prompt_eval_duration")),
-                "load_duration_ns": cc.token_count(data.get("load_duration"))}
+                "load_duration_ns": cc.token_count(data.get("load_duration")), **rejected}
 
     def _check_placement(self):
         """A reload with another context size or GPU share is another setup."""
@@ -386,11 +398,18 @@ def print_summary(report, runtime):
     n = summary["probes_planned"]
     print()
     if report["verdict"] == "no_verdict_reuse_not_reported":
-        print("NO VERDICT. No reply said how many prompt tokens were reused "
-              "(field %s)." % runtime.signal)
+        rejected = [x["rejected_cached_tokens"] for r in report["probes"] for x in replies(r)
+                    if "rejected_cached_tokens" in x]
+        if rejected:
+            print("NO VERDICT. The replies gave numbers of reused prompt tokens that cannot be "
+                  "right (field %s), for example %.40r." % (runtime.signal, rejected[0]))
+        else:
+            print("NO VERDICT. No reply said how many prompt tokens were reused "
+                  "(field %s)." % runtime.signal)
         print("The cache may or may not have been used. The lines below are "
               "observations, not a pass and not a finding about the cache.")
-        print("By its source, Ollama reports this from version 0.33.3.")
+        if not rejected:
+            print("By its source, Ollama reports this from version 0.33.3.")
         print("  repeatable probes: %d of %d" % (seen["probes_repeatable"], n))
         print("  of these, warm and cold answers differed: %d"
               % seen["probes_repeatable_and_different"])
@@ -398,7 +417,7 @@ def print_summary(report, runtime):
         print("%d of %d valid probes gave a different turn-2 answer on the warm path."
               % (summary["probes_diverged"], summary["probes_valid"]))
         if report["verdict"] == "no_verdict_setup_changed":
-            print("NO VERDICT. The loaded size, GPU share or context length "
+            print("NO VERDICT. The server version, loaded size, GPU share or context length "
                   "changed during the run.")
         elif report["verdict"] == "no_verdict_other_model":
             print("NO VERDICT. A reply of the server named another model than the one asked for.")
@@ -410,9 +429,13 @@ def print_summary(report, runtime):
         for name in ("first", "changed"):
             print("  %s setup: %s" % (name, ", ".join(
                 "%s %s" % item for item in report["setup_change"][name].items())))
+    context, asked = (report["loaded"] or {}).get("context_length"), report["settings"]["num_ctx"]
+    if context not in (None, asked):
+        print("The server loaded the model with context length %s, not %s as asked with --num-ctx."
+              % (context, asked))
     if summary["probes_truncated"]:
-        print("Note: %d of %d probes had answers that were cut at the token limit. "
-              "Only the text up to the cut was compared." % (summary["probes_truncated"], n))
+        print("Note: %d of %d probes had answers that were cut, at --max-tokens or at the context "
+              "length. Only the text up to the cut was compared." % (summary["probes_truncated"], n))
     if None not in (seen["median_prompt_ms_warm"], seen["median_prompt_ms_cold"]):
         print("  median prompt time: warm %.1f ms, cold %.1f ms (timing does "
               "not prove reuse)" % (seen["median_prompt_ms_warm"], seen["median_prompt_ms_cold"]))
@@ -422,7 +445,8 @@ def print_summary(report, runtime):
             print("  request failed: %d" % summary["probes_failed"])
         reasons = dict(summary["inconclusive_reasons"])
         if report["verdict"] == "no_verdict_reuse_not_reported":
-            print("  every completed probe lacks the count of reused prompt tokens")
+            print("  every completed probe lacks %s count of reused prompt tokens"
+                  % ("a possible" if rejected else "the"))
             for key in ("cache hit not confirmed", "recompute path not confirmed"):
                 reasons.pop(key, None)
             if all(x["prompt_tokens"] and x["completion_tokens"]
@@ -535,6 +559,10 @@ def run(argv):
                 r["valid"], r["inconsistent_comparison"] = False, True
             results.append(r)
             print("probe %2d/%d: %s" % (i, len(probes), cc.status_line(r)), flush=True)
+        try:
+            runtime.check_version()
+        except cc.RequestError:
+            print("Could not read the server version again at the end of the run.")
     finally:
         try:
             runtime.unload()
@@ -549,8 +577,9 @@ def run(argv):
                "probes_valid": len(valid),
                "probes_diverged": sum(r["paths_differ"] for r in valid),
                "probes_truncated": sum(r["truncated"] for r in results),
-               "inconclusive_reasons": dict(Counter(reason(p) for r in results
-                                                    for p in r["problems"])),
+               # Once per probe, also if both of its warm requests have the same problem.
+               "inconclusive_reasons": dict(Counter(
+                   key for r in results for key in {reason(p) for p in r["problems"]})),
                "hit_check": "on" if signal_reported else "not possible"}
     report = {"tool": "llm-cachecheck " + cc.__version__, "command": "llm-cachecheck-local",
               "runtime": args.runtime, "verdict": verdict, "exit_code": code,
@@ -561,7 +590,7 @@ def run(argv):
               "probe_set": "own file" if args.probes else "built-in",
               "probe_file_sha256": args.probe_sha,
               "summary": summary, "observations": observe(results),
-              "setup_change": runtime.setup_change,
+              "loaded": runtime.placement, "setup_change": runtime.setup_change,
               "probes": results, "method": cc.CITATION}
     try:
         write_report(report, args.out, args.probes)
@@ -579,7 +608,7 @@ def run(argv):
     print()
     args.mode = "local (%s)" % args.runtime
     block = cc.result_block(args, props, summary, time.strftime("%Y-%m-%d %H:%M", time.gmtime()))
-    if verdict in ("no_verdict_setup_changed", "no_verdict_other_model"):
+    if code == 2:
         # The counts in the block can look like a clean result. Name the verdict before its last line.
         counts, end = block.rsplit("\n", 1)
         block = "%s\nverdict: %s\n%s" % (counts, verdict, end)

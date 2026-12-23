@@ -23,6 +23,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+import zlib
 from urllib.parse import urlsplit
 
 import record
@@ -584,6 +585,8 @@ class Sessions(Case):
         """Calls 1 to 6 are the sessions a, b and c. Call 4 gets the reply of call 2 again."""
         for name, old, new, status in (
                 ("copy", b"", b"", "refused"),
+                ("text", b'"created": 1,', b'"created":1,  "service_tier": "x",', "refused"),
+                ("null", b'"index": 0,', b'"index": 0, "matched_stop": null,', "refused"),
                 ("created", b'"created": 1,', b'"created": 2,', "trace_written"),
                 ("answer", b"Made-up reply", b"Another reply", "trace_written")):
             def script(number, head, body):
@@ -604,6 +607,35 @@ class Sessions(Case):
                 traces = [s["file"] for s in result["sessions"] if "file" in s]
                 self.assertEqual(sorted(os.listdir(str(self.out))), ["calls.jsonl"] + traces)
                 self.assertEqual(result["exit_code"], 2 if status == "refused" else 0)
+
+    def test_reply_of_a_call_that_is_not_usable_is_compared_too(self):
+        """Session a has a retry or a compressed reply. Session b gets the same replies again."""
+        def same(number, head, body):
+            return [http(answer((number - 1) % 2 + 1, json.loads(body.decode())))]
+        for name, script, extra, reason in (
+                ("retry", same, ["X-Stainless-Retry-Count: 1"], "reply_in_two_sessions"),
+                ("gzip", self.repeated(gzip.compress, "gzip"), [], "reply_in_two_sessions"),
+                ("deflate", self.repeated(zlib.compress, "deflate"), [], "reply_in_two_sessions"),
+                ("other", self.repeated(lambda raw: b"br" + raw, "br"), [], None)):
+            with self.subTest(name=name):
+                self.out = self.root / name
+                self.record(script)
+                for session in "ab":
+                    for number in (1, 2):
+                        self.send(post(turn(number), "X-CacheCheck-Session: " + session,
+                                       *(extra if session == "a" else [])))
+                result = self.finish()
+                self.assertEqual([s.get("reason") for s in result["sessions"]],
+                                 ["session_has_unusable_call", reason])
+
+    @staticmethod
+    def repeated(pack, coding):
+        """Calls 3 and 4 get the replies of calls 1 and 2 again, which came packed."""
+        def script(number, head, body):
+            reply = answer((number - 1) % 2 + 1, json.loads(body.decode()))
+            return [http(pack(reply), "200 OK", "application/json", "Content-Encoding: " + coding)
+                    if number < 3 else http(reply)]
+        return script
 
     def test_two_different_names_for_one_call(self):
         self.record()
@@ -760,6 +792,19 @@ class Safety(Case):
         self.assertEqual((self.out / "trace-1.jsonl").read_text(), "mine")
         self.assertEqual(self.rows()[0]["state"], "incomplete")
 
+    def test_capture_that_another_program_changed_gives_no_trace(self):
+        self.record()
+        for number in (1, 2):
+            self.send(post(turn(number)))
+        path = self.out / "calls.jsonl"
+        text = path.read_bytes()
+        self.assertEqual(text.count(b"Made-up reply 3"), 1)
+        with open(str(path), "r+b") as capture:
+            capture.write(text.replace(b"Made-up reply 3", b"MADE-UP REPLY 3"))
+        session, = self.finish()["sessions"]
+        self.assertEqual((session["status"], session["reason"]), ("refused", "capture_changed"))
+        self.assertEqual(os.listdir(str(self.out)), ["calls.jsonl"])
+
     def test_file_that_takes_a_name_at_the_last_moment_is_kept(self):
         for links in (True, False):
             with self.subTest(links=links):
@@ -840,15 +885,19 @@ class Safety(Case):
                 command = record._command(args, {"file": "trace-1.jsonl", "calls": 3})
             self.assertEqual(shlex.split(command)[:len(words) + 1], words + ["import"])
 
-    def test_printed_command_works_for_a_folder_that_starts_with_a_dash(self):
+    def test_printed_command_works_in_any_folder(self):
         self.record()
         for number in (1, 2, 3):
             self.send(post(turn(number)))
         session, = self.finish()["sessions"]
         self.out.rename(self.root / "-rec")
         args = argparse.Namespace(out="-rec", history=None)
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(str(self.root))
         words = shlex.split(record._command(args, session))
-        done = subprocess.run([sys.executable, "-B"] + words[1:], cwd=str(self.root), stdout=subprocess.PIPE)
+        os.chdir(before)
+        done = subprocess.run([sys.executable, "-B"] + words[1:], cwd=str(HERE), stdout=subprocess.PIPE)
         self.assertEqual((done.returncode, json.loads(done.stdout.decode())["status"]), (0, "valid_trace"))
 
     def test_own_address_as_server_is_refused(self):

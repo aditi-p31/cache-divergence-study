@@ -100,7 +100,8 @@ The recorder does not guess which calls belong together. Two conversations can
 start with the same messages, and a wrong guess would give a wrong trace. So:
 
 - Without a name, all calls of a run are one session. If they are not one
-  conversation, there is no trace, and the reason is `not_one_conversation`.
+  conversation, there is no trace, and the reason is `not_one_conversation`. With
+  `--history transformed` this is not checked. Name every conversation then.
 - If the application has several conversations, name each one with the header
   `X-CacheCheck-Session`. Each name gets its own trace. The recorder removes this
   header, so the server never sees it. A name has up to 128 printable ASCII
@@ -190,7 +191,11 @@ Reasons for a whole session: `session_has_unusable_call`, `not_one_conversation`
 `fewer_than_two_calls`, `too_many_calls` (more than 128), `calls_overlap` (a call
 started before the one before it ended), `output_exists` and `reply_in_two_sessions` (a
 reply has the same `id`, the same `created` and the same answer as a reply in another
-session, for example from the cache of a gateway; neither session gets a trace). A session has the status
+session, for example from the cache of a gateway; neither session gets a trace) and
+`capture_changed` (another program changed `calls.jsonl` during the run). The answer means the
+text, the thinking text, the tool calls and the finish reason. Replies of calls that are not
+usable are compared too, but not streamed ones and not those packed in another way than gzip
+or deflate. A session has the status
 `mixed_routes` if its calls did not all have the same path and query. A gateway can send
 them to different models, and a replay uses one address only. Other reasons come from the import check, with
 the `position` of the request. Two are common. `unsupported_decoding` can mean that the

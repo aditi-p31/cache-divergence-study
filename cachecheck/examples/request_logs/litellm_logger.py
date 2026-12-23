@@ -9,6 +9,7 @@ Copy this file into your application, then:
 The log holds every prompt and answer. Keep it private.
 """
 
+import hashlib
 import json
 import os
 import threading
@@ -68,7 +69,10 @@ class RequestLog(CustomLogger):
         if REDACTED in json.dumps([payload.get(k) for k in ("messages", "response")], default=str):
             # Message logging is off in LiteLLM, so keep the content out of this log too.
             call["sent_body"] = call["answer"] = REDACTED
+        server = payload.get("api_base")
         row = {**call,
+               # Only a hash, to see if all calls of a session went to one server.
+               "server": hashlib.sha256(server.encode("utf-8")).hexdigest() if server else None,
                "max_retries": params.get("max_retries"),
                "attempted_retries": metadata.get("attempted_retries"),
                "attempted_fallbacks": metadata.get("attempted_fallbacks"),

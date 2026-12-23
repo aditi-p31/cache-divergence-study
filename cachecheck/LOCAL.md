@@ -172,8 +172,8 @@ Method: Patodiya, A. Same Request, Different Answer: Quantization Amplifies Cach
   would need at least 16 valid probes of 20.
 - In 8 of the 20 probes an answer reached the limit of 256 tokens (`probes_truncated` in
   the report). After this run a line for this was added to the screen. Here it would say:
-  `Note: 8 of 20 probes had answers that were cut at the token limit. Only the text up to
-  the cut was compared.` In 5 of them, probes 2, 4, 11, 15 and 17, it was
+  `Note: 8 of 20 probes had answers that were cut, at --max-tokens or at the context length.
+  Only the text up to the cut was compared.` In 5 of them, probes 2, 4, 11, 15 and 17, it was
   the second-turn answer. There `same` covers only the part up to the limit. Raise it
   with `--max-tokens`. Probe 9 was not cut.
 - `median prompt time`: a hint only.
@@ -192,9 +192,9 @@ Method: Patodiya, A. Same Request, Different Answer: Quantization Amplifies Cach
 |---|---|---|
 | 0 | `no_difference_detected` | At least 80% of the probes were valid and no valid probe differed. |
 | 1 | `divergence` | At least one valid probe gave a different answer on the warm path. |
-| 2 | `no_verdict_reuse_not_reported` | The server did not report reuse. Observations only. |
+| 2 | `no_verdict_reuse_not_reported` | The server did not report reuse, or only numbers that cannot be right. Observations only. |
 | 2 | `no_verdict_too_few_valid_probes` | For example, the server reported no reuse on the warm path. |
-| 2 | `no_verdict_setup_changed` | The loaded size, GPU share or context length changed during the run. The report holds the first and the changed values. |
+| 2 | `no_verdict_setup_changed` | The server version, loaded size, GPU share or context length changed during the run. The version is read before the first and after the last probe. The report holds the first and the changed values. |
 | 2 | `no_verdict_other_model` | A reply of the server named another model than the one asked for. |
 | 2 | `no_verdict_every_probe_failed` | No probe completed. The probe lines give the reason. |
 | 2 | no verdict name, no report | The command could not start, could not write the report, met a remote model or failed itself. |
@@ -204,8 +204,11 @@ turn and its answer, and the cold request reused nothing. A probe is not valid i
 names another model than `--model`. `NAME` and `NAME:latest` are the same model here, and so
 are `NAME:TAG` and `registry.ollama.ai/library/NAME:TAG`. A reply without a name is accepted.
 
-With `no_verdict_other_model` and `no_verdict_setup_changed` the counts in the block for
-sharing can look like a clean result. So the block then has one more line with the verdict.
+Without a verdict the counts in the block for sharing can still look like a clean result. So
+the block then has one more line with the name of the verdict.
+
+If the server loaded the model with another context length than `--num-ctx`, the command says
+so. The value is in the report under `loaded`.
 
 ## What it cannot conclude
 

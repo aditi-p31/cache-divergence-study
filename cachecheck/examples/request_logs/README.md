@@ -20,6 +20,8 @@ The three shapes are a minimal reply, a reply with the fields of vLLM 0.35.0, an
 a reply with the fields of llama.cpp v1.2.0. The field names were copied from the
 source code of those versions. Neither server was run.
 
+The callback got the field `server` after these logs were made, so they do not have it.
+
 Versions, all on Python 3.12.13:
 
 - LiteLLM files: litellm 1.114.2, openai 3.74.1, tenacity 9.2.1. LiteLLM needs

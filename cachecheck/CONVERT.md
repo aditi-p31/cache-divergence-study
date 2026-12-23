@@ -90,6 +90,9 @@ command names the line that was cut (`invalid_data`). Delete that line and run i
   and its retries are not logged. `num_retries` belongs to LiteLLM, and it can also
   be set for all calls with `litellm.num_retries`. The callback counts how often
   LiteLLM sent a call. More than once is refused with `retried_call`.
+- The result says `"servers": "one"` if the log shows that all calls went to one server
+  address. The callback logs only a hash of the address. A log of an earlier version of
+  the callback has none. The result then says `"not_recorded"`.
 - The result says `"hidden_retries": "none_seen"` if LiteLLM sent every call once
   and `max_retries` was 0. Otherwise it says `"possible"`.
 - The replay has its own rules, for example temperature 0 and a token limit in
@@ -133,7 +136,8 @@ means that no file was written. The output then has a fixed `reason`, and the
 | `unrecognized_log_format` | The row has another shape |
 | `not_a_chat_completion` | For example an embedding call |
 | `answer_of_another_call` | The row has two reply ids, and they differ. See below |
-| `reply_in_two_sessions` | Another session of the log has the same answer with the same id, for example from the cache of a gateway |
+| `reply_in_two_sessions` | Another session of the log has the same answer with the same `id` and the same `created`, for example from the cache of a gateway |
+| `mixed_servers` | The calls of the session went to two servers or two providers. A replay uses one address only |
 | `streamed_call`, `failed_call`, `retried_call` | The session has such a call |
 | `answer_from_litellm_cache` | LiteLLM answered from its own cache, so the server saw no request |
 | `provider_not_tested` | The provider is not `openai` or `hosted_vllm` |
@@ -207,7 +211,8 @@ use OpenTelemetry, log the request bodies as well.
   your own run record gives the expected count.
 - Whether a request was repeated below LiteLLM, for example by a gateway. The value
   `none_seen` covers only LiteLLM and its client.
-- What a gateway or proxy between LiteLLM and the model server changed.
+- What a gateway or proxy between LiteLLM and the model server changed, and to which
+  server it sent each call.
 - What LiteLLM gave your application. The trace holds the answer as LiteLLM
   received it. LiteLLM can change it, for example by moving thinking text to
   another field.

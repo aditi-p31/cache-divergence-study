@@ -84,9 +84,37 @@ def _at_line(number):
         raise
 
 
+def reply_identity(reply):
+    """The id, the time and the answer of a reply, however its JSON text was written.
+
+    Not the id alone. It can be a short number, as in the replies of Ollama 0.32.6, and then two
+    replies of the same second can have the same one by chance.
+    """
+    def parts(value, *names):       # an empty field, null and a missing field are the same
+        return [value.get(name) or None for name in names] if isinstance(value, dict) else value
+
+    answers = reply.get("choices")
+    if isinstance(answers, list):
+        answers = [parts(c, "finish_reason", "message") for c in answers]
+        for answer in answers:
+            if isinstance(answer, list):
+                message = parts(answer[1], "content", "reasoning", "reasoning_content", "tool_calls")
+                if isinstance(message, list) and isinstance(message[3], list):
+                    calls = [parts(call, "id", "function") for call in message[3]]
+                    message[3] = [[c[0], parts(c[1], "name", "arguments")] if isinstance(c, list)
+                                  else c for c in calls]
+                answer[1] = message
+    return json.dumps([reply.get("id"), reply.get("created"), answers], sort_keys=True)
+
+
 def _digest(answer):
-    # The text as it is in the log. A row of another session may have none.
-    return isinstance(answer, str) and hashlib.sha256(answer.encode("utf-8")).digest()
+    if not isinstance(answer, str):     # a row of another session may have none
+        return False
+    try:
+        answer = reply_identity(replay._object(answer))
+    except (ValueError, RecursionError, OverflowError):
+        pass                            # then compare the text
+    return hashlib.sha256(answer.encode("utf-8")).digest()
 
 
 def _rows(stream, session, others):
@@ -126,6 +154,7 @@ def _rows(stream, session, others):
 def _convert(path, session, expected):
     _require(Path(path).is_file(), "expected_regular_file")
     trace, end, no_retry_seen, mine, others = [], None, True, {}, set()
+    providers, servers = set(), set()
     with open(path, "rb") as stream:
         for number, name, record, payload in _rows(stream, session, others):
             position = len(trace) + 1
@@ -143,6 +172,11 @@ def _convert(path, session, expected):
                                   request=_body(record, payload),
                                   response=replay._object(record["answer"])))
             with _at_line(number):
+                server = record.get("server")
+                _require(server is None or isinstance(server, str) and server, "invalid_data")
+                providers.add(payload["custom_llm_provider"])
+                servers.add(server)
+                _require(len(providers) == 1 and len(servers - {None}) <= 1, "mixed_servers")
                 ids = payload.get("id"), trace[-1]["response"].get("id")
                 _require(ids[0] == ids[1] or not all(isinstance(i, str) and i for i in ids),
                          "answer_of_another_call")
@@ -152,7 +186,7 @@ def _convert(path, session, expected):
     for digest, number in mine.items():
         with _at_line(number):
             _require(digest not in others, "reply_in_two_sessions")
-    return trace, no_retry_seen
+    return trace, no_retry_seen, None not in servers
 
 
 def _replay_import(trace, expected, target, history):
@@ -193,10 +227,7 @@ def _command(args):
         words = ["llm-cachecheck-replay"]
     else:       # started by its path, from an environment that is not active
         words = [sys.executable, "-m", "llm_cachecheck.replay"]
-    path = args.out
-    if path.startswith("-"):        # or it is read as an option
-        path = os.path.join(".", path)
-    words += ["import", path, "--expected", str(args.expected), "--target", str(args.target)]
+    words += ["import", os.path.abspath(args.out), "--expected", str(args.expected), "--target", str(args.target)]
     if args.history:
         words += ["--history", args.history]
     return " ".join(map(shlex.quote, words))
@@ -219,11 +250,12 @@ def _cli(argv):
     _require(2 <= args.target <= args.expected <= replay.MAX_REQUESTS,
              "invalid_target_or_request_count")
     _require(args.out != "-", "private_output_required")
-    trace, no_retry_seen = _convert(args.log, args.session, args.expected)
+    trace, no_retry_seen, one_server = _convert(args.log, args.session, args.expected)
     checked = _write(trace, args)
     return dict(status="trace_written", exit_code=0, requests=len(trace),
                 import_status=checked["status"], history_status=checked["history_status"],
-                hidden_retries="none_seen" if no_retry_seen else "possible"), _command(args)
+                hidden_retries="none_seen" if no_retry_seen else "possible",
+                servers="one" if one_server else "not_recorded"), _command(args)
 
 
 def main(argv=None):

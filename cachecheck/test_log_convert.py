@@ -122,7 +122,7 @@ class LogConvert(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         words = shlex.split(done.stdout.decode("utf-8").splitlines()[1])
         self.assertEqual(words[:2], ["Next:", "python3"])
-        done = subprocess.run([sys.executable, "-B"] + words[2:], cwd=str(folder), stdout=subprocess.PIPE)
+        done = subprocess.run([sys.executable, "-B"] + words[2:], cwd=str(self.root), stdout=subprocess.PIPE)
         self.assertEqual((done.returncode, json.loads(done.stdout.decode("utf-8"))["status"]),
                          (0, "valid_trace"))
 
@@ -261,15 +261,48 @@ class LogConvert(unittest.TestCase):
             report, _ = self.cli(2, self.save(self.rows()), "--expected", 3, "--target", 2)
         self.assertEqual((report["reason"], self.out.read_text()), ("unsupported_decoding", "mine"))
 
-    def test_a_cut_line_costs_only_that_call(self):
-        rows = self.rows()
+    @staticmethod
+    def callback():
+        """The module litellm_logger. LiteLLM itself is not installed here."""
         base = types.ModuleType("litellm.integrations.custom_logger")
         base.CustomLogger = type("CustomLogger", (), {})
         names = {"litellm": types.ModuleType("litellm"), base.__name__: base,
                  "litellm.integrations": types.ModuleType("litellm.integrations")}
         with patch.dict(sys.modules, names), patch.object(sys, "path", [str(LOGS)] + sys.path):
             import litellm_logger
-            sys.modules.pop("litellm_logger")
+            return sys.modules.pop("litellm_logger")
+
+    def test_calls_to_two_servers_or_providers(self):
+        """The rows come from the callback itself, with the fields that LiteLLM gives it."""
+        def log(*calls):
+            if self.log.exists():
+                self.log.unlink()
+            out = self.callback().RequestLog(str(self.log))
+            for row, (server, provider) in zip(self.rows(), calls):
+                kwargs = {"litellm_call_id": "x", "additional_args": {"complete_input_dict": row["sent_body"]},
+                          "original_response": row["answer"], "litellm_params": {"max_retries": 0},
+                          "standard_logging_object": dict(row["standard_logging_object"], api_base=server,
+                                                          custom_llm_provider=provider)}
+                out.log_pre_api_call("m", [], kwargs)
+                out.log_post_api_call(kwargs, None, None, None)
+                out.log_success_event(kwargs, None, None, None)
+            out.out.close()
+            return self.log
+        a, b = "http://127.0.0.1:8000/PRIVATE", "http://127.0.0.1:9000/PRIVATE"
+        for calls, servers in (([(a, "openai")] * 3, "one"), ([("", "openai")] * 3, "not_recorded"),
+                               ([(a, "openai"), ("", "openai"), (a, "openai")], "not_recorded")):
+            report, _ = self.cli(0, log(*calls), "--expected", 3, "--target", 2)
+            self.assertEqual((report["servers"], report["hidden_retries"]), (servers, "none_seen"))
+            self.assertNotIn("PRIVATE", self.log.read_text(encoding="utf-8").replace("PRIVATE ", ""))
+            self.out.unlink()
+        for calls in ([(a, "openai"), (b, "openai"), (a, "openai")],
+                      [(a, "openai"), (a, "hosted_vllm"), (a, "openai")],
+                      [("", "openai"), ("", "hosted_vllm"), ("", "openai")]):
+            report = self.refuse("mixed_servers", log(*calls))
+            self.assertEqual(report["line"], 2)
+
+    def test_a_cut_line_costs_only_that_call(self):
+        rows, litellm_logger = self.rows(), self.callback()
         whole = "".join(json.dumps(row) + "\n" for row in rows)
         for before, after in (("", ""), (whole, whole), (whole + '{"sent_body": {"mod', whole + '{"sent_body": {"mod\n')):
             with self.subTest(before=before[-20:]):
@@ -311,6 +344,22 @@ class LogConvert(unittest.TestCase):
                     copy[turn]["standard_logging_object"]["id"] = rows[2]["standard_logging_object"]["id"]
                     report = self.refuse("reply_in_two_sessions", self.save(rows + copy), "--session", name)
                     self.assertEqual(report["line"], 3 if session is rows else 4 + turn)
+        # The same values in another text are the same reply too.
+        def rewritten(row, **changes):
+            answer = json.loads(row["answer"])
+            answer["choices"][0].pop("logprobs", None)
+            answer["choices"][0]["message"]["reasoning_content"] = None
+            return json.dumps(dict(answer, service_tier="x", **changes), separators=(",", ":"), sort_keys=True)
+        for changes, code in (({}, 2), ({"created": 7}, 0), ({"id": "another"}, 0)):
+            copy = json.loads(json.dumps(rows))
+            for row in copy:
+                row["answer"] = rewritten(row, **changes)
+                row["standard_logging_object"]["trace_id"] = "b"
+            report, _ = self.cli(code, self.save(rows + copy), "--session", "openai-plain",
+                                 "--expected", 3, "--target", 2)
+            self.assertEqual(report.get("reason"), "reply_in_two_sessions" if code else None)
+            if not code:
+                self.out.unlink()
         # Other sessions may have rows without an answer.
         for value in (None, {"id": 1}):
             broken = json.loads(json.dumps(other))

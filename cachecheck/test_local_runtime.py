@@ -238,6 +238,50 @@ class LocalRuntimeTest(unittest.TestCase):
         self.assertIn("first setup: size 100, size_vram 100, context_length 4096", text)
         self.assertIn("changed setup: size 100, size_vram 50, context_length 4096", text)
 
+    def test_another_server_version_at_the_end_gives_no_verdict(self):
+        for versions, expected in ((["1", "1"], (0, "no_difference_detected")),
+                                   (["1", "2"], (2, "no_verdict_setup_changed"))):
+            server, real = self.serve("reuses"), cachecheck.http_json
+
+            def http_json(url, *args):
+                data = real(url, *args)
+                return {"version": versions.pop(0)} if url.endswith("/api/version") else data
+            with mock.patch.object(cachecheck, "http_json", http_json):
+                code, text, report = self.run_tool(server)
+            self.assertEqual((code, report["verdict"], versions), expected + ([],))
+            if code:
+                self.assertEqual(report["setup_change"], {"first": {"version": "1"}, "changed": {"version": "2"}})
+                self.assertIn("NO VERDICT. The server version, loaded size", text)
+                self.assertIn("changed setup: version 2", text)
+
+    def test_loaded_context_length_that_was_not_asked_for_is_named(self):
+        server = self.serve("reuses")
+        self.assertNotIn("context length", self.run_tool(server)[1])
+        _, text, report = self.run_tool(server, "--num-ctx", "8192")
+        self.assertIn("\nThe server loaded the model with context length 4096, not 8192 as asked with "
+                      "--num-ctx.\n", text)
+        self.assertEqual(report["loaded"], {"size": 100, "size_vram": 100, "context_length": 4096})
+
+    def test_impossible_counts_are_not_called_missing(self):
+        server = self.serve("reuses")
+        server.patch = {"prompt_eval_cached_count": 10 ** 6}
+        code, text, report = self.run_tool(server)
+        self.assertEqual((code, report["verdict"]), (2, "no_verdict_reuse_not_reported"))
+        self.assertIn("gave numbers of reused prompt tokens that cannot be right (field "
+                      "prompt_eval_cached_count), for example 1000000.", text)
+        self.assertNotIn("version 0.33.3", text)
+        self.assertNotIn("No reply said", text)
+        first = report["probes"][0]["turn1"][0]
+        self.assertEqual((first["cached_tokens"], first["rejected_cached_tokens"]), (None, 10 ** 6))
+
+    def test_a_reason_counts_once_per_probe(self):
+        server = self.serve("reuses")
+        for number, count in ((2, 2), (4, 1)):      # both warm requests of the first probe
+            self.patch_reply(server, number, prompt_eval_cached_count=count)
+        _, text, report = self.run_tool(server)
+        self.assertEqual(report["summary"]["probes_valid"], 2, text)
+        self.assertEqual(report["summary"]["inconclusive_reasons"], {"cache hit too short": 1})
+
     def test_warm_request_needs_a_loaded_model(self):
         args, _ = local_runtime.parse(["--model", TAG, "--base-url", self.serve("reuses").url])
         runtime = local_runtime.Ollama(args)
@@ -566,8 +610,17 @@ class LocalRuntimeTest(unittest.TestCase):
             code, text, report = self.run_tool(server, "--n", "10")
             self.assertEqual((code, report["verdict"]), (2, verdict))
             self.assertIn(", hit check: on\nverdict: " + verdict + end, text)
+        short = self.serve("reuses")        # 4 of 10 probes are not valid
+        for probe in range(4):
+            for number in (2, 4):
+                self.patch_reply(short, 6 * probe + number, prompt_eval_cached_count=1)
+        code, text, report = self.run_tool(short, "--n", "10")
+        self.assertEqual((code, report["summary"]["probes_valid"]), (2, 6), text)
+        self.assertIn("6 valid, 0 differed", text)
+        self.assertIn(", hit check: on\nverdict: no_verdict_too_few_valid_probes" + end, text)
         for kind in KINDS:
-            self.assertEqual(self.run_tool(self.serve(kind))[1].count("\nverdict: "), 1)
+            code, text, _ = self.run_tool(self.serve(kind))
+            self.assertEqual(text.count("\nverdict: "), 2 if code == 2 else 1)
 
     def test_another_model_in_the_reply_to_an_unload(self):
         server = self.serve("reuses")
@@ -604,8 +657,8 @@ class LocalRuntimeTest(unittest.TestCase):
             self.patch_reply(server, len(server.bodies) + number, done_reason="length")
         code, text, _ = self.run_tool(server)
         self.assertEqual(code, 0)
-        self.assertIn("\nNote: 1 of 3 probes had answers that were cut at the token limit. "
-                      "Only the text up to the cut was compared.\n", text)
+        self.assertIn("\nNote: 1 of 3 probes had answers that were cut, at --max-tokens or at the "
+                      "context length. Only the text up to the cut was compared.\n", text)
 
     def test_imported_module_is_not_changed(self):
         before = dict(vars(cachecheck))

@@ -29,11 +29,14 @@ import sys
 import threading
 import time
 from urllib.parse import urlsplit
+import zlib
 
 if __package__:
     from . import __version__, replay
+    from .log_convert import reply_identity
 else:
     from cachecheck import __version__
+    from log_convert import reply_identity
     import replay
 
 
@@ -274,7 +277,9 @@ class Recorder(ThreadingHTTPServer):
             if usable:
                 head, middle = row[:-1] + b',"request":', b',"response":'
                 first = self._write(head + request + middle + reply + b"}\n") + len(head)
-                call.where = (first, len(request)), (first + len(request) + len(middle), len(reply))
+                call.where = ((first, len(request), hashlib.sha256(request).digest()),
+                              (first + len(request) + len(middle), len(reply),
+                               hashlib.sha256(reply).digest()))
             else:
                 self._write(row + b"\n")
             call.written = True
@@ -300,7 +305,8 @@ class Recorder(ThreadingHTTPServer):
             for call in self.calls:
                 if call.blocks:
                     sessions.setdefault(call.session, []).append(call)
-                    owners.setdefault(call.reply_id, set()).add(call.session)
+                    if call.reply_id is not None:
+                        owners.setdefault(call.reply_id, set()).add(call.session)
             self.shared = {reply_id for reply_id, names in owners.items() if len(names) > 1}
             reports = [self._session(number, name, calls, drafts)
                        for number, (name, calls) in enumerate(sessions.items(), 1)]
@@ -394,8 +400,12 @@ class Recorder(ThreadingHTTPServer):
         return "unverified" if self.history == "transformed" else "append_only"
 
     def _slice(self, where):
-        self.capture.seek(where[0])
-        return self.capture.read(where[1])
+        start, size, known = where
+        self.capture.seek(start)
+        data = self.capture.read(size)
+        # Another program can have changed the file since.
+        _require(hashlib.sha256(data).digest() == known, "capture_changed")
+        return data
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -501,7 +511,22 @@ class _Handler(BaseHTTPRequestHandler):
                 self.bodies = self._judge(problem)
             except replay.InvalidReplay as error:
                 call.reason = str(error)
+        if call.reply_id is None:
+            call.reply_id = self._identity()
         self.server.settle(call, self.request_kept.hash.digest())
+
+    def _identity(self):
+        """For a call that is not usable. Another session can have got the same reply."""
+        kept = self.reply_kept
+        if self.call.status != 200 or kept.size > kept.limit:
+            return None
+        raw = b"".join(kept.parts)
+        try:
+            if self.reply_encoding != "identity":       # 47: gzip or deflate
+                raw = zlib.decompressobj(47).decompress(raw, kept.limit + 1)
+            return reply_identity(replay._decode(raw, kept.limit))
+        except (ValueError, RecursionError, OverflowError, zlib.error):
+            return None
 
     def _judge(self, problem):
         """Return both bodies if the call is usable. Raise the fixed reason if it is not."""
@@ -519,9 +544,7 @@ class _Handler(BaseHTTPRequestHandler):
         _require(unread is None, unread)
         _require(self.reply_encoding == "identity", "reply_compressed")
         reply, raw = self.reply_kept.json("reply")
-        # Not the id alone. It can be a short number, as in the replies of Ollama 0.32.6, and
-        # then two replies of the same second can have the same one by chance.
-        self.call.reply_id = json.dumps([reply.get(key) for key in ("id", "created", "choices")])
+        self.call.reply_id = reply_identity(reply)
         return request, raw
 
     def _request_body(self, chunked, length):
@@ -808,9 +831,7 @@ def _command(args, report):
         words = ["llm-cachecheck-replay"]
     else:       # started by its path, from an environment that is not active
         words = [sys.executable, "-m", "llm_cachecheck.replay"]
-    path = os.path.join(args.out, report["file"])
-    if path.startswith("-"):        # or it is read as an option
-        path = os.path.join(".", path)
+    path = os.path.abspath(os.path.join(args.out, report["file"]))
     words += ["import", path, "--expected", str(report["calls"]), "--target", "2"]
     if args.history:
         words += ["--history", args.history]
