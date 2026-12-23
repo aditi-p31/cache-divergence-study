@@ -803,9 +803,11 @@ def _cli(argv):
                           args.allow_host)
     except FileExistsError:
         raise replay.InvalidReplay("output_exists") from None
-    stop = threading.Event()
+    # Not an Event. Ctrl-C can come while the wait holds the lock of the Event, and then
+    # set() would wait for this lock for ever.
+    stop = []
     for name in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(name, lambda *_: stop.set())
+        signal.signal(name, lambda *_: stop.append(name))
     with server:
         host, port = server.server_address[:2]
         print("Recording. Set the base URL of your application to http://%s:%d%s"
@@ -817,9 +819,8 @@ def _cli(argv):
               file=sys.stderr, flush=True)
         thread = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
         thread.start()
-        # A wait without a limit would block Ctrl-C on some systems.
-        while not stop.wait(0.2):
-            pass
+        while not stop:
+            time.sleep(0.2)
         server.shutdown()
     return server.finish(), args
 

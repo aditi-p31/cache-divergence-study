@@ -39,6 +39,8 @@ class FakeOllama(ThreadingHTTPServer):
         self.patch = {}          # fields to override in a generated reply
         self.tag_patch = {}      # fields to add to the /api/tags entry
         self.cut_reply = None    # number of the generated reply to cut short
+        self.stalled = None      # number of the POST request that gets half of an error reply
+        self.posts = 0
         self.ignore_unload = False
         self.vram_by_load = None
         self.url = "http://127.0.0.1:%d" % self.server_address[1]
@@ -102,6 +104,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         size = int(self.headers["Content-Length"])
         body = json.loads(self.rfile.read(size).decode())
+        self.server.posts += 1
+        if self.server.posts == self.server.stalled:
+            self.send_response(500)
+            self.send_header("Content-Length", "200")
+            self.end_headers()
+            self.wfile.write(b"half of an")
+            self.rfile.read(1)      # until the client gives up
+            return
         status, data = self.server.chat(body)
         cut = bool(body["messages"]) and len(self.server.bodies) == self.server.cut_reply
         self.reply(status, data, cut)
@@ -241,12 +251,12 @@ class LocalRuntimeTest(unittest.TestCase):
     def test_another_server_version_at_the_end_gives_no_verdict(self):
         for versions, expected in ((["1", "1"], (0, "no_difference_detected")),
                                    (["1", "2"], (2, "no_verdict_setup_changed"))):
-            server, real = self.serve("reuses"), cachecheck.http_json
+            server, real = self.serve("reuses"), local_runtime.http_json
 
             def http_json(url, *args):
                 data = real(url, *args)
                 return {"version": versions.pop(0)} if url.endswith("/api/version") else data
-            with mock.patch.object(cachecheck, "http_json", http_json):
+            with mock.patch.object(local_runtime, "http_json", http_json):
                 code, text, report = self.run_tool(server)
             self.assertEqual((code, report["verdict"], versions), expected + ([],))
             if code:
@@ -326,6 +336,28 @@ class LocalRuntimeTest(unittest.TestCase):
         self.assertEqual((report["summary"]["probes_failed"],
                           report["summary"]["probes_valid"]), (1, 2))
         self.assertIn("no complete reply from /api/chat", text)
+
+    def test_error_reply_that_stalls_costs_one_probe_at_most(self):
+        whole = self.serve("reuses")
+        self.assertEqual(self.run_tool(whole)[0], 0)
+        for number, failed in ((3, 1), (whole.posts, 0)):   # the last request is the unload at the end
+            with self.subTest(number=number):
+                server = self.serve("reuses")
+                server.stalled = number
+                code, text, report = self.run_tool(server, "--timeout", "2")
+                self.assertEqual(report["summary"]["probes_failed"], failed)
+                self.assertEqual((code, report["summary"]["probes_valid"]), (2 if failed else 0, 3 - failed))
+                self.assertIn("no complete reply from /api/chat" if failed else
+                              "Could not unload the model at the end of the run.", text)
+
+    def test_no_proxy_gets_the_conversations(self):
+        server = self.serve("reuses")
+        # Nothing listens on port 9 of this computer, so a request to this proxy would fail.
+        proxy = dict.fromkeys(("http_proxy", "HTTP_PROXY", "all_proxy"), "http://127.0.0.1:9")
+        with mock.patch.dict(os.environ, proxy):
+            for name in ("no_proxy", "NO_PROXY"):
+                os.environ.pop(name, None)
+            self.assertEqual(self.run_tool(server, "--n", "1")[0], 0)
 
     def test_bad_url_gives_no_verdict(self):
         for url in ("nonsense", "http://127.0.0.1:port"):
@@ -409,7 +441,7 @@ class LocalRuntimeTest(unittest.TestCase):
     def refused(self, *argv):
         """Exit 2 with one line, before the first request."""
         text = io.StringIO()
-        with mock.patch.object(cachecheck, "http_json") as sent, contextlib.redirect_stdout(text):
+        with mock.patch.object(local_runtime, "http_json") as sent, contextlib.redirect_stdout(text):
             code = local_runtime.main(["--model", TAG] + list(argv))
         self.assertEqual((code, sent.call_count), (2, 0))
         line, end = text.getvalue().split("\n")
@@ -441,7 +473,7 @@ class LocalRuntimeTest(unittest.TestCase):
         folder = os.path.join(os.path.dirname(self.out), "new")
         text = io.StringIO()
         failure = cachecheck.RequestError("connection refused")
-        with mock.patch.object(cachecheck, "http_json", side_effect=failure), \
+        with mock.patch.object(local_runtime, "http_json", side_effect=failure), \
                 contextlib.redirect_stdout(text):
             code = local_runtime.main(["--model", TAG, "--out", os.path.join(folder, "r.json")])
         self.assertEqual((code, text.getvalue()),

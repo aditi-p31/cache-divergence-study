@@ -1111,6 +1111,40 @@ class Command(Case):
             self.assertEqual((done.returncode, json.loads(done.stdout.decode())["status"]), (0, "valid_trace"))
             self.assertEqual(words[5:], ["--expected", "3", "--target", "2"])
 
+    def test_ctrl_c_at_any_moment_of_the_wait(self):
+        """Python runs the handler in the main thread, also while this thread holds a lock."""
+        early = '''
+import os, signal, sys, threading
+sys.path.insert(0, sys.argv.pop(1))
+import record
+seen = []
+def line(frame, event, arg):
+    if event == "line" and len(seen) == 3:
+        seen.append(1)
+        os.kill(os.getpid(), signal.SIGINT)
+    return line
+def call(frame, event, arg):
+    if (threading.current_thread() is threading.main_thread() and frame.f_code.co_name == "wait"
+            and frame.f_code.co_filename == threading.__file__ and "waiter" in frame.f_code.co_varnames
+            and len(seen) < 3):
+        seen.append(1)
+        return line
+sys.settrace(call)
+sys.exit(record.main(sys.argv[1:]))
+'''
+        self.server = self.stand_in(None)
+        process = subprocess.Popen(
+            [sys.executable, "-B", "-c", early, str(HERE), "--upstream", self.server.url + "/v1", "--port", "0",
+             "--out", str(self.out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        while not process.stderr.readline().endswith("Stop with Ctrl-C.\n"):
+            pass
+        time.sleep(1)
+        process.send_signal(signal.SIGINT)
+        out, _ = process.communicate(timeout=10)
+        self.assertEqual(json.loads(out.splitlines()[0])["reason"], "no_chat_calls")
+
     def test_killed_recorder_leaves_nothing_that_import_accepts(self):
         self.start()
         for number in (1, 2, 3):

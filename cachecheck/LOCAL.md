@@ -223,4 +223,5 @@ so. The value is in the report under `loaded`.
   with other settings can behave differently.
 - Other traffic on the server can disturb a run.
 
-The report file holds every answer. Keep it private if your conversations are.
+The report file holds every answer. Keep it private if your conversations are. The command
+goes to the address in `--base-url` directly. It does not use a proxy, also if `http_proxy` is set.

@@ -33,6 +33,8 @@ import sys
 import time
 import traceback
 import types
+import urllib.error
+import urllib.request
 
 if __package__:
     import llm_cachecheck as cc
@@ -65,6 +67,22 @@ def full_name(tag):
     return tag if ":" in tag.rpartition("/")[2] else tag + ":latest"
 
 
+def without_proxy(function):
+    """The same function, but it ignores http_proxy and the proxy of the system.
+
+    A proxy would get every conversation. The function finds urllib among its module's
+    globals. This gives it a private copy of them, so the imported module is not changed.
+    """
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    names = types.SimpleNamespace(error=urllib.error, request=types.SimpleNamespace(
+        Request=urllib.request.Request, urlopen=direct.open))
+    return types.FunctionType(function.__code__, dict(vars(cc), urllib=names),
+                              function.__name__, function.__defaults__)
+
+
+http_json = without_proxy(cc.http_json)
+
+
 class Ollama:
     """Ollama's own HTTP API.
 
@@ -94,9 +112,10 @@ class Ollama:
 
     def _call(self, path, body=None):
         try:
-            data = cc.http_json(self.url + path, body, None, self.args.timeout)
-        except (http.client.HTTPException, ValueError) as exc:
-            # http_json lets a reply that was cut short and a bad URL through.
+            data = http_json(self.url + path, body, None, self.args.timeout)
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            # http_json lets a reply that was cut short and a bad URL through, and an error
+            # reply whose text does not arrive.
             raise cc.RequestError("no complete reply from %s: %s" % (path, exc)) from exc
         if not isinstance(data, dict):
             raise cc.RequestError("expected a JSON object from " + path)
