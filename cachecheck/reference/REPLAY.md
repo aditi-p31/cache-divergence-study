@@ -184,6 +184,15 @@ The supported request subset is intentionally explicit.
 
 ## Run on a controlled local server
 
+`llm-cachecheck-replay run-all` does steps 3 and 4 for you. It starts your server
+with the command you give, waits until it is ready, stops it after each run, and
+compares. It stops only the server that it started, and it refuses to begin if
+another server already uses the port. The exit code is 1 if an answer changed in
+any conversation, 2 if there is no verdict for at least one, and 0 otherwise. The
+folder of `--out-dir` must be new. It gets one receipt and one server log per run.
+
+To do it yourself:
+
 1. Save your plan as `plan.json` in a new private directory. From there run
    `llm-cachecheck-replay validate plan.json`. Retain a trusted copy of the
    plan and record the CacheCheck version.
@@ -195,8 +204,8 @@ The supported request subset is intentionally explicit.
    establish how a local service handles the data.
 3. **Start a fresh, empty server before each row** in the table below.
    Run only that row, confirm exit 0 and `status: recorded`, then stop the
-   server. Check the server logs privately for fresh execution. CacheCheck
-   never starts, stops or resets a process. An individual `run` records one
+   server. Check the server logs privately for fresh execution. The
+   `run` command never starts, stops or resets a process. An individual `run` records one
    receipt and cannot establish a result on its own.
 
 For example, set `URL=http://127.0.0.1:8080/v1` in a POSIX shell. Each row

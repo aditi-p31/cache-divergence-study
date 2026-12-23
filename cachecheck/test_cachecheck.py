@@ -220,10 +220,11 @@ class CacheCheckTests(unittest.TestCase):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             url = "http://127.0.0.1:%d" % free.getsockname()[1]
-        code, report, out = self.run_tool(argparse.Namespace(url=url), n="20")
-        self.assertEqual(code, 2)
-        self.assertEqual((report["summary"]["probes_failed"], report["summary"]["probes_valid"]), (1, 0))
-        self.assertEqual(out.splitlines(), ["No server answers at this address. Start it, or check --base-url."])
+        path, buf = os.path.join(self.tmp.name, "r.json"), io.StringIO()
+        with redirect_stdout(buf):
+            code = cachecheck.main(["--base-url", url, "--out", path])
+        self.assertEqual((code, os.path.exists(path)), (2, False))
+        self.assertEqual(buf.getvalue().splitlines(), ["No server answers at this address. Start it, or check --base-url."])
 
     def test_result_block_is_printed_and_safe_to_share(self):
         server = self.server(diverge=True)

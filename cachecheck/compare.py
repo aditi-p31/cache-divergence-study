@@ -1,15 +1,16 @@
-"""Compare two aggregate CacheCheck runs, counting newly divergent probes by position."""
+"""Compare two CacheCheck runs, for example before and after an upgrade, and find the new differences."""
 import argparse
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
+import sys
 
 if __package__:
-    from . import MANIFEST_VERSION, engine_build, manifest_digest
+    from . import MANIFEST_VERSION, MIN_VALID_SHARE, engine_build, manifest_digest
 else:
-    from cachecheck import MANIFEST_VERSION, engine_build, manifest_digest
+    from cachecheck import MANIFEST_VERSION, MIN_VALID_SHARE, engine_build, manifest_digest
 
 
 MODEL_FIELDS = ("requested_model", "reported_model", "reported_model_file")
@@ -158,8 +159,131 @@ class ManifestDigest(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
+# ---- Two full reports, as llm-cachecheck and llm-cachecheck-local write them ----
+
+class NotComparable(ValueError):
+    """The text is for the screen and names no conversation."""
+
+
+def load_report(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            report = json.load(fh)
+        rows = {int(r["probe"]): r for r in report["probes"]}
+        if not str(report["tool"]).startswith("llm-cachecheck ") or len(rows) != len(report["probes"]):
+            raise ValueError
+        for row in rows.values():
+            state(row, report)
+        planned = report["summary"]["probes_planned"]
+        report["summary"]["probes_valid"] + planned
+    except OSError as exc:
+        raise NotComparable("cannot read %s: %s" % (path, exc.strerror))
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError, RecursionError):
+        raise NotComparable("%s is not a full report of llm-cachecheck or llm-cachecheck-local" % path)
+    if report["summary"].get("serving_identity_changed") or report.get("setup_change"):
+        raise NotComparable("the server or model changed during the run of %s" % path)
+    if not any(state(row, report) for row in rows.values()):
+        raise NotComparable("%s has no conversation with a result" % path)
+    return report, rows, planned
+
+
+def state(row, report):
+    """"different", "same", or None if this conversation has no result."""
+    if not row["valid"] or 0 in [r["cached_tokens"] for r in row["cache_path"]]:
+        return None
+    if not row["paths_differ"]:
+        return "same"
+    second = (row.get("second_test") or {}).get("status")
+    return "different" if not report.get("confirm") or second == "confirmed" else None
+
+
+def setup(report):
+    """What must be equal in both runs, so that only the server or model is new."""
+    settings = report.get("settings") or report
+    found = {"command": report.get("command", "llm-cachecheck"), "mode": report.get("mode") or report.get("runtime"),
+             "--probes file": report.get("probe_file_sha256"), "--max-tokens": settings.get("max_tokens"),
+             "--seed": settings.get("seed"), "--temperature": settings.get("temperature") or 0,
+             "--completions": report.get("endpoint")}
+    return found
+
+
+def changes(before, after):
+    """Counts and probe numbers. No text, no id and no address."""
+    (old, old_rows, _), (new, new_rows, planned) = before, after
+    a, b = setup(old), setup(new)
+    for name in a:
+        if a[name] != b[name]:
+            raise NotComparable("the two runs used another %s. Make a new report with the same settings" % name)
+    lost = [n for n in range(1, planned + 1) if n not in old_rows]
+    if lost and before[2] < planned:
+        raise NotComparable("the earlier report has only %d of the %d conversations" % (before[2], planned))
+    found = {"new": [], "known": [], "gone": [], "no_result": [], "answer_without_cache_moved": []}
+    compared = 0
+    for n in range(1, planned + 1):
+        was = state(old_rows[n], old) if n in old_rows else None
+        now = state(new_rows[n], new) if n in new_rows else None
+        if now is None:
+            found["no_result"].append(n)
+        elif now == "different":
+            found["known" if was == "different" else "new"].append(n)
+        elif was == "different":
+            found["gone"].append(n)
+        texts = [r[n]["recompute_path"][0].get("content") for r in (old_rows, new_rows)
+                 if n in r and r[n]["valid"]]
+        if len(texts) == 2 and None not in texts:
+            compared += 1
+            if texts[0] != texts[1]:
+                found["answer_without_cache_moved"].append(n)
+    valid = planned - len(found["no_result"])
+    code = 1 if found["new"] else 2 if valid < MIN_VALID_SHARE * planned else 0
+    return dict({"schema_version": 1, "status": ("no_new_difference", "new_difference", "inconclusive")[code],
+                 "exit_code": code, "conversations": planned, "answers_compared": compared}, **found)
+
+
+def show_changes(result):
+    def line(words, key):
+        numbers = result[key]
+        listed = ", ".join(map(str, numbers[:12])) + (", ..." if len(numbers) > 12 else "")
+        return "  %-22s %3d%s" % (words, len(numbers), "   (probe%s %s)" % ("s" * (len(numbers) > 1), listed) if numbers else "")
+    print("Compared with the earlier report, %d conversations:" % result["conversations"])
+    print(line("new differences", "new"))
+    print(line("known differences", "known"))
+    print(line("no longer different", "gone"))
+    print(line("no result now", "no_result"))
+    moved, compared = len(result["answer_without_cache_moved"]), result["answers_compared"]
+    if compared:
+        print("Without the cache, %d of %d answers are not the same as in the earlier report.%s" % (
+            moved, compared, " The new setup changed them, not the cache." if moved else ""))
+    print({0: "No new difference.", 1: "The cache now changes answers that it did not change before.",
+           2: "Too few conversations have a result, so there is no verdict."}[result["exit_code"]])
+
+
+def compare_reports(argv):
+    parser = argparse.ArgumentParser(prog="llm-cachecheck-compare", allow_abbrev=False, description=
+                                     "Compare two full reports of llm-cachecheck or llm-cachecheck-local.")
+    parser.add_argument("before", help="report from before the upgrade, or your list of known differences")
+    parser.add_argument("after", help="report from after it")
+    parser.add_argument("--json", action="store_true", help="print the counts and probe numbers as JSON")
+    args = parser.parse_args(argv)
+    try:
+        result = changes(load_report(args.before), load_report(args.after))
+    except NotComparable as exc:
+        sys.stderr.write("No verdict: %s.\n" % exc)
+        return 2
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        show_changes(result)
+    return result["exit_code"]
+
+
 def main(argv=None):
-    parser = Parser(prog="llm-cachecheck-compare", description=__doc__, allow_abbrev=False)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len([a for a in argv if not a.startswith("-")]) == 2 and not {a for a in argv if a.startswith("-")} - {"--json"}:
+        return compare_reports(argv)
+    parser = Parser(prog="llm-cachecheck-compare", description=__doc__, allow_abbrev=False,
+                    epilog="With two full reports, give just the two files: llm-cachecheck-compare before.json "
+                           "after.json. The four files are for --share-only runs.")
     for name in ("baseline_report", "baseline_manifest", "candidate_report", "candidate_manifest"):
         parser.add_argument(name)
     for side in ("baseline", "candidate"):

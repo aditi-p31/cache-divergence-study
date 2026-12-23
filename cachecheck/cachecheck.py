@@ -943,14 +943,17 @@ def write_manifest(path, manifest, text):
         fh.write("\n")
 
 
-def is_report(path):
+TOOL = "llm-cachecheck "
+
+
+def is_report(path, tool=TOOL):
     """True for a full report of this command. Only such a file may be replaced."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             data = json.load(fh)
     except (OSError, ValueError, RecursionError):
         return False
-    return (isinstance(data, dict) and str(data.get("tool")).startswith("llm-cachecheck ")
+    return (isinstance(data, dict) and str(data.get("tool")).startswith(tool)
             and {"mode", "summary", "probes"} <= set(data))
 
 
@@ -960,7 +963,7 @@ def is_device(path):
             os.path.exists(path) and not os.path.isfile(path) and not os.path.isdir(path))
 
 
-def report_problem(path, probes):
+def report_problem(path, probes, tool=TOOL):
     """Why the report must not go to this path, or None."""
     if not path:
         return "it needs a file name"
@@ -971,7 +974,7 @@ def report_problem(path, probes):
     if os.path.exists(path):
         if probes and os.path.exists(probes) and os.path.samefile(path, probes):
             return "%s is the file of --probes" % path
-        if os.path.getsize(path) and not is_report(path):
+        if os.path.getsize(path) and not is_report(path, tool):
             return "%s exists and is not an earlier report of this command" % path
     folder = os.path.dirname(os.path.realpath(path))
     while not os.path.exists(folder):
@@ -994,7 +997,7 @@ def keep_earlier(path):
     raise OSError("no free name for the earlier report %s" % path)
 
 
-def write_report(args, report):
+def write_report(args, report, tool=TOOL):
     """Write the whole report beside its place first. Returns (path, name of a kept earlier report)."""
     text = json.dumps(report, indent=1)
     if is_device(args.out):
@@ -1018,7 +1021,7 @@ def write_report(args, report):
         os.remove(draft)
         raise
     # Look again, because a run takes its time.
-    problem = report_problem(args.out, args.probes)
+    problem = report_problem(args.out, args.probes, tool)
     if problem:
         sys.stderr.write("%s. It was not changed.\n" % problem)
         return draft, None
@@ -1157,7 +1160,7 @@ class _ProbeValue(argparse.Action):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in ("doctor", "serial", "study", "replay"):
+    if argv and argv[0] in ("doctor", "serial", "study", "replay", "repeat"):
         # Keep the standalone, single-file probe free of import-time dependencies.
         if not __package__:
             sys.stderr.write("Install llm-cachecheck to use these commands. The standalone probe accepts --help.\n")
@@ -1243,6 +1246,9 @@ def run_cli(argv, parser):
     ap.add_argument("--out", help="report file (cachecheck_report.json, or a "
                     "new cachecheck_summary.json with --share-only). Use "
                     "--share-only --out - for stdout only")
+    ap.add_argument("--baseline", metavar="REPORT",
+                    help="an earlier report of the same check. Exit code 1 then means a new "
+                         "difference. The ones in that report are known")
     ap.add_argument("--version", action="version", version=__version__)
     args = ap.parse_args(argv)
     args.response_ids = {}
@@ -1289,6 +1295,8 @@ def run_cli(argv, parser):
                  "--nocache-url")
     if args.logprobs and args.share_only:
         ap.error("--logprobs cannot be used with --share-only")
+    if args.baseline and args.share_only:
+        ap.error("--baseline needs the full report. For --share-only use llm-cachecheck-compare")
     if args.no_salt and args.mode != "two-servers":
         ap.error("--no-salt needs --mode two-servers")
     if args.private_manifest is not None and (args.completions or args.no_salt or args.temperature):
@@ -1320,6 +1328,15 @@ def run_cli(argv, parser):
     problem = report_problem(args.out, args.probes)
     if problem:
         ap.error("--out: %s. Nothing was changed. Choose a new name" % problem)
+    if args.baseline:
+        from importlib import import_module
+        compare = import_module(".compare", __package__) if __package__ else import_module("compare")
+        try:
+            baseline = compare.load_report(args.baseline)
+        except compare.NotComparable as exc:
+            ap.error("--baseline: %s" % exc)
+        if os.path.exists(args.out) and not args.out_is_default and os.path.samefile(args.out, args.baseline):
+            ap.error("--out and --baseline are the same file")
 
     props = server_props(args) if args.mode == "llamacpp" else {}
     if props.get("invalid_props"):
@@ -1332,15 +1349,16 @@ def run_cli(argv, parser):
 
     nonce = binascii.hexlify(os.urandom(4)).decode()
     probes = all_probes[:args.n]
-    results, failures, no_server = [], 0, False
+    results, failures = [], 0
     for i, probe in enumerate(probes, 1):
         try:
             r = run_probe(probe, i, args, nonce)
         except RequestError as exc:
             failures += 1
-            no_server = i == 1 and isinstance(getattr(exc.__context__, "reason", None), ConnectionRefusedError)
-            if no_server:
-                break
+            if i == 1 and isinstance(getattr(exc.__context__, "reason", None), ConnectionRefusedError):
+                print("No server answers at this address. Start it, or check %s." % (
+                    "--base-url and --nocache-url" if args.nocache_url else "--base-url"))
+                return 2
             print("probe %2d/%d: request failed: %s" % (i, len(probes), exc))
             continue
         results.append(r)
@@ -1376,10 +1394,6 @@ def run_cli(argv, parser):
     report.update(request_settings(args))
     written, kept = write_report(args, report)
 
-    if no_server:
-        print("No server answers at this address. Start it, or check %s." % (
-            "--base-url and --nocache-url" if args.nocache_url else "--base-url"))
-        return 2
     print()
     example = next((r for r in diverged if r["first_difference_char"] is not None), None)
     if example and not args.probes:
@@ -1445,6 +1459,15 @@ def run_cli(argv, parser):
     if args.serving_identity_changed:
         print("Inconclusive: model or server fingerprint changed during the run.")
         return 2
+    if args.baseline:
+        print()
+        try:
+            found = compare.changes(baseline, compare.load_report(written))
+        except compare.NotComparable as exc:
+            print("No comparison with --baseline: %s." % exc)
+            return 2
+        compare.show_changes(found)
+        return found["exit_code"]
     if any(r not in no_hit for r in diverged):
         return 1
     if failures or len(valid) - len(no_hit) < MIN_VALID_SHARE * len(probes):

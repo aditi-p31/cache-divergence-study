@@ -73,7 +73,8 @@ def check_trial_files(archive):
     """The offline guides, plans, collectors and tests must ship together."""
     source = Path(__file__).resolve().parents[1]
     members = {m.name.partition("/")[2]: m for m in archive if m.isfile()}
-    for path in ("STABILITY.md", "CONTROLS.md", "REPLAY.md", "stability.py",
+    for path in ("STABILITY.md", "CONTROLS.md", "REPLAY.md", "REPEAT.md", "repeat.py", "fresh_server.py",
+                 "test_repeat.py", "stability.py",
                  "controls.py", "serial_trial.py", "replay.py", "serial_collect.py",
                  "DOCTOR.md", "STUDY.md", "EVALUATION.md", "doctor.py", "study.py", "test_serial_collect.py",
                  "reference/DOCTOR.md", "reference/STUDY.md", "reference/EVALUATION.md",

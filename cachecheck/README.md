@@ -55,10 +55,11 @@ probe 10/20: DIFFERENT (from character 578)
 
 ## What you can find out
 
-- **Can I ship this upgrade?** [Compare two builds](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#compare-two-builds) and stop the release if a new difference appears.
+- **Can I ship this upgrade?** [Compare before and after](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/UPGRADE.md) and stop the release only for a new difference (version 0.11.0 or later).
 - **Did my eval score change, or only the wording?** [Check scored answers](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md).
 - **Did a ranking, route or label change?** [Compare decisions](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/STUDY.md).
 - **Can I trust the cache numbers my server reports?** [Run the doctor](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/DOCTOR.md).
+- **Do my answers repeat, and is the cache the reason?** [Ask them several times](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPEAT.md) (version 0.11.0 or later).
 - **Would my agent answer differently after a restart?** [Replay a saved session](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPLAY.md).
 
 <a id="aggregate-reports-for-ci"></a>

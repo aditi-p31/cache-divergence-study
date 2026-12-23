@@ -495,6 +495,9 @@ still be compared. Independently check the weights and deployment identity.
 
 ## Compare two builds
 
+With full reports, [two files and one command](../UPGRADE.md) are enough. This section is for
+`--share-only` runs, where prompts and answers must stay out of every file.
+
 **After upgrading CacheCheck**, capture fresh reports and private manifests
 for both builds with the same pinned installation. The comparison checks
 the version and source digest of each capture against the other. Two old

@@ -1,5 +1,8 @@
 # Preserve measured zeros in a vLLM 0.11.0 research build
 
+**You may not need this.** [`llm-cachecheck-repeat`](../../REPEAT.md) reads the server's own token
+counters and needs no change to vLLM. This page is for the strict paired trial.
+
 The [v0.11.0 nonstreaming chat handler](https://github.com/vllm-project/vllm/blob/v0.11.0/vllm/entrypoints/openai/serving_chat.py)
 tests the truth value of the cached-token count before emitting details.
 That skips zero. The [V1 scheduler](https://github.com/vllm-project/vllm/blob/v0.11.0/vllm/v1/core/sched/scheduler.py)

@@ -42,7 +42,7 @@ The recorder prints your next command:
 Next: llm-cachecheck-replay import recording/trace-1.jsonl --expected 2 --target 2 --out recording/trace-1-plan.json
 ```
 
-Run it. It saves a plan, which you can now [replay on your server](REPLAY.md#2-run-it-four-times).
+Run it. It saves a plan, which you can now [replay on your server](REPLAY.md#2-run-it).
 
 ## Good to know
 

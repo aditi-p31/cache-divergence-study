@@ -4,6 +4,12 @@
 
 - `--temperature` checks sampled answers, for apps that do not run at temperature 0.
   [How it works](reference/README.md#sampled-answers).
+- [`llm-cachecheck-repeat`](REPEAT.md) asks the same prompts several times with the cache on
+  and off, and shows which answers move. It also reads the counters of older vLLM versions.
+- [`llm-cachecheck-replay run-all`](REPLAY.md#2-run-it) starts and stops your server for
+  each replay, so the check after a restart is one command.
+- [Check an upgrade](UPGRADE.md): `--baseline before.json` makes a run fail only on new
+  differences, and `llm-cachecheck-compare before.json after.json` compares two saved reports.
 - A [one-page guide for vLLM](VLLM.md).
 - `--out` can no longer replace your `--probes` file or any file that is not an earlier
   report. An earlier report under the default name is kept with its date.

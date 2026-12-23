@@ -46,7 +46,8 @@ That is what we got with vLLM 0.33.0 and Qwen2.5-3B-Instruct (BF16) on an RTX 40
 | See changes too small to reach the text | add [`--logprobs`](reference/README.md#same-text-different-scores) |
 | Test vLLM's batch-invariant kernels | start the server with `VLLM_BATCH_INVARIANT=1` and run the check again |
 | Replay a recorded agent run | [follow these steps](REPLAY.md) |
-| Compare two vLLM versions | [compare two builds](reference/README.md#compare-two-builds) |
+| Ask the same prompts several times | [see which answers move](REPEAT.md) (version 0.11.0 or later) |
+| Compare two vLLM versions | [compare before and after](UPGRADE.md) (version 0.11.0 or later) |
 
 ## Good to know
 
@@ -55,7 +56,7 @@ That is what we got with vLLM 0.33.0 and Qwen2.5-3B-Instruct (BF16) on an RTX 40
 - Turn thinking off for models that think before they answer.
 - We ran this on vLLM 0.33.0. On another version, the tool stops with "no
   verdict" if the server ignores `cache_salt` or does not report cached tokens.
-  vLLM 0.11.0 [needs one more step](examples/serial_trial/VLLM_011.md).
+  For vLLM 0.11.0 [use this command](REPEAT.md).
 
 **Got a result? [Post it here](https://github.com/aditi-p31/cache-divergence-study/issues/new?template=cachecheck-result.yml).**
 No change is just as useful to know. The result block on your screen holds no

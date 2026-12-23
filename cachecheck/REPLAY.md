@@ -23,25 +23,26 @@ Then check it. Nothing is sent yet:
 llm-cachecheck-replay validate plan.json
 ```
 
-## 2. Run it four times
+<a id="2-run-it-four-times"></a>
+## 2. Run it
 
-**Start your server fresh before each line,** with prompt caching on and no other traffic.
-
-```sh
-URL=http://127.0.0.1:8080/v1
-llm-cachecheck-replay run plan.json --arm warm --base-url "$URL" --out w1.json
-llm-cachecheck-replay run plan.json --arm cold --base-url "$URL" --out c1.json
-llm-cachecheck-replay run plan.json --arm cold --base-url "$URL" --out c2.json
-llm-cachecheck-replay run plan.json --arm warm --base-url "$URL" --out w2.json
-```
-
-`warm` sends the whole conversation. `cold` starts at the request after the restart. Each one runs twice, to show that the answers repeat by themselves.
-
-## 3. Compare
+Stop your server. Then give the command that starts it, with prompt caching on:
 
 ```sh
-llm-cachecheck-replay compare plan.json w1.json c1.json c2.json w2.json
+llm-cachecheck-replay run-all plan.json --out-dir result \
+    --base-url http://127.0.0.1:8080/v1 \
+    --start "llama-server -m model.gguf --alias NAME --port 8080"
 ```
+
+It starts a fresh server four times: twice for the whole conversation, and twice from the restart on. Running each one twice shows whether the answers repeat by themselves. Then it compares them:
+
+```text
+conversation 1 of 1: the answer to request 14 changed after the restart
+```
+
+Give several plans to replay several conversations. If your server cannot be started this way, [run the four steps yourself](reference/REPLAY.md#run-on-a-controlled-local-server).
+
+## 3. Read the result
 
 | Exit code | Status | Meaning |
 |---|---|---|
@@ -56,6 +57,6 @@ llm-cachecheck-replay compare plan.json w1.json c1.json c2.json w2.json
 - **The server must report cached tokens.** vLLM needs `--enable-prompt-tokens-details`, SGLang `--enable-cache-report`.
 - **Supported requests:** `temperature` 0, a token limit, text messages and function tools. [Full list](reference/REPLAY.md#prepare-a-private-plan)
 - **A changed answer can be harmless.** The replay cannot tell whether your agent would still finish its task.
-- **Keep the plan private.** It holds your prompts. The result files hold no text, only checksums and token counts.
+- **Keep the plan private.** It holds your prompts. The result files hold no text, only checksums and token counts. The server logs are your server's own output.
 
 <a id="import-a-recorded-session-offline"></a>[All rules, reasons and limits](reference/REPLAY.md)

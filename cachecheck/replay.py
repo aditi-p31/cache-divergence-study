@@ -292,9 +292,9 @@ def _endpoint(value):
     return match[1].strip("[]"), int(match[2])
 
 
-def _post(endpoint, request):
+def _post(endpoint, request, timeout=120):
     # A direct numeric loopback connection. No redirects, proxy environment or retries.
-    conn = http.client.HTTPConnection(*endpoint, timeout=120)
+    conn = http.client.HTTPConnection(*endpoint, timeout=timeout)
     try:
         conn.request("POST", "/v1/chat/completions", body=_encode(request),
                      headers={"Content-Type": "application/json", "Accept": "application/json"})
@@ -600,6 +600,74 @@ def _compare(plan, receipts):
                 first_difference=first)
 
 
+REASONS = {
+    "control_changed": "this server does not give the recorded answers. The first other one is to request %s",
+    "unstable_repeats": "two equal runs gave different answers or token counts",
+    "no_hit_at_warm_target": "the server did not use its cache at the restart point. Is prompt caching on?",
+    "expected_cold_start": "the cache was not empty at the start",
+    "invalid_or_missing_cache_count": "the server does not report cached tokens. vLLM needs "
+                                      "--enable-prompt-tokens-details, SGLang --enable-cache-report",
+    "file_or_transport_error": "a request failed. See the server log",
+}
+
+
+def _run_all(args):
+    """Four fresh servers for each plan: warm, cold, cold, warm. Then the comparison."""
+    if __package__:
+        from .fresh_server import FreshServer, ServerProblem, say, split_command
+    else:
+        from fresh_server import FreshServer, ServerProblem, say, split_command
+    endpoint = _endpoint(args.base_url)
+    for name in ("timeout", "start_timeout"):
+        _require(getattr(args, name) is None or 0 < getattr(args, name) < 1e6, "invalid_arguments")
+    plans = [_plan(_read(path, PLAN_BYTES)) for path in args.plans]
+    folder = Path(args.out_dir)
+    folder.mkdir(mode=0o700, parents=True)
+
+    def post(endpoint, body):
+        return _post(endpoint, body, args.timeout or 600)
+
+    results = []
+    for number, plan in enumerate(plans, 1):
+        receipts, title = [], "conversation %d of %d" % (number, len(plans))
+        try:
+            for turn, arm in enumerate(("warm", "cold", "cold", "warm"), 1):
+                name = "%d-%d-%s" % (number, turn, arm)
+                with FreshServer(split_command(args.start), *endpoint, str(folder / (name + ".server.log")),
+                                 args.start_timeout or 900) as server:
+                    say("%s, run %d of 4 (%s): server ready after %.0f s" % (title, turn, arm, server.seconds))
+                    receipts.append(_collect(plan, arm, endpoint, post))
+                with open(folder / (name + ".json"), "xb",
+                          opener=lambda path, flags: os.open(path, flags, 0o600)) as out:
+                    out.write(_encode(receipts[-1]) + b"\n")
+            result = _compare(plan, receipts)
+        except InvalidReplay as error:
+            result = dict(status="inconclusive", exit_code=2, reason=str(error))
+        except RequestError:
+            result = dict(status="inconclusive", exit_code=2, reason="invalid_data")
+        except ServerProblem as error:
+            say(str(error))
+            result = dict(status="inconclusive", exit_code=2, reason="server_problem")
+        except (OSError, http.client.HTTPException):
+            result = dict(status="inconclusive", exit_code=2, reason="file_or_transport_error")
+        result["conversation"] = number
+        results.append(result)
+        if result["exit_code"] == 2:
+            words = REASONS.get(result["reason"], result["reason"])
+            say("%s: no verdict, %s" % (title, words % result["first_control_difference"] if "%s" in words else words))
+        elif result["exit_code"]:
+            say("%s: the answer to request %d changed after the restart" % (title, result["first_difference"]))
+        else:
+            say("%s: all %d answers after the restart matched" % (title, result["compared_requests"]))
+        if result.get("reason") == "server_problem":
+            break
+    codes = [r["exit_code"] for r in results]
+    code = 1 if 1 in codes else max(codes)
+    return dict(status=("agreement", "difference", "inconclusive")[code], exit_code=code,
+                conversations=len(plans), changed=codes.count(1), matched=codes.count(0),
+                no_verdict=len(plans) - codes.count(0) - codes.count(1), results=results)
+
+
 def _demo():
     def choice(text):
         return dict(index=0, finish_reason="stop", message=dict(role="assistant", content=text))
@@ -663,6 +731,17 @@ def _cli(argv):
     run.add_argument("--base-url", action=_Once, required=True,
                      help="http://127.0.0.1:PORT/v1 or http://[::1]:PORT/v1")
     run.add_argument("--out", action=_Once, required=True, help="new private receipt file")
+    every = commands.add_parser("run-all", help="start and stop your server for each run, then compare",
+                                allow_abbrev=False)
+    every.add_argument("plans", nargs="+", metavar="plan", help="one or more plan files")
+    every.add_argument("--start", action=_Once, required=True, metavar="COMMAND",
+                       help="command that starts your server with prompt caching on")
+    every.add_argument("--base-url", action=_Once, required=True,
+                       help="http://127.0.0.1:PORT/v1 or http://[::1]:PORT/v1")
+    every.add_argument("--out-dir", action=_Once, required=True, help="new private folder for results and server logs")
+    every.add_argument("--timeout", type=float, action=_Once, help="seconds for one answer (default 600)")
+    every.add_argument("--start-timeout", type=float, action=_Once,
+                       help="seconds for the start of the server (default 900)")
     compare = commands.add_parser("compare", help="check two or more receipts per arm offline")
     compare.add_argument("plan")
     compare.add_argument("receipts", nargs="+")
@@ -671,6 +750,8 @@ def _cli(argv):
         return _demo()
     if args.command == "import":
         return _import_trace(args)
+    if args.command == "run-all":
+        return _run_all(args)
     plan = _plan(_read(args.plan, PLAN_BYTES))
     if args.command == "compare":
         _require(4 <= len(args.receipts) <= 32, "need_balanced_repeats")

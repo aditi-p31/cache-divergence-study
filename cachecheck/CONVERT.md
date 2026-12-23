@@ -39,7 +39,7 @@ llm-cachecheck-convert calls.jsonl --session support-1 --expected 2 --target 2 -
 
 ## 3. Replay it
 
-The command prints your next command. Run it. It saves a plan, which you can now [replay on your server](REPLAY.md#2-run-it-four-times).
+The command prints your next command. Run it. It saves a plan, which you can now [replay on your server](REPLAY.md#2-run-it).
 
 ## Good to know
 
