@@ -109,8 +109,10 @@ For Ollama it needs version 0.8.0 or newer:
 python3 -m pip install -U llm-cachecheck
 ```
 
-The second test of a difference and `--runtime openai-compatible` are newer than 0.8.0 and not on PyPI yet.
-For these, install from a copy of this repository:
+The second test of a difference and `--runtime openai-compatible` need version 0.9.0 or newer. `--version`
+prints the version that you have.
+
+Or install the newest state from a copy of this repository, in a virtual environment:
 
 ```sh
 git clone https://github.com/aditi-p31/cache-divergence-study
@@ -119,14 +121,6 @@ python3 -m venv cachecheck-env
 . cachecheck-env/bin/activate        # Windows: cachecheck-env\Scripts\activate
 python3 -m pip install ./cachecheck
 ```
-
-Or in one line, without a clone. Put a commit in place of `REF`. We have not run this line:
-
-```sh
-python3 -m pip install "https://github.com/aditi-p31/cache-divergence-study/archive/REF.zip#subdirectory=cachecheck"
-```
-
-Both installs print 0.8.0 for `--version`. `llm-cachecheck-local --help` lists `--runtime` only in the newer one.
 
 **On a network without internet access,** build the package once on a computer that has the repository, and
 carry the one file over. It needs no other package:

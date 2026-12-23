@@ -6,7 +6,7 @@ Add this step to a job in GitHub Actions:
 
 ```yaml
       - id: cachecheck
-        uses: aditi-p31/cache-divergence-study/cachecheck/action@REF
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.9.0
         with:
           mode: hosted
           provider: anthropic
@@ -18,7 +18,7 @@ Add this step to a job in GitHub Actions:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-Replace `MODEL`, and replace `REF` with the full hash of a commit that has the folder `cachecheck/action`. The runner needs `python3`.
+Replace `MODEL`. The runner needs `python3`. For a step that can never change, use the full hash of a commit in place of the tag.
 
 **The step has not run on GitHub yet, and no real provider was called.** Its script was run on one computer with stand-in servers. You can do the same, without a key:
 

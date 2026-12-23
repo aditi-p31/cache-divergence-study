@@ -44,18 +44,10 @@ probe 10/20: DIFFERENT (from character 578)
 | vLLM | add `--mode one-server --model MODEL`. Start the server with `--enable-prompt-tokens-details` |
 | SGLang | add `--mode one-server --model MODEL`. Start the server with `--enable-cache-report` |
 | Ollama | [`llm-cachecheck-local --model TAG`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) |
-| Another local server, such as MLX LM | [`llm-cachecheck-local --runtime openai-compatible`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md#other-local-servers) (new). Tried so far only with `llama-server` |
-| A hosted API, such as Anthropic or OpenAI | [`llm-cachecheck-hosted`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md) (new). Tried for real with OpenAI only |
+| Another local server, such as MLX LM | [`llm-cachecheck-local --runtime openai-compatible`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md#other-local-servers). Tried so far only with `llama-server` |
+| A hosted API, such as Anthropic or OpenAI | [`llm-cachecheck-hosted`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md). Tried for real with OpenAI only |
 | Your own prompts | add [`--probes my_conversations.jsonl`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations) |
 | Your app's real conversations | [record them](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) |
-
-The commands marked new are not on PyPI yet. Get them from this repository (about 2 MB):
-
-```sh
-git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
-cd cache-divergence-study && git sparse-checkout set cachecheck
-pip install ./cachecheck
-```
 
 ## What you can find out
 
@@ -66,7 +58,7 @@ pip install ./cachecheck
 - **Would my agent answer differently after a restart?** [Replay a saved session](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPLAY.md).
 
 <a id="aggregate-reports-for-ci"></a>
-**In CI:** exit code 0 means no difference was found, 1 means at least one answer changed, and 2 means the run could not tell. `--share-only` keeps prompts and answers out of the report. [CI guide](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#aggregate-reports-for-ci) · [Ready-made steps for hosted models and Ollama](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CI.md) (new)
+**In CI:** exit code 0 means no difference was found, 1 means at least one answer changed, and 2 means the run could not tell. `--share-only` keeps prompts and answers out of the report. [CI guide](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#aggregate-reports-for-ci) · [Ready-made steps for hosted models and Ollama](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CI.md)
 
 ## Found a difference?
 

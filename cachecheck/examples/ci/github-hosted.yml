@@ -1,6 +1,6 @@
 # Checks a hosted model with your key. Paid calls: 40, and at most 75 if every probe differs.
-# Copy it to .github/workflows/. Put the full commit of the version you want in place of REF,
-# and your model in place of MODEL. A pull request from a fork gets no secret. The step then
+# Copy it to .github/workflows/ and put your model in place of MODEL. For a step that can never
+# change, put a full commit in place of the tag of CacheCheck. A pull request from a fork gets no secret. The step then
 # shows a warning and no verdict. This file was not run on GitHub.
 name: CacheCheck hosted
 on:
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - id: cachecheck
-        uses: aditi-p31/cache-divergence-study/cachecheck/action@REF
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.9.0
         with:
           mode: hosted
           provider: anthropic

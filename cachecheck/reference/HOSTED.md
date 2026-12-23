@@ -46,10 +46,13 @@ prompts. Short answers leave less room for a difference to show.
 
 ## Install it
 
-This command is not in `llm-cachecheck` 0.8.0 on PyPI. Install it from a copy of this
-repository that has `cachecheck/hosted.py`.
+It needs version 0.9.0 or newer:
 
-Get the repository, make a virtual environment and install into it:
+```sh
+python3 -m pip install -U llm-cachecheck
+```
+
+Or install the newest state from a copy of this repository, in a virtual environment:
 
 ```sh
 git clone https://github.com/aditi-p31/cache-divergence-study
@@ -58,15 +61,6 @@ python3 -m venv cachecheck-env
 . cachecheck-env/bin/activate        # Windows: cachecheck-env\Scripts\activate
 python3 -m pip install ./cachecheck
 ```
-
-Or in one line, without a clone:
-
-```sh
-python3 -m pip install "https://github.com/aditi-p31/cache-divergence-study/archive/REF.zip#subdirectory=cachecheck"
-```
-
-Put a commit, a branch or a tag in place of `REF`. It must hold the file `cachecheck/hosted.py`. The
-release of 0.8.0 does not. This one-line install was not run by us.
 
 **On a network without internet access,** build the package once on a computer that has the repository, and
 carry the one file over. It needs no other package:

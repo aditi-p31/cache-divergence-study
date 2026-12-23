@@ -5,9 +5,7 @@ See if the answer of a hosted model changes when the provider reads your prompt 
 **Tried for real with OpenAI Chat Completions only** ([two runs](reference/HOSTED.md#real-runs)). The other providers were tested only with stand-in servers that follow their documentation.
 
 ```sh
-git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
-cd cache-divergence-study && git sparse-checkout set cachecheck
-pip install ./cachecheck
+pip install -U llm-cachecheck
 ```
 
 Then set your key and check one conversation:

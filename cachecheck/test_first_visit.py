@@ -784,13 +784,12 @@ class GuideTest(Case):
     def test_the_guides_say_how_to_get_it(self):
         local, page = (test_ci.read(os.path.join(HERE, "reference", n))
                        for n in ("LOCAL.md", "HOSTED.md"))
-        address = re.search(r'"(https://\S+/archive/REF\.zip#subdirectory=cachecheck)"', test_ci.read(
-            os.path.join(HERE, "examples", "ci", "gitlab-ci.yml"))).group(1)
         for text in (local, page):
             part = text[text.index("## Install it"):]
             part = part[:part.index("\n## ")]
             for words in ("git clone https://github.com/aditi-p31/cache-divergence-study",
-                          "python3 -m venv", address, "pip wheel", "--no-index"):
+                          "python3 -m venv", "pip install -U llm-cachecheck", "pip wheel",
+                          "--no-index"):
                 self.assertIn(words, part)
         for word in ("`telemetry_unknown`", "`inconsistent_comparison`", "`client`"):
             self.assertIn(word, local)

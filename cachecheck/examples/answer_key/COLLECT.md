@@ -103,7 +103,7 @@ Start with the [offline rehearsal](README.md#rehearse-the-trusted-collector). Ru
 
 A completed score alone does not tell you which files the collector checked. For a release using service records, call `compare_traced` in your trusted collector **instead of** running two separate checks and a standalone scoring process. This function checks the same private copies that the job scores. It returns before scoring on a trace failure. The original CLI and `check.py` commands remain available for score-only work.
 
-Run one job per process with a private working directory and `umask 077`. Use the matching 0.8.0 installation and keep the reviewed `check.py` and `verify_traces.py` together beside the trusted collector. Keep the collector and its imports outside the incoming data directory. Disable command tracing and keep both output streams private until inspected.
+Run one job per process with a private working directory and `umask 077`. Use the matching 0.9.0 installation and keep the reviewed `check.py` and `verify_traces.py` together beside the trusted collector. Keep the collector and its imports outside the incoming data directory. Disable command tracing and keep both output streams private until inspected.
 
 - Set `protected_settings`, `plan`, `baseline`, `candidate` and `new_xml` to the same five paths as the scoring command below. Use a fresh report path. Protect the settings independently of all incoming files.
 - Supply one approved `trial_id`, the shared `template_id` and two distinct deployment IDs from the rollout plan. For exact answers those IDs must match the build fields in the protected settings. For recorded grades give the IDs separately and use the [recorded grade settings](README.md#replay-existing-grades).
@@ -134,7 +134,7 @@ code = compare_traced(
 raise SystemExit(code)
 ~~~
 
-After adapting the collector to your logs, set `COLLECTOR_DIR` to its absolute trusted directory. From a separate private working directory, with the 0.8.0 virtual environment active, launch your script and keep its exit status. A missing module is a setup failure.
+After adapting the collector to your logs, set `COLLECTOR_DIR` to its absolute trusted directory. From a separate private working directory, with the 0.9.0 virtual environment active, launch your script and keep its exit status. A missing module is a setup failure.
 
 ~~~sh
 set +x
@@ -146,11 +146,11 @@ A pass requires the current process exit 0, one JSON result with `exit_code` 0 a
 
 This checks the joined identities and observations you supply. It cannot detect discarded service records upstream, an incorrect claim repeated in both sources, or a mislabeled machine. Independently check log completeness, response provenance, cache isolation and any externally supplied grades.
 
-After installing `llm-cachecheck==0.8.0`, run `python -IB test_job.py -k collector` here for additional tests of both answer formats, a changed delivery, missing evidence and failures at the end of a stream. A passing self-test does not authorize a release.
+After installing `llm-cachecheck==0.9.0`, run `python -IB test_job.py -k collector` here for additional tests of both answer formats, a changed delivery, missing evidence and failures at the end of a stream. A passing self-test does not authorize a release.
 
 ## Record both builds
 
-Use the same settings, prompt template and tokenizer. Confirm backend identity, fresh execution, successful completion and cache state from independent service evidence. A single model alias and a token count cannot establish these conditions. Use the [CacheCheck 0.8.0 request and response contract](../recorded_chat/README.md) for the accepted subset.
+Use the same settings, prompt template and tokenizer. Confirm backend identity, fresh execution, successful completion and cache state from independent service evidence. A single model alias and a token count cannot establish these conditions. Use the [CacheCheck 0.9.0 request and response contract](../recorded_chat/README.md) for the accepted subset.
 
 For each question record **A1, B1, B2, A2** in that order. A is a verified warm read, B a verified cold control. Keep the same order in both builds. Exclude separate ungraded primes. Never sort, relabel, discard or fill in missing attempts. Ten cases use 40 scored requests per build, plus any priming. Prefer compatible existing records. New inference can incur costs.
 

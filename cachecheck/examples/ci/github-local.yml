@@ -1,7 +1,7 @@
 # Checks a local Ollama that an earlier step started. Needs a runner of your own that has Ollama
 # 0.33.3 or newer and the model. The command never downloads a model. It unloads and loads the
-# model many times, so nothing else may use this server. Put the full commit of the version you
-# want in place of REF, and the tag from "ollama list" in place of TAG. For another server set
+# model many times, so nothing else may use this server. Put the tag from
+# "ollama list" in place of TAG. For another server set
 # runtime, and unload-call if it has one. reference/LOCAL.md has a table.
 # This file was not run on GitHub.
 name: CacheCheck local
@@ -24,7 +24,7 @@ jobs:
           done
           exit 1
       - id: cachecheck
-        uses: aditi-p31/cache-divergence-study/cachecheck/action@REF
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.9.0
         with:
           mode: local
           base-url: http://127.0.0.1:11500

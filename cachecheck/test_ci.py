@@ -21,6 +21,7 @@ import unittest
 import xml.etree.ElementTree as ElementTree
 from unittest import mock
 
+import cachecheck
 import ci_report
 import hosted
 import local_runtime
@@ -875,7 +876,7 @@ class ActionTest(Case):
                                                                          "action.yml")]:
             for action, ref in re.findall(r"uses: ([^@\s]+)@(\S+)", read(path)):
                 if action == "aditi-p31/cache-divergence-study/cachecheck/action":
-                    self.assertEqual(ref, "REF")
+                    self.assertEqual(ref, "cachecheck-v" + cachecheck.__version__)
                 else:
                     self.assertTrue(PIN.fullmatch(ref), (path, action))
                     found += 1
@@ -1044,7 +1045,7 @@ class ExampleTest(Case):
         text = read(os.path.join(CI, "gitlab-ci.yml"))
         lines = re.findall(r"^    - (.*)$", text[text.index("script:"):text.index("allow_f")], re.M)
         self.assertEqual(len(lines), 2)
-        self.assertIn("pip install", lines[0])
+        self.assertTrue(lines[0].endswith(" llm-cachecheck==" + cachecheck.__version__), lines[0])
         for kind, code in (("same", 0), ("differs", 1), ("differs-once", 2)):
             with self.subTest(kind), StandIn("anthropic", kind) as server:
                 server.once = 3

@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## Not released yet
+## 0.9.0
 
 - Check a hosted model with [`llm-cachecheck-hosted`](HOSTED.md). It was run for real
   with OpenAI only. `--short-answers` helps with models that word each answer differently.

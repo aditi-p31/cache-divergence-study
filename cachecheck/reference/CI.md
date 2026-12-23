@@ -67,7 +67,7 @@ installs nothing. A step with a hosted model:
 
 ```yaml
       - id: cachecheck
-        uses: aditi-p31/cache-divergence-study/cachecheck/action@REF
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.9.0
         with:
           mode: hosted
           provider: anthropic
@@ -79,7 +79,7 @@ installs nothing. A step with a hosted model:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-Put the full commit of the version you want in place of `REF`. GitHub recommends a full commit for
+For a step that can never change, put the full commit in place of the tag. GitHub recommends that for
 every action [1]. The example files do this for the other actions they use.
 
 Complete workflows, to copy into `.github/workflows/`:

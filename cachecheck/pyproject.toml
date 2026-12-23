@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "llm-cachecheck"
 dynamic = ["version"]
-description = "Check whether prompt caching changes your model's answers in llama.cpp, vLLM, SGLang and Ollama"
+description = "Check whether prompt caching changes your model's answers in llama.cpp, vLLM, SGLang, Ollama and hosted APIs"
 readme = "README.md"
 requires-python = ">=3.8"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Aditi Patodiya" }]
-keywords = ["llm", "inference", "prefix caching", "kv cache", "prompt cache", "reproducibility", "nondeterminism", "llama.cpp", "vllm", "sglang", "ollama", "litellm"]
+keywords = ["llm", "inference", "prefix caching", "kv cache", "prompt cache", "reproducibility", "nondeterminism", "llama.cpp", "vllm", "sglang", "ollama", "litellm", "openai", "anthropic", "bedrock"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
