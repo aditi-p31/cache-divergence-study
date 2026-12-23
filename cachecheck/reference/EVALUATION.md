@@ -85,6 +85,7 @@ llama-server -m model.gguf -np 1 -c 4096 --cache-ram 0 --host 127.0.0.1 --port 8
 ```
 
 In another terminal, from the `cachecheck/` directory, run the following.
+Add `--port N` to the first command if the server does not use port 8080.
 Set `CACHECHECK_API_KEY` privately if the server requires it.
 
 ```sh

@@ -43,6 +43,11 @@ each reply. Restart all processes before collecting actual observations.
 | `repeat_missed` | Confirm the prefix is long enough for at least one cache block. Check routing, batching and eviction. |
 | `duplicate_response_id`, `order_changed` or `incomplete_coverage` | Inspect retries, skipped requests and interleaved traffic. Preserve every attempt. Repeat on isolated processes if ambiguous. |
 | `scope_changed` | Check the run, process and cache policy in both independent exports. |
+| `invalid_request` | The request needs `"temperature": 0`, one token limit and no streaming. |
+| `invalid_reply` or `missing_usage` | Save the complete raw reply, with one answer and its token counts. |
+| `request_changed` or `fingerprint_changed` | The request, model, prompt length or build is not the same in every reply. |
+| `invalid_engine_event` or `invalid_capture` | Check the fields of the two exports, see the sections below. |
+| `invalid_arguments`, `invalid_input` or `private_output_failed` | Check the options, the JSON files and the output path. An existing file is never replaced. |
 
 **vLLM 0.11.0.** The stock nonstreaming chat handler can omit a measured zero
 even with prompt token details enabled. A missing field, a launch flag, a global

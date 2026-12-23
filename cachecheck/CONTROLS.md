@@ -1,27 +1,30 @@
 # Is it the cache, or is this question just unstable?
 
-Some answers changed in an earlier test. This check tells you if the cache is behind it. Each question that changed gets a partner that did not. Both are asked again and again, with the cache and without it, in alternating order.
+Some answers changed in an earlier test. This check shows if the change goes with the cache. Each question that changed gets a partner that did not. Both are asked again and again, with the cache and without it, in alternating order.
 
 ## Try it
 
-From the `cachecheck` folder, without a model:
+This works in any folder, without a model:
 
 ```sh
+pip install llm-cachecheck
 llm-cachecheck-controls demo
 ```
 
-The example has one pair of questions:
+The report is JSON on one line. It is about one pair of questions:
 
 | Question | With the cache | Without the cache |
 |---|---|---|
 | Changed before | always one ranking | always a different ranking |
 | Its partner | the same ranking | the same ranking |
 
-Each question agrees with itself, and only the first one depends on the cache. The report counts this as `matched_repeatable_splits.affected_only: 1`.
+Each question agrees with itself, and only the first one depends on the cache. In the report this is `"affected_only": 1`.
 
 ## Use your own questions
 
-1. Write a plan with your pairs. Start from the [example plan](examples/controls/plan.json).
+You send the requests yourself here. If you do not have pairs yet, start with the [serial trial](examples/serial_trial/README.md#start-with-the-installed-commands): it sends the requests for you and shows which answers change.
+
+1. Write a plan with your pairs. Start from the [example plan](examples/controls/plan.json). It also holds [a hash of each request](reference/CONTROLS.md#freeze-the-design-before-testing), so that nobody can swap a question later.
 2. Print the order of the requests:
 
    ```sh

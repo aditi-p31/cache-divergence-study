@@ -4,13 +4,14 @@ You ran the same test several times. This check counts how many answers changed 
 
 ## Try it
 
-From the `cachecheck` folder, without a model:
+This works in any folder, without a model:
 
 ```sh
-python3 stability.py check examples/stability/plan.json examples/stability/observations.jsonl --locations
+pip install llm-cachecheck
+llm-cachecheck-stability demo
 ```
 
-The example has two questions and four runs:
+The report is JSON on one line. It is about two questions and four runs:
 
 | Question | Run 1 | Run 2 | Run 3 | Run 4 |
 |---|---|---|---|---|
