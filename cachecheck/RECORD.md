@@ -198,7 +198,7 @@ usable are compared too, but not streamed ones and not those packed in another w
 or deflate. A session has the status
 `mixed_routes` if its calls did not all have the same path and query. A gateway can send
 them to different models, and a replay uses one address only. Other reasons come from the import check, with
-the `position` of the request. Two are common. `unsupported_decoding` can mean that the
+the `position` of the request. Three are common. `unsupported_decoding` can mean that the
 request has no `"temperature": 0`. `history_answer_changed` means that the application
 did not send the last answer back as it was, for example without its thinking text.
 `invalid_serving_identity` means that a reply named another model than the request. The
