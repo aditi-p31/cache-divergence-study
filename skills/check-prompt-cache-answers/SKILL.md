@@ -18,7 +18,7 @@ CacheCheck asks a model the same question with the cache in use and without it, 
 llm-cachecheck --version
 ```
 
-Version 0.9.0 or newer is right. If the command is missing or older, ask the user, then install it:
+Version 0.10.0 or newer is right. If the command is missing or older, ask the user, then install it:
 
 ```sh
 python3 -m pip install -U llm-cachecheck
@@ -35,6 +35,8 @@ python3 -m pip install -U llm-cachecheck
 | Ollama | `llm-cachecheck-local --model TAG`. At another address add `--base-url URL` |
 | another local server | `llm-cachecheck-local --runtime openai-compatible --base-url URL --model MODEL --preflight` |
 | a hosted API | `llm-cachecheck-hosted --provider openai --model MODEL --dry-run` |
+
+For a base model or a server without a chat address, add `--completions` to `llm-cachecheck`.
 
 The server must report how many tokens came from its cache. Some need a start option for that:
 
@@ -78,7 +80,7 @@ Do not restart a server of the user without asking.
    - vLLM: `--no-enable-prefix-caching`
    - SGLang: `--disable-radix-cache`
    - Ollama: there is no single option that we know of. The check itself unloads the model to get an answer without the cache
-4. What it does not mean. No difference in a few questions does not prove that there is none. A result holds for this model, this server version and these questions.
+4. What it does not mean. No difference in a few questions does not prove that there is none. A result holds for this model, this server version and these questions. To see if token scores moved although the text stayed the same, add `--logprobs` to `llm-cachecheck`.
 
 **No difference, but the user's results still vary?** Then look for another cause, in this order:
 
