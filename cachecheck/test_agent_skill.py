@@ -56,7 +56,7 @@ class AgentSkill(unittest.TestCase):
     def test_options_named_alone_exist(self):
         """The start options of the servers are not options of CacheCheck. They stand in the guides."""
         known = "".join(self.help_of(c) for c in ("llm-cachecheck", "llm-cachecheck-local", "llm-cachecheck-hosted"))
-        known += read(HERE, "README.md")
+        known += read(HERE, "README.md") + read(HERE, "VLLM.md")
         for option in re.findall(r"`[^`\n]*?(--[a-z-]+)[^`\n]*`", self.text):
             self.assertRegex(known, re.escape(option) + r"(?![\w-])")
 
