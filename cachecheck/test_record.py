@@ -100,6 +100,11 @@ class Case(unittest.TestCase):
         self.assertNotIn("PRIVATE", json.dumps(result))
         return result
 
+    def wait_for_rows(self, active=0):
+        """The row of a call follows its reply, so an application can be ahead of it."""
+        with self.recorder.lock:
+            self.assertTrue(self.recorder.lock.wait_for(lambda: self.recorder.active == active, 20))
+
     def rows(self):
         lines = (self.out / "calls.jsonl").read_text(encoding="utf-8").splitlines()
         return [json.loads(line) for line in lines]
@@ -747,6 +752,7 @@ class Stopping(Case):
         end = time.monotonic() + 20
         while len(self.server.received) < 4 and time.monotonic() < end:
             time.sleep(0.01)
+        self.wait_for_rows(active=1)
         real = self.recorder._draft
 
         def draft(*args):
@@ -796,6 +802,7 @@ class Safety(Case):
         self.record()
         for number in (1, 2):
             self.send(post(turn(number)))
+        self.wait_for_rows()
         path = self.out / "calls.jsonl"
         text = path.read_bytes()
         self.assertEqual(text.count(b"Made-up reply 3"), 1)
