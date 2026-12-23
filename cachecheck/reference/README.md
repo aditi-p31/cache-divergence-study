@@ -144,11 +144,18 @@ If you run it, an [issue](https://github.com/aditi-p31/cache-divergence-study/is
 
 Two server processes can also differ for other reasons. To check that, start
 both with prefix caching off and run with `--skip-hit-check`. Every probe
-should come out the same.
+should come out the same. If the servers report zero cached tokens, the run
+still ends with exit code 2, because it did not test the cache.
+
+With `--skip-hit-check` the tool compares only the texts. The report then says
+`"cache_use": "not confirmed"`. If a server does report cached tokens and they
+show that the cache was not used, or was used on both sides, there is no verdict.
 
 Options: `--probes` reads your own conversations (next section), `--n` sets
 the number of probes (default: all), `--max-tokens` the answer length
-(default 256), `--out` the JSON report path. If your server caches in blocks or
+(default 256), `--out` the JSON report path. An earlier report under the default
+name is kept with its date, and one that you name yourself is replaced. Any other
+file is refused before the first request, also your `--probes` file. If your server caches in blocks or
 pages larger than 32 tokens, set `--hit-tolerance` to that size, or cache hits
 can look too short. With large pages, also ask for longer turn-1 answers, so
 the hit can reach past the prompt.
@@ -244,15 +251,17 @@ llm-cachecheck --base-url http://127.0.0.1:8080 --logprobs
 
 ```text
 0 of 8 answers changed with the cache on.
-Token scores moved in 8 of 8, in 8 of them without a change in the text.
-Largest move: 0.0034 with the cache, 0.0000 when the same request was repeated.
+Token scores moved in 8 of 8, in 8 of them without a change in the text (319 tokens compared).
+Largest move: 0.0034 with the cache, 0 when the same request was repeated.
 ```
 
 This is a real run on a laptop CPU with llama.cpp and `--n 8 --max-tokens 40`. The
 model was Qwen2.5-Coder 0.5B in 32-bit, converted from its 4-bit file.
 
 Scores are compared up to the first token that differs. The exit code still
-depends on the text only. The server must return `logprobs`.
+depends on the text only. The server must return `logprobs` for every token. If
+the list is not complete, the scores of that conversation are not compared, and
+the tool says so.
 
 ## Run it on your own conversations
 

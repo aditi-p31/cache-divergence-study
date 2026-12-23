@@ -825,7 +825,7 @@ class ShareOnlyTests(unittest.TestCase):
 
     def test_share_server_modes(self):
         for mode, extra in [("one-server", []),
-                            ("two-servers", ["--nocache-url", "https://" + self.secret])]:
+                            ("two-servers", ["--nocache-url", "https://other"])]:
             code, report = self.invoke("--out", "-", "--mode", mode, *extra)
             self.assertEqual((code, report["mode"], report["hit_tolerance"]), (0, mode, 32))
             self.assertIsNone(report["summary"]["multiple_slots"])
@@ -893,7 +893,10 @@ class ShareOnlyTests(unittest.TestCase):
                 code, report = self.invoke("--mode", "two-servers", "--nocache-url", cold,
                                            "--out", "-", responder=reply)
                 self.assertEqual(code, expected)
-                self.assertEqual("invalid_response_id" in report["issues"], expected == 2)
+                if expected:        # one server under two spellings is refused before the first request
+                    self.assertEqual((report, self.calls), (None, 0))
+                else:
+                    self.assertNotIn("invalid_response_id", report["issues"])
 
     def test_failures_take_precedence(self):
         def fail_after_one(*args):

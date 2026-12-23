@@ -184,9 +184,10 @@ class CompletionsTests(unittest.TestCase):
         plain = self.server(caching=False, counts=False)
         self.assertEqual(self.two(cached, plain, "--n", "2", "--no-salt")[0], 2)
         cached = self.server(diverge=True, counts=False)
-        code, _, out = self.two(cached, plain, "--n", "2", "--no-salt", "--skip-hit-check")
+        code, report, out = self.two(cached, plain, "--n", "2", "--no-salt", "--skip-hit-check")
         self.assertEqual(code, 1)
-        self.assertIn("assumed, not confirmed", out)
+        self.assertIn("comparison of the texts only", out)
+        self.assertEqual(report["summary"]["cache_use"], "not confirmed")
 
     def test_scores_that_move_under_the_same_text(self):
         for form in ("content", "tokens"):
@@ -194,9 +195,11 @@ class CompletionsTests(unittest.TestCase):
             code, report, out = self.run_tool("--base-url", s.url, "--n", "2", "--logprobs")
             self.assertEqual(code, 0, out)
             self.assertEqual(report["summary"]["scores"], {
-                "probes_compared": 2, "probes_moved": 2, "probes_moved_same_text": 2,
+                "probes_compared": 2, "probes_not_compared": 0, "tokens_compared": 34,
+                "probes_moved": 2, "probes_moved_same_text": 2,
                 "max_shift": 0.25, "max_shift_between_repeats": 0})
-            self.assertIn("Token scores moved in 2 of 2, in 2 of them without a change", out)
+            self.assertIn("Token scores moved in 2 of 2, in 2 of them without a change in the text (34 tokens", out)
+            self.assertIn("Largest move: 0.25 with the cache, 0 when", out)
             self.assertNotIn("scores", report["probes"][0]["cache_path"][0])
 
     def test_scores_stop_at_the_first_different_token(self):
@@ -208,10 +211,123 @@ class CompletionsTests(unittest.TestCase):
         s = self.server(fields=FIELDS | {"cache_prompt", "logprobs"})
         code, _, out = self.run_tool("--base-url", s.url, "--n", "1", "--logprobs")
         self.assertEqual(code, 0)
-        self.assertIn("the server returned none", out)
+        self.assertIn("Token scores: not available", out)
         for bad in ({}, {"logprobs": {}}, {"logprobs": {"content": [3]}},
                     {"logprobs": {"tokens": ["a"], "token_logprobs": [None]}}):
-            self.assertIsNone(cachecheck.token_scores(bad))
+            self.assertIsNone(cachecheck.token_scores(bad, None))
+
+    def scored(self, change):
+        """One conversation, with a change to the reply number that is given to `change`."""
+        s = self.server(fields=FIELDS | {"cache_prompt", "logprobs"}, scores="tokens")
+        plain = s.answer
+
+        def answer(body):
+            reply = plain(body)
+            change(len(s.calls), body, reply["choices"][0]["logprobs"])
+            return reply
+        s.answer = answer
+        _, report, out = self.run_tool("--base-url", s.url, "--n", "1", "--logprobs")
+        return report["summary"]["scores"], out
+
+    def test_scores_that_are_not_complete_are_not_compared(self):
+        def short(number, body, scores):
+            del scores["token_logprobs"][1:]
+
+        def few(number, body, scores):
+            del scores["token_logprobs"][3:], scores["tokens"][3:]
+
+        def other_repeat(number, body, scores):
+            if number in (4, 6):
+                scores["tokens"][0] = "?"
+        for change in (short, few, other_repeat):
+            scores, out = self.scored(change)
+            self.assertEqual((scores["probes_compared"], scores["probes_not_compared"]), (0, 1))
+            self.assertIn("Token scores: not available", out)
+            self.assertNotIn("Largest move", out)
+
+    def test_a_very_small_move_is_shown(self):
+        def tiny(number, body, scores):
+            scores["token_logprobs"] = [-0.5 - 1e-6 * body["cache_prompt"]] * len(scores["tokens"])
+        self.assertIn("Largest move: 1e-06 with the cache, 0 when", self.scored(tiny)[1])
+
+    def test_your_files_are_kept(self):
+        s = self.server(fields=FIELDS | {"cache_prompt"})
+        text = '{"turn1": "Once upon a time", "turn2": " Then"}\n'
+        path = self.own(text)
+        same = {"symbolic": os.path.join(self.tmp.name, "s.json"), "hard": os.path.join(self.tmp.name, "h.json")}
+        os.symlink(path, same["symbolic"])
+        os.link(path, same["hard"])
+        notes = os.path.join(self.tmp.name, "notes.json")
+        with open(notes, "w") as fh:
+            fh.write('{"tool": "mine"}')
+        for out in (path, same["symbolic"], same["hard"], notes, self.tmp.name, ""):
+            with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
+                cachecheck.main(["--completions", "--base-url", s.url, "--probes", path, "--out", out])
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("Nothing was changed", err.getvalue())
+        self.assertEqual(s.calls, [])
+        with open(path) as fh, open(notes) as other:
+            self.assertEqual((fh.read(), other.read()), (text, '{"tool": "mine"}'))
+
+    def test_an_earlier_report_is_kept_under_the_default_name(self):
+        s = self.server(fields=FIELDS | {"cache_prompt"})
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(self.tmp.name)
+        run = ["--completions", "--base-url", s.url, "--n", "1", "--seed"]
+        for seed in ("1", "2", "3"):
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cachecheck.main(run + [seed]), 0)
+            self.assertEqual("was kept as" in out.getvalue(), seed != "1")
+        os.chdir(here)
+        seeds = {}
+        for name in os.listdir(self.tmp.name):
+            with open(os.path.join(self.tmp.name, name)) as fh:
+                seeds[name] = json.load(fh)["seed"]
+        self.assertEqual((seeds.pop("cachecheck_report.json"), sorted(seeds.values())), (3, [1, 2]))
+
+    def test_a_named_report_is_replaced_and_a_file_that_appears_is_kept(self):
+        s = self.server(fields=FIELDS | {"cache_prompt"})
+        self.assertEqual(self.run_tool("--base-url", s.url, "--n", "1", "--seed", "1")[1]["seed"], 1)
+        self.assertEqual(self.run_tool("--base-url", s.url, "--n", "1", "--seed", "2")[1]["seed"], 2)
+        self.assertEqual(os.listdir(self.tmp.name), ["r.json"])
+        out, plain = os.path.join(self.tmp.name, "late.json"), s.answer
+
+        def answer(body):
+            with open(out, "w") as fh:
+                fh.write("mine")
+            return plain(body)
+        s.answer = answer
+        with redirect_stdout(io.StringIO()) as screen, redirect_stderr(io.StringIO()):
+            cachecheck.main(["--completions", "--base-url", s.url, "--n", "1", "--out", out])
+        with open(out) as fh:
+            self.assertEqual(fh.read(), "mine")
+        draft = screen.getvalue().split("Report written to ")[1].split("\n")[0]
+        with open(draft) as fh:
+            self.assertEqual(json.load(fh)["summary"]["probes_valid"], 1)
+
+    def test_two_addresses_of_one_server(self):
+        port = ":8000"
+        for a, b in (("http://127.0.0.1", "http://localhost"), ("http://[::1]", "http://127.0.0.1"),
+                     ("http://gpu", "http://GPU")):
+            with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                cachecheck.main(["--mode", "two-servers", "--skip-hit-check", "--base-url", a + port + "/",
+                                 "--nocache-url", b + port])
+            self.assertIn("are the same server", err.getvalue())
+        self.assertFalse(cachecheck.same_server("http://127.0.0.1:8000", "http://127.0.0.1:8100"))
+
+    def test_the_text_comparison_does_not_hide_what_the_server_reports(self):
+        cold, plain = self.server(caching=False), self.server(caching=False)
+        code, report, out = self.two(cold, plain, "--n", "2", "--no-salt", "--skip-hit-check")
+        self.assertEqual((code, report["summary"]["cache_use"]), (2, "none reported"), out)
+        self.assertIn("0 of 2 answers were different", out)
+        self.assertIn("For 2 of them the server reported no cache hit", out)
+        # Both servers reuse a cache, so there is no answer without it.
+        code, report, out = self.two(self.server(), self.server(), "--n", "2", "--no-salt", "--skip-hit-check")
+        self.assertEqual((code, report["summary"]["probes_valid"]), (2, 0), out)
+        self.assertIn("recompute path reused", out)
+        code, report, out = self.two(self.server(), plain, "--n", "2", "--no-salt")
+        self.assertEqual((code, report["summary"]["cache_use"]), (0, "confirmed"), out)
 
     def test_shared_report(self):
         cached, plain = self.server(diverge=True), self.server(caching=False)

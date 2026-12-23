@@ -5,6 +5,12 @@
 - `--temperature` checks sampled answers, for apps that do not run at temperature 0.
   [How it works](reference/README.md#sampled-answers).
 - A [one-page guide for vLLM](VLLM.md).
+- `--out` can no longer replace your `--probes` file or any file that is not an earlier
+  report. An earlier report under the default name is kept with its date.
+- With `--skip-hit-check`, two addresses of the same server are refused. If the server
+  reports that the cache was not used, there is no verdict.
+- `--logprobs` says how many tokens it compared, shows very small moves, and leaves out
+  incomplete lists.
 
 ## 0.10.0
 

@@ -200,6 +200,13 @@ def _endpoint(url):
     return parts.scheme, parts.hostname, port, parts.path
 
 
+def same_server(a, b):
+    """True if two addresses lead to one place, for example localhost and 127.0.0.1."""
+    here = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+    a, b = ([("this machine" if x in here else x) for x in _endpoint(u)] for u in (a, b))
+    return a == b
+
+
 class ProbeFileError(Exception):
     pass
 
@@ -460,22 +467,25 @@ def as_chat(data):
     return dict(data, object="chat.completion", choices=[choice])
 
 
-def token_scores(choice):
-    """The (token, log probability) pairs of an answer, or None.
+def token_scores(choice, tokens):
+    """The (token, log probability) pairs of an answer, or None if they are not complete.
 
-    Reads the chat form and the older form of plain completions."""
+    Reads the chat form and the older form of plain completions. The last
+    token can be an end mark that a server counts but does not list."""
     found = choice.get("logprobs")
     if not isinstance(found, dict):
         return None
     if isinstance(found.get("content"), list):
         rows = [(x.get("token"), x.get("logprob")) if isinstance(x, dict) else (None, None)
                 for x in found["content"]]
-    elif isinstance(found.get("tokens"), list) and isinstance(found.get("token_logprobs"), list):
+    elif (isinstance(found.get("tokens"), list) and isinstance(found.get("token_logprobs"), list)
+          and len(found["tokens"]) == len(found["token_logprobs"])):
         rows = list(zip(found["tokens"], found["token_logprobs"]))
     else:
         return None
     good = all(isinstance(t, str) and type(v) in (int, float) and math.isfinite(v) for t, v in rows)
-    return rows if rows and good else None
+    whole = tokens is None or abs(len(rows) - tokens) <= 1
+    return rows if rows and good and whole else None
 
 
 def score_shift(a, b):
@@ -543,7 +553,8 @@ def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
         "completion_tokens": token_count(usage.get("completion_tokens")),
         "cached_tokens": cached_tokens(data),
         "system_fingerprint": data.get("system_fingerprint"),
-        **({"scores": token_scores(choice)} if args.logprobs else {}),
+        **({"scores": token_scores(choice, token_count(usage.get("completion_tokens")))}
+           if args.logprobs else {}),
     }
 
 
@@ -711,12 +722,12 @@ def run_probe(probe, index, args, nonce):
         if any(ok is None for ok, _ in hits):
             problems.append("cache hit not confirmed: server did not "
                             "report cached tokens")
-        if any(n for n in leaks if n is not None):
-            problems.append("recompute path reused %d cached tokens"
-                            % max(n for n in leaks if n is not None))
-        elif any(n is None for n in leaks):
-            problems.append("recompute path not confirmed: server did not "
-                            "report cached tokens")
+    if any(leaks):      # also with --skip-hit-check, because then no answer is without the cache
+        problems.append("recompute path reused %d cached tokens"
+                        % max(n for n in leaks if n is not None))
+    elif None in leaks and not args.skip_hit_check:
+        problems.append("recompute path not confirmed: server did not "
+                        "report cached tokens")
     problems = list(dict.fromkeys(problems + inconsistent))
 
     differs = not same_answer(w1, c1)
@@ -769,23 +780,29 @@ def server_props(args):
 
 def score_summary(valid):
     """Count the conversations whose token scores moved with the cache."""
-    rows = [r for r in valid if r["score_shift"] and r["score_shift"]["tokens_compared"]
-            and all(r["score_shift_repeats"])]
+    rows = [r for r in valid if all(s and s["tokens_compared"]
+                                    for s in [r["score_shift"]] + r["score_shift_repeats"])]
     moved = [r for r in rows if r["score_shift"]["max"]]
-    return {"probes_compared": len(rows), "probes_moved": len(moved),
+    return {"probes_compared": len(rows), "probes_not_compared": len(valid) - len(rows),
+            "tokens_compared": sum(r["score_shift"]["tokens_compared"] for r in rows),
+            "probes_moved": len(moved),
             "probes_moved_same_text": sum(not r["paths_differ"] for r in moved),
             "max_shift": max([r["score_shift"]["max"] for r in rows], default=None),
-            "max_shift_between_repeats": max([s["max"] or 0 for r in rows
+            "max_shift_between_repeats": max([s["max"] for r in rows
                                               for s in r["score_shift_repeats"]], default=None)}
 
 
 def score_words(s):
     if not s["probes_compared"]:
-        return "Token scores: the server returned none, so they were not compared."
-    return ("Token scores moved in %d of %d, in %d of them without a change in the text.\n"
-            "Largest move: %.4f with the cache, %.4f when the same request was repeated."
-            % (s["probes_moved"], s["probes_compared"], s["probes_moved_same_text"],
+        return ("Token scores: not available. The server returned no complete list, or the answers "
+                "differ from the first token on.")
+    text = ("Token scores moved in %d of %d, in %d of them without a change in the text (%d tokens compared).\n"
+            "Largest move: %.2g with the cache, %.2g when the same request was repeated."
+            % (s["probes_moved"], s["probes_compared"], s["probes_moved_same_text"], s["tokens_compared"],
                s["max_shift"], s["max_shift_between_repeats"]))
+    if s["probes_not_compared"]:
+        text += "\nScores not available for %d more." % s["probes_not_compared"]
+    return text
 
 
 def request_settings(args):
@@ -924,6 +941,94 @@ def write_manifest(path, manifest, text):
         os.fchmod(fd, 0o600)
         json.dump(manifest, fh, indent=2, allow_nan=False)
         fh.write("\n")
+
+
+def is_report(path):
+    """True for a full report of this command. Only such a file may be replaced."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError, RecursionError):
+        return False
+    return (isinstance(data, dict) and str(data.get("tool")).startswith("llm-cachecheck ")
+            and {"mode", "summary", "probes"} <= set(data))
+
+
+def is_device(path):
+    """/dev/null, /dev/stdout or a named pipe. There is no earlier text to lose."""
+    return (os.path.abspath(path).startswith(("/dev/std", "/dev/fd/")) or
+            os.path.exists(path) and not os.path.isfile(path) and not os.path.isdir(path))
+
+
+def report_problem(path, probes):
+    """Why the report must not go to this path, or None."""
+    if not path:
+        return "it needs a file name"
+    if is_device(path):
+        return None
+    if os.path.isdir(path):
+        return "%s is a folder" % path
+    if os.path.exists(path):
+        if probes and os.path.exists(probes) and os.path.samefile(path, probes):
+            return "%s is the file of --probes" % path
+        if os.path.getsize(path) and not is_report(path):
+            return "%s exists and is not an earlier report of this command" % path
+    folder = os.path.dirname(os.path.realpath(path))
+    while not os.path.exists(folder):
+        folder = os.path.dirname(folder)
+    return None if os.path.isdir(folder) and os.access(folder, os.W_OK) else "cannot write to %s" % folder
+
+
+def keep_earlier(path):
+    """Move an earlier report to a free name with its own date. Returns that name."""
+    root, end = os.path.splitext(path)
+    stamp = time.strftime("-%Y%m%d-%H%M%S", time.localtime(os.path.getmtime(path)))
+    for extra in [""] + ["-%d" % i for i in range(2, 1000)]:
+        new = root + stamp + extra + end
+        try:
+            os.close(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL))    # takes the name
+        except FileExistsError:
+            continue
+        os.replace(path, new)
+        return new
+    raise OSError("no free name for the earlier report %s" % path)
+
+
+def write_report(args, report):
+    """Write the whole report beside its place first. Returns (path, name of a kept earlier report)."""
+    text = json.dumps(report, indent=1)
+    if is_device(args.out):
+        with open(args.out, "a", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        return args.out, None
+    target = os.path.realpath(args.out)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    root, draft = target, None
+    for i in range(1000):
+        draft = "%s.%d-%d.tmp" % (root, os.getpid(), i)
+        try:
+            fh = open(draft, "x", encoding="utf-8")
+            break
+        except FileExistsError:
+            continue
+    try:
+        with fh:
+            fh.write(text)
+    except BaseException:
+        os.remove(draft)
+        raise
+    # Look again, because a run takes its time.
+    problem = report_problem(args.out, args.probes)
+    if problem:
+        sys.stderr.write("%s. It was not changed.\n" % problem)
+        return draft, None
+    kept = None
+    if args.out_is_default and os.path.exists(target) and os.path.getsize(target):
+        kept = keep_earlier(target)
+    if os.path.exists(target):
+        os.chmod(draft, os.stat(target).st_mode & 0o777)
+    os.replace(draft, target)
+    return args.out, kept
 
 
 def run_shared(args, probes):
@@ -1170,11 +1275,15 @@ def run_cli(argv, parser):
         ap.error("provenance options require --private-manifest")
     if args.out == "-" and not args.share_only:
         ap.error("stdout-only reports require --share-only")
+    args.out_is_default = args.out is None
     if args.out is None:
         args.out = ("cachecheck_summary.json" if args.share_only
                     else "cachecheck_report.json")
     if args.mode == "two-servers" and not args.nocache_url:
         ap.error("--mode two-servers needs --nocache-url")
+    if args.nocache_url and same_server(args.base_url, args.nocache_url):
+        ap.error("--base-url and --nocache-url are the same server. Give a "
+                 "second one that has prefix caching off")
     if args.nocache_url and args.mode != "two-servers":
         ap.error("--nocache-url needs --mode two-servers; add it, or drop "
                  "--nocache-url")
@@ -1208,6 +1317,9 @@ def run_cli(argv, parser):
         ap.error("--hit-tolerance must be nonnegative")
     if args.share_only:
         return run_shared(args, all_probes[:args.n])
+    problem = report_problem(args.out, args.probes)
+    if problem:
+        ap.error("--out: %s. Nothing was changed. Choose a new name" % problem)
 
     props = server_props(args) if args.mode == "llamacpp" else {}
     if props.get("invalid_props"):
@@ -1236,6 +1348,8 @@ def run_cli(argv, parser):
 
     valid = [r for r in results if r["valid"]]
     diverged = [r for r in valid if r["paths_differ"]]
+    # A text comparison without a cache hit says nothing about the cache.
+    no_hit = [r for r in valid if 0 in [x["cached_tokens"] for x in r["cache_path"]]]
     reasons = {}
     for r in results:
         for p in r["problems"]:
@@ -1247,7 +1361,9 @@ def run_cli(argv, parser):
                "probes_truncated": sum(r["truncated"] for r in results),
                "serving_identity_changed": args.serving_identity_changed,
                "inconclusive_reasons": reasons,
-               "hit_check": "skipped" if args.skip_hit_check else "on"}
+               "hit_check": "skipped" if args.skip_hit_check else "on",
+               "cache_use": ("confirmed" if not args.skip_hit_check else
+                             "none reported" if no_hit else "not confirmed")}
     if args.logprobs:
         summary["scores"] = score_summary(valid)
     report = {"tool": "llm-cachecheck " + __version__, "mode": args.mode,
@@ -1258,11 +1374,7 @@ def run_cli(argv, parser):
               "probe_file_sha256": probe_sha,
               "summary": summary, "probes": results, "method": CITATION}
     report.update(request_settings(args))
-    out_dir = os.path.dirname(args.out)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-    with open(args.out, "w") as fh:
-        json.dump(report, fh, indent=1)
+    written, kept = write_report(args, report)
 
     if no_server:
         print("No server answers at this address. Start it, or check %s." % (
@@ -1274,7 +1386,12 @@ def run_cli(argv, parser):
         print("Same conversation, same settings, two answers (probe %d):\n" % example["probe"])
         show_change(probes[example["probe"] - 1]["followup"], example)
         print()
-    print("%d of %d answers changed with the cache on." % (len(diverged), len(valid)))
+    if no_hit:
+        print("%d of %d answers were different on the two paths." % (len(diverged), len(valid)))
+        print("For %d of them the server reported no cache hit, so they say nothing "
+              "about the cache." % len(no_hit))
+    else:
+        print("%d of %d answers changed with the cache on." % (len(diverged), len(valid)))
     if args.logprobs:
         print(score_words(summary["scores"]))
     if len(valid) < len(probes):
@@ -1305,9 +1422,12 @@ def run_cli(argv, parser):
         else:
             print("Make sure both servers serve the same model with the same "
                   "settings, report cached tokens, and get no other traffic.")
-    if args.skip_hit_check:
-        print("Cache hits were assumed, not confirmed (--skip-hit-check).")
-    print("Report written to %s" % args.out)
+    if args.skip_hit_check and not no_hit:
+        print("This is a comparison of the texts only. Cache hits were assumed, not "
+              "confirmed (--skip-hit-check).")
+    if kept:
+        print("The earlier report was kept as %s" % kept)
+    print("Report written to %s" % written)
     if args.probes:
         print("The report holds every answer to your conversations, so keep "
               "it private if they are. The result block below holds no "
@@ -1325,9 +1445,9 @@ def run_cli(argv, parser):
     if args.serving_identity_changed:
         print("Inconclusive: model or server fingerprint changed during the run.")
         return 2
-    if diverged:
+    if any(r not in no_hit for r in diverged):
         return 1
-    if failures or len(valid) < MIN_VALID_SHARE * len(probes):
+    if failures or len(valid) - len(no_hit) < MIN_VALID_SHARE * len(probes):
         return 2
     return 0
 
