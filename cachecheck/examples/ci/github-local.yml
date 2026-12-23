@@ -24,7 +24,7 @@ jobs:
           done
           exit 1
       - id: cachecheck
-        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.11.0
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.12.0
         with:
           mode: local
           base-url: http://127.0.0.1:11500

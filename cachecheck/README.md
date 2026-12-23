@@ -27,7 +27,7 @@ You can also [explore it in your browser](https://huggingface.co/spaces/aditiPat
 
 ## Choose a workflow
 
-In a build with the command menu, run `llm-cachecheck help`. Each command also
+With CacheCheck 0.12.0 or newer, run `llm-cachecheck help`. Each command also
 keeps its original name. For example, `llm-cachecheck demo` and `llm-cachecheck-demo`
 replay the same saved answers. Use the hyphenated names with earlier releases.
 

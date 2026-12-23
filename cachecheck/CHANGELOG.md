@@ -1,5 +1,12 @@
 # CacheCheck changes
 
+## 0.12.0
+
+- Run `llm-cachecheck help` to see the installed commands grouped by task.
+- Use `llm-cachecheck` followed by any of the 18 command names, such as
+  `llm-cachecheck scores --help`. The original hyphenated commands still work.
+- Installation checks exercise the menu and both command forms in a clean environment.
+
 ## 0.11.0
 
 - `--temperature` checks sampled answers, for apps that do not run at temperature 0.

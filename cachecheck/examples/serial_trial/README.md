@@ -13,7 +13,7 @@ rate. Testing a subset changes the preceding cache history.
 
 ## Start with the installed commands
 
-Install `llm-cachecheck==0.11.0` in a fresh virtual environment. The following
+Install `llm-cachecheck==0.12.0` in a fresh virtual environment. The following
 commands work outside a checkout. Everything here runs offline except
 `collect`. Protect this directory as you would the original requests.
 
