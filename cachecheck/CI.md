@@ -6,7 +6,7 @@ Add this step to a job in GitHub Actions:
 
 ```yaml
       - id: cachecheck
-        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.9.0
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.10.0
         with:
           mode: hosted
           provider: anthropic

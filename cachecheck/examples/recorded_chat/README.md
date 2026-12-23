@@ -6,12 +6,12 @@ Use this adapter with Python 3.8 or newer and a controlled workload. It consumes
 
 ## Try four decisions offline
 
-Install CacheCheck 0.9.0 in a fresh environment. The example assumes a POSIX shell.
+Install CacheCheck 0.10.0 in a fresh environment. The example assumes a POSIX shell.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install llm-cachecheck==0.9.0
+python -m pip install llm-cachecheck==0.10.0
 llm-cachecheck-chat demo --keep example
 ```
 
@@ -69,7 +69,7 @@ For a fixed, exact answer key, the [catalog example](../answer_key/README.md) gr
 3. Save one UTF-8 JSON object per scored request. Use the five fields below. Capture the service reply before an SDK defaults omitted counters to zero. Use a unique service response ID. Each response can be used only once. Never export authorization headers, cookies or API keys.
 4. Keep the full model identity, weights, deployment, tokenizer, template, scorer code and answer keys, timestamps and cache isolation evidence in separate trusted records. Verify those controls before comparing. Server fingerprints can differ between builds. Within one build they must remain constant or be absent throughout. The two builds must agree on whether fingerprints are reported.
 
-**Check the actual serving route for every reply.** A rollout can send all candidate requests back to the baseline while preserving the model alias and returning fresh IDs. The 0.9.0 chat adapter checks fingerprint consistency within each build. It cannot tell which fingerprint you intended. Use the [collector example](../answer_key/COLLECT.md#verify-where-each-request-ran) to check deployment and template against independent service traces. The optional fingerprint settings there belong to the exact-answer example only.
+**Check the actual serving route for every reply.** A rollout can send all candidate requests back to the baseline while preserving the model alias and returning fresh IDs. The 0.10.0 chat adapter checks fingerprint consistency within each build. It cannot tell which fingerprint you intended. Use the [collector example](../answer_key/COLLECT.md#verify-where-each-request-ran) to check deployment and template against independent service traces. The optional fingerprint settings there belong to the exact-answer example only.
 
 The [trace check](../answer_key/COLLECT.md#verify-the-scored-attempts) also accepts the five-field rows below. It checks every scored attempt in order against independent service records. Stop the job if a join is missing or ambiguous. The installed command cannot reconstruct that evidence from your exports.
 
@@ -110,7 +110,7 @@ The converter calls the installed evaluator with the full 100% exposure rule. Ex
 
 ## Test the integration
 
-From the repository root use the environment containing CacheCheck 0.9.0.
+From the repository root use the environment containing CacheCheck 0.10.0.
 
 ```sh
 python -IB cachecheck/examples/recorded_chat/test_conversion.py

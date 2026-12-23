@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## 0.9.0
+## 0.10.0
 
 - `--completions` checks base models and servers that have no chat address.
 - `--logprobs` shows if the token scores moved although the text stayed the same.

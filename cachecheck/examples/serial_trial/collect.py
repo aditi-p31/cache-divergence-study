@@ -5,7 +5,7 @@ import sys
 
 from llm_cachecheck import __version__
 
-SUPPORTED = "0.9.0"
+SUPPORTED = "0.10.0"
 if __version__ == SUPPORTED:
     from llm_cachecheck import serial_trial
     from llm_cachecheck.serial_collect import collect, parse, prepare
