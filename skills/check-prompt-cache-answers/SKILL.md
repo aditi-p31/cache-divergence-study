@@ -32,7 +32,7 @@ python3 -m pip install -U llm-cachecheck
 |---|---|
 | llama.cpp (`llama-server`) | `llm-cachecheck --base-url http://127.0.0.1:8080` |
 | vLLM or SGLang | `llm-cachecheck --base-url URL --mode one-server --model MODEL` |
-| Ollama | `llm-cachecheck-local --model TAG --n 3` |
+| Ollama | `llm-cachecheck-local --model TAG`. At another address add `--base-url URL` |
 | another local server | `llm-cachecheck-local --runtime openai-compatible --base-url URL --model MODEL --preflight` |
 | a hosted API | `llm-cachecheck-hosted --provider openai --model MODEL --dry-run` |
 
@@ -45,7 +45,15 @@ The server must report how many tokens came from its cache. Some need a start op
 
 Do not restart a server of the user without asking.
 
-**Useful options:** `--n N` for fewer questions, `--probes FILE` for the user's own conversations, `--no-think` for a thinking model in Ollama.
+**How many questions:** `--n 3` shows that the check works. It can miss a real difference: in some runs only 1 or 3 of 20 answers changed. For an answer you can rely on, leave `--n` out and run all 20.
+
+**The user's own prompts:** add `--probes FILE`. The file has one conversation per line, a first question and a follow-up:
+
+```json
+{"id": "returns-1", "turn1": "A customer wants to return shoes bought 40 days ago. Write a reply.", "turn2": "Offer store credit instead."}
+```
+
+**A thinking model in Ollama:** add `--no-think`. **Answers that were cut:** only the text up to the cut is compared. `--max-tokens N` raises the limit.
 
 **A hosted API costs money.** `--dry-run` prints the plan and sends nothing. Show the number of calls to the user. Only after a yes, run the same command with `--yes` in place of `--dry-run`. If the answers vary by themselves, add `--short-answers`.
 
@@ -69,7 +77,15 @@ Do not restart a server of the user without asking.
    - llama.cpp: `--no-cache-prompt`
    - vLLM: `--no-enable-prefix-caching`
    - SGLang: `--disable-radix-cache`
+   - Ollama: there is no single option that we know of. The check itself unloads the model to get an answer without the cache
 4. What it does not mean. No difference in a few questions does not prove that there is none. A result holds for this model, this server version and these questions.
+
+**No difference, but the user's results still vary?** Then look for another cause, in this order:
+
+1. Run the same job twice and compare the raw answers. If they are equal, the scoring varies and not the model.
+2. Check that each request really has temperature 0 and a fixed seed.
+3. Send one request at a time and in the same order. Requests that run together can change an answer.
+4. Run the check again with `--probes` and the user's own prompts.
 
 For a chat product, the speed of the cache is often worth more than exact repetition. Let the user decide.
 
@@ -79,7 +95,7 @@ For a chat product, the speed of the cache is often worth more than exact repeti
 - Before `llm-cachecheck-local` on a server that others use. It unloads and reloads the model many times. A full run with 20 questions can take minutes, or much longer with a large model.
 - Before you change how a server is started.
 
-Never print or save an API key. The reports hold the questions and answers. `--share-only` (first command) and `--no-text` (the other two) leave them out. Use them when a report will be shared.
+Never print or save an API key. A report is written to the current folder, for example `cachecheck_local_report.json`. It holds the questions and answers. `--share-only` (first command) and `--no-text` (the other two) leave them out. Use them when a report will be shared.
 
 ## More questions, more commands
 
