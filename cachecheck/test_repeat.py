@@ -264,6 +264,12 @@ class RunAllTest(Case):
         self.assertEqual((code, report["no_verdict"]), (2, 1))
         self.assertIn("does not report cached tokens", err)
 
+    def test_a_vllm_that_leaves_out_zero(self):
+        self.file("server.py", SERVER.replace("text not in seen", "not any(text.startswith(s) for s in seen)"))
+        code, report, err = self.run_all(self.plan("a.json", "steady"), "--start", self.start + " --no-zero --metrics")
+        self.assertEqual((code, report["matched"]), (0, 1), (report, err))
+        self.assertEqual(report["results"][0]["cold_target_cached_tokens"], 0)
+
     def test_a_server_that_does_not_start_ends_the_run(self):
         plans = [self.plan("a.json", "steady"), self.plan("b.json", "steady")]
         code, report, err = self.run_all(*(plans + ["--start", self.start + " --crash"]))

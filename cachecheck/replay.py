@@ -615,8 +615,10 @@ def _run_all(args):
     """Four fresh servers for each plan: warm, cold, cold, warm. Then the comparison."""
     if __package__:
         from .fresh_server import FreshServer, ServerProblem, say, split_command
+        from .repeat import counted, server_counts
     else:
         from fresh_server import FreshServer, ServerProblem, say, split_command
+        from repeat import counted, server_counts
     endpoint = _endpoint(args.base_url)
     for name in ("timeout", "start_timeout"):
         _require(getattr(args, name) is None or 0 < getattr(args, name) < 1e6, "invalid_arguments")
@@ -625,7 +627,15 @@ def _run_all(args):
     folder.mkdir(mode=0o700, parents=True)
 
     def post(endpoint, body):
-        return _post(endpoint, body, args.timeout or 600)
+        before = server_counts(args.base_url, 10)
+        reply = _post(endpoint, body, args.timeout or 600)
+        usage = reply.get("usage") if isinstance(reply, dict) else None
+        if before and isinstance(usage, dict) and usage.get("prompt_tokens_details") is None:
+            # Old vLLM versions leave a count of zero out. Their own counters still show it.
+            cached = counted(args.base_url, before, usage.get("prompt_tokens"), 10)
+            if cached is not None:
+                usage["prompt_tokens_details"] = {"cached_tokens": cached}
+        return reply
 
     results = []
     for number, plan in enumerate(plans, 1):

@@ -56,7 +56,7 @@ This example shows the form only. It is not a measurement.
 
 ## Good to know
 
-- **Older vLLM versions, such as 0.11.0,** do not report a cached-token count of zero. The command then reads the token counters at `/metrics`, before and after each request. This follows the 0.11.0 source code. We have not run it on that version yet.
+- **Older vLLM versions, such as 0.11.0,** do not report a cached-token count of zero. The command then reads the token counters at `/metrics`, before and after each request. On a real 0.11.0 server these counters matched every request that we checked. We have not run this whole command on that version yet.
 - **Give the server no other traffic.** Otherwise those counters do not count.
 - **`--cache-off` starts the same command with one more flag.** If your answers also change without the cache, something else is moving them.
 - **The report holds your answers.** The block at the end of the screen holds only counts, so you can share it.

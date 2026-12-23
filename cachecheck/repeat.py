@@ -85,7 +85,8 @@ def server_counts(url, timeout):
     """(prompt tokens, cached tokens) that a vLLM server has counted so far, or None."""
     root = urllib.parse.urlsplit(url)
     try:
-        with urllib.request.urlopen("%s://%s/metrics" % (root.scheme, root.netloc), timeout=timeout) as reply:
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct.open("%s://%s/metrics" % (root.scheme, root.netloc), timeout=timeout) as reply:
             text = reply.read(8 << 20).decode("utf-8", "replace")
     except (OSError, ValueError):
         return None

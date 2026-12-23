@@ -54,7 +54,7 @@ Give several plans to replay several conversations. If your server cannot be sta
 
 - **It never runs a tool.** Tool results come from your recording and are sent as text.
 - **It only talks to a server on your computer** (`127.0.0.1` or `[::1]`), without an API key.
-- **The server must report cached tokens.** vLLM needs `--enable-prompt-tokens-details`, SGLang `--enable-cache-report`.
+- **The server must report cached tokens.** vLLM needs `--enable-prompt-tokens-details`, SGLang `--enable-cache-report`. If an older vLLM leaves out a count of zero, `run-all` reads the server's own counters.
 - **Supported requests:** `temperature` 0, a token limit, text messages and function tools. [Full list](reference/REPLAY.md#prepare-a-private-plan)
 - **A changed answer can be harmless.** The replay cannot tell whether your agent would still finish its task.
 - **Keep the plan private.** It holds your prompts. The result files hold no text, only checksums and token counts. The server logs are your server's own output.
