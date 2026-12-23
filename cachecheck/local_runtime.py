@@ -1114,6 +1114,7 @@ def parse(argv):
         ap.error("--n must be between 1 and %d" % len(probes))
     # Fields that cachecheck.run_probe reads.
     args.mode, args.skip_hit_check = "llamacpp", False
+    args.completions = args.no_salt = args.logprobs = False
     args.serving_identity_changed = False
     return args, probes[:args.n]
 

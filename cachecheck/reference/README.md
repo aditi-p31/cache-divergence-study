@@ -161,6 +161,67 @@ Models that think before answering need thinking turned off for this check.
 Their templates often drop past thinking from the history, which shortens the
 cache hit, and the tool marks those probes as inconclusive.
 
+## Plain completions
+
+Base models and some research engines have no chat template and answer only at
+`/v1/completions`. Add `--completions` (version 0.10.0 or later). It works with
+every mode:
+
+```bash
+llm-cachecheck --base-url http://127.0.0.1:8080 --completions
+```
+
+The built-in questions are sent as `Question: ... Answer:`. Your own
+conversations from `--probes` are sent exactly as you wrote them: `turn1`, then
+the model's answer, then `turn2`, with nothing added in between. So put any
+spaces or line breaks you need into `turn2`. An empty line is added only
+between two `messages` in a row that are not answers, such as a system prompt
+and the first question.
+
+### A server that refuses `cache_salt`
+
+Some servers stop with an error when a request has a field they do not know.
+Start the model twice, with prefix caching on and off, and add `--no-salt`:
+
+```bash
+llm-cachecheck --mode two-servers --completions --no-salt \
+    --base-url http://127.0.0.1:8000 --nocache-url http://127.0.0.1:8100 \
+    --model MODEL
+```
+
+- Restart the caching server before each run. Without a salt, answers from an
+  earlier run are still in its cache.
+- Turn 1 is asked once and turn 2 twice. The second turn 2 can also reuse the
+  first one, so the two cached requests are not the same size.
+- Conversations that start with the same text can reuse each other's cache.
+  The tool marks them as inconclusive when the server reports cached tokens.
+- If the server does not report cached tokens, add `--skip-hit-check`. The
+  cache hit is then assumed, and the report says so.
+
+`--completions` was tried with a real llama.cpp server. The salt-free mode was
+tested only against a stand-in server.
+
+## Same text, different scores
+
+An answer can stay the same while the numbers behind it move. Add `--logprobs`
+(version 0.10.0 or later) to compare the log probability of each token too:
+
+```bash
+llm-cachecheck --base-url http://127.0.0.1:8080 --logprobs
+```
+
+```text
+0 of 8 answers changed with the cache on.
+Token scores moved in 8 of 8, in 8 of them without a change in the text.
+Largest move: 0.0034 with the cache, 0.0000 when the same request was repeated.
+```
+
+This is a real run on a laptop CPU with llama.cpp and `--n 8 --max-tokens 40`. The
+model was Qwen2.5-Coder 0.5B in 32-bit, converted from its 4-bit file.
+
+Scores are compared up to the first token that differs. The exit code still
+depends on the text only. The server must return `logprobs`.
+
 ## Run it on your own conversations
 
 The built-in conversations are short and generic. To check the kind of

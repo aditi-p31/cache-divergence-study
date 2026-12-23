@@ -2,6 +2,14 @@
 
 ## 0.9.0
 
+- `--completions` checks base models and servers that have no chat address.
+- `--logprobs` shows if the token scores moved although the text stayed the same.
+  [Example](reference/README.md#same-text-different-scores).
+- `--no-salt` checks two servers that refuse the `cache_salt` field.
+  [Both are explained here](reference/README.md#plain-completions).
+
+## 0.9.0
+
 - Check a hosted model with [`llm-cachecheck-hosted`](HOSTED.md). It was run for real
   with OpenAI only. `--short-answers` helps with models that word each answer differently.
 - [Ready-made CI steps](CI.md) for hosted and local models. They have not run on GitHub or GitLab yet.

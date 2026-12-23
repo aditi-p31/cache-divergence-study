@@ -44,6 +44,7 @@ probe 10/20: DIFFERENT (from character 578)
 | vLLM | add `--mode one-server --model MODEL`. Start the server with `--enable-prompt-tokens-details` |
 | SGLang | add `--mode one-server --model MODEL`. Start the server with `--enable-cache-report` |
 | Ollama | [`llm-cachecheck-local --model TAG`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) |
+| A base model, or a server with no chat address | add [`--completions`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#plain-completions) (version 0.10.0 or later) |
 | Another local server, such as MLX LM | [`llm-cachecheck-local --runtime openai-compatible`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md#other-local-servers). Tried so far only with `llama-server` |
 | A hosted API, such as Anthropic or OpenAI | [`llm-cachecheck-hosted`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md). Tried for real with OpenAI only |
 | Your own prompts | add [`--probes my_conversations.jsonl`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations) |

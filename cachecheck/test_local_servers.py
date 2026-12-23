@@ -767,6 +767,7 @@ class ProblemTextTest(Case):
                 return reply
 
         args = mock.Mock(mode="llamacpp", skip_hit_check=False, hit_tolerance=1, max_tokens=50,
+                         completions=False, no_salt=False, logprobs=False,
                          serving_identity_changed=change == "setup")
         if change == "setup":
             def change(name, count):

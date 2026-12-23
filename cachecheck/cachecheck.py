@@ -429,18 +429,87 @@ def text_choice(data):
     return choice
 
 
+def plain_prompt(messages, builtin):
+    """One text for a server without a chat template.
+
+    Your own conversations go out as written: an answer follows its question
+    with nothing in between, and so does the next question. Only two messages
+    in a row without an answer get an empty line between them. The built-in
+    questions get short labels, so that a base model answers them.
+    """
+    if builtin:
+        return "\n\n".join("Question: %s\nAnswer:%s" % (
+            q["content"], "".join(a["content"] for a in messages[i + 1:i + 2]))
+            for i, q in enumerate(messages) if q["role"] == "user")
+    text = messages[0]["content"]
+    for before, m in zip(messages, messages[1:]):
+        text += ("" if "assistant" in (before["role"], m["role"]) else "\n\n") + m["content"]
+    return text
+
+
+def as_chat(data):
+    """Read a plain completion with the same checks as a chat completion."""
+    if not (isinstance(data, dict) and isinstance(data.get("choices"), list)
+            and len(data["choices"]) == 1 and isinstance(data["choices"][0], dict)
+            and isinstance(data["choices"][0].get("text"), str)
+            and data["choices"][0].get("message") is None
+            and data.get("object", "text_completion") == "text_completion"):
+        raise RequestError("expected exactly one text completion")
+    choice = dict(data["choices"][0])
+    choice["message"] = {"role": "assistant", "content": choice.pop("text")}
+    return dict(data, object="chat.completion", choices=[choice])
+
+
+def token_scores(choice):
+    """The (token, log probability) pairs of an answer, or None.
+
+    Reads the chat form and the older form of plain completions."""
+    found = choice.get("logprobs")
+    if not isinstance(found, dict):
+        return None
+    if isinstance(found.get("content"), list):
+        rows = [(x.get("token"), x.get("logprob")) if isinstance(x, dict) else (None, None)
+                for x in found["content"]]
+    elif isinstance(found.get("tokens"), list) and isinstance(found.get("token_logprobs"), list):
+        rows = list(zip(found["tokens"], found["token_logprobs"]))
+    else:
+        return None
+    good = all(isinstance(t, str) and type(v) in (int, float) and math.isfinite(v) for t, v in rows)
+    return rows if rows and good else None
+
+
+def score_shift(a, b):
+    """The largest score change while two answers still have the same tokens."""
+    if not a or not b:
+        return None
+    shifts = []
+    for (x, p), (y, q) in zip(a, b):
+        if x != y:
+            break
+        shifts.append(abs(p - q))
+    return {"tokens_compared": len(shifts), "max": max(shifts) if shifts else None}
+
+
 def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
-    """One greedy chat completion, returned as a small dict."""
-    body = {"messages": messages, "temperature": 0,
-            "max_tokens": args.max_tokens, "seed": args.seed}
+    """One greedy completion, returned as a small dict."""
+    body = {"temperature": 0, "max_tokens": args.max_tokens, "seed": args.seed}
+    if args.completions:
+        body["prompt"] = plain_prompt(messages, not args.probes)
+    else:
+        body["messages"] = messages
+    if args.logprobs:
+        body.update({"logprobs": 1} if args.completions else
+                    {"logprobs": True, "top_logprobs": 1})
     if args.model:
         body["model"] = args.model
     if cache_prompt is not None:
         body["cache_prompt"] = cache_prompt
-    if cache_salt is not None:
+    if cache_salt is not None and not args.no_salt:
         body["cache_salt"] = cache_salt
-    data = http_json(url.rstrip("/") + "/v1/chat/completions", body,
-                     args.api_key, args.timeout)
+    path = "/v1/completions" if args.completions else "/v1/chat/completions"
+    data = http_json(url.rstrip("/") + path, body, args.api_key, args.timeout)
+    if args.completions:
+        data = as_chat(data)
     choice = text_choice(data)
     args.response_ids.setdefault(_endpoint(url), ResponseIDs()).check(data)
     msg = choice["message"]
@@ -474,6 +543,7 @@ def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
         "completion_tokens": token_count(usage.get("completion_tokens")),
         "cached_tokens": cached_tokens(data),
         "system_fingerprint": data.get("system_fingerprint"),
+        **({"scores": token_scores(choice)} if args.logprobs else {}),
     }
 
 
@@ -556,11 +626,13 @@ def run_probe(probe, index, args, nonce):
     # llama.cpp cache_prompt=false forces the fresh turn 1. On other
     # stacks each iteration gets its own cache_salt, shared by its two
     # turns, so iteration 2 cannot reuse what iteration 1 left behind.
+    # With --no-salt it would, so turn 1 is asked only once, and the second
+    # turn 2 may also reuse the first one.
     first1, cache_runs = None, []
     for it in range(2):
         salt = None if llama else "cachecheck-%s-%d-%d" % (nonce, index, it)
-        t1 = post_chat(args.base_url, turn1, args,
-                       False if llama else None, salt)
+        t1 = first1 if first1 and args.no_salt else post_chat(
+            args.base_url, turn1, args, False if llama else None, salt)
         if first1 is None:
             first1 = t1
         turn2 = turn1 + [{"role": "assistant", "content": first1["content"]},
@@ -570,8 +642,6 @@ def run_probe(probe, index, args, nonce):
         cache_runs.append((t1, t2))
 
     # Recompute path, twice, on the same turn-2 request.
-    turn2 = turn1 + [{"role": "assistant", "content": first1["content"]},
-                     {"role": "user", "content": q2}]
     if args.mode == "one-server":
         # Each request gets a salt that no earlier request used, so it can
         # reuse nothing, not even the state the first recompute left.
@@ -633,7 +703,7 @@ def run_probe(probe, index, args, nonce):
         if any(x["cached_tokens"] is not None and a["prompt_tokens"] and
                a["completion_tokens"] and
                x["cached_tokens"] > a["prompt_tokens"] + a["completion_tokens"]
-               for a, x in cache_runs):
+               for a, x in cache_runs[:1 if args.no_salt else 2]):
             inconsistent.append("cache hit extends beyond turn 1")
         for ok, note in hits:
             if ok is False:
@@ -650,6 +720,13 @@ def run_probe(probe, index, args, nonce):
     problems = list(dict.fromkeys(problems + inconsistent))
 
     differs = not same_answer(w1, c1)
+    shifts = {}
+    if args.logprobs:
+        scores = [x.pop("scores") for x in replies[2:]]
+        for x in (t1a, t1b):
+            x.pop("scores", None)
+        shifts = {"score_shift": score_shift(scores[0], scores[2]),
+                  "score_shift_repeats": [score_shift(*scores[:2]), score_shift(*scores[2:])]}
     return {
         "probe": index,
         "probe_id": probe.get("id"),
@@ -667,6 +744,7 @@ def run_probe(probe, index, args, nonce):
         "turn1": [t1a, t1b],
         "cache_path": [w1, w2],
         "recompute_path": [c1, c2],
+        **shifts,
     }
 
 
@@ -689,6 +767,33 @@ def server_props(args):
             "model_file": os.path.basename(path or "")}
 
 
+def score_summary(valid):
+    """Count the conversations whose token scores moved with the cache."""
+    rows = [r for r in valid if r["score_shift"] and r["score_shift"]["tokens_compared"]
+            and all(r["score_shift_repeats"])]
+    moved = [r for r in rows if r["score_shift"]["max"]]
+    return {"probes_compared": len(rows), "probes_moved": len(moved),
+            "probes_moved_same_text": sum(not r["paths_differ"] for r in moved),
+            "max_shift": max([r["score_shift"]["max"] for r in rows], default=None),
+            "max_shift_between_repeats": max([s["max"] or 0 for r in rows
+                                              for s in r["score_shift_repeats"]], default=None)}
+
+
+def score_words(s):
+    if not s["probes_compared"]:
+        return "Token scores: the server returned none, so they were not compared."
+    return ("Token scores moved in %d of %d, in %d of them without a change in the text.\n"
+            "Largest move: %.4f with the cache, %.4f when the same request was repeated."
+            % (s["probes_moved"], s["probes_compared"], s["probes_moved_same_text"],
+               s["max_shift"], s["max_shift_between_repeats"]))
+
+
+def request_settings(args):
+    """Name the request form in a report when it is not the usual chat."""
+    return dict({"endpoint": "completions"} if args.completions else {},
+                **({"cache_salt": "not sent"} if args.no_salt else {}))
+
+
 def result_block(args, props, summary, when):
     """Include model and build information. Review before sharing."""
     build = props.get("build_info") or "(fill in engine and version)"
@@ -697,7 +802,7 @@ def result_block(args, props, summary, when):
         "---- llm-cachecheck result ----",
         "tool: llm-cachecheck %s" % __version__,
         "date (UTC): %s" % when,
-        "mode: %s" % args.mode,
+        "mode: %s%s" % (args.mode, " (plain completions)" if args.completions else ""),
         "engine build: %s" % build,
         "model: %s" % model,
         "GPU or CPU: (fill in)",
@@ -912,6 +1017,7 @@ def run_shared(args, probes):
             "multiple_slots": multiple_slots,
         },
     }
+    report.update(request_settings(args))
     text = json.dumps(report, indent=2) + "\n"
     # Reserve the public destination before writing any private data.
     output = (open(args.out, "x", encoding="utf-8", newline="\n")
@@ -1000,6 +1106,17 @@ def run_cli(argv, parser):
                     help="for servers that report no cached tokens; the "
                          "cache hit is then assumed, not confirmed. Not "
                          "available with --mode one-server")
+    ap.add_argument("--completions", action="store_true",
+                    help="ask /v1/completions with plain text, for base models "
+                         "and servers without a chat template. Your own "
+                         "conversations are sent as written")
+    ap.add_argument("--logprobs", action="store_true",
+                    help="also compare the score (log probability) of each "
+                         "token, to see a change that did not reach the text")
+    ap.add_argument("--no-salt", action="store_true",
+                    help="two-servers mode, for servers that refuse the "
+                         "cache_salt field. Restart the caching server before "
+                         "each run")
     ap.add_argument("--api-key", default=os.environ.get("CACHECHECK_API_KEY"))
     ap.add_argument("--share-only", action="store_true",
                     help="print and save aggregate JSON only. Inconclusive "
@@ -1052,6 +1169,12 @@ def run_cli(argv, parser):
     if args.nocache_url and args.mode != "two-servers":
         ap.error("--nocache-url needs --mode two-servers; add it, or drop "
                  "--nocache-url")
+    if args.logprobs and args.share_only:
+        ap.error("--logprobs cannot be used with --share-only")
+    if args.no_salt and args.mode != "two-servers":
+        ap.error("--no-salt needs --mode two-servers")
+    if args.private_manifest is not None and (args.completions or args.no_salt):
+        ap.error("--private-manifest does not record --completions or --no-salt yet")
     if args.mode == "one-server" and args.skip_hit_check:
         ap.error("--skip-hit-check cannot be used with --mode one-server: "
                  "without cached-token counts the tool cannot tell whether "
@@ -1116,6 +1239,8 @@ def run_cli(argv, parser):
                "serving_identity_changed": args.serving_identity_changed,
                "inconclusive_reasons": reasons,
                "hit_check": "skipped" if args.skip_hit_check else "on"}
+    if args.logprobs:
+        summary["scores"] = score_summary(valid)
     report = {"tool": "llm-cachecheck " + __version__, "mode": args.mode,
               "base_url": args.base_url, "nocache_url": args.nocache_url,
               "model": args.model, "max_tokens": args.max_tokens,
@@ -1123,6 +1248,7 @@ def run_cli(argv, parser):
               "probe_set": "own file" if args.probes else "built-in",
               "probe_file_sha256": probe_sha,
               "summary": summary, "probes": results, "method": CITATION}
+    report.update(request_settings(args))
     out_dir = os.path.dirname(args.out)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -1140,6 +1266,8 @@ def run_cli(argv, parser):
         show_change(probes[example["probe"] - 1]["followup"], example)
         print()
     print("%d of %d answers changed with the cache on." % (len(diverged), len(valid)))
+    if args.logprobs:
+        print(score_words(summary["scores"]))
     if len(valid) < len(probes):
         print("%d of %d probes were not valid:" % (len(probes) - len(valid),
                                                     len(probes)))
