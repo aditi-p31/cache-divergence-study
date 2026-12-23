@@ -78,11 +78,24 @@ def score_example():
     return score_gate.compare(build(2), build(1), 2, plan, min_correct=1)
 
 
+def show(archive, summary, shown=9):
+    """Tell a person what the archived run found. shown is the position of the example."""
+    print("20 saved conversations with Qwen2.5-3B on llama.cpp, checked offline.")
+    print("\nSame conversation, same settings, two answers:\n")
+    cachecheck.show_change(cachecheck.PROBES[shown][1], archive["probes"][shown])
+    print("\nEach answer came back unchanged when the request was repeated.")
+    print("Prompt caching changed %d of %d answers." % (summary["probes_diverged"], summary["probes_valid"]))
+    print("\nNow try your own server:\n  llm-cachecheck --base-url http://127.0.0.1:8080")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--json", action="store_true",
+                        help="print the report as JSON (the default if the output is not a terminal)")
     parser.add_argument("--score-gate", action="store_true",
                         help="show a lost answer and a recovery with unchanged totals")
-    if parser.parse_args(argv).score_gate:
+    args = parser.parse_args(argv)
+    if args.score_gate:
         report = score_example()
         counts = report.get("counts", {})
         if (report["exit_code"] != 1 or report["reasons"] or
@@ -95,6 +108,9 @@ def main(argv=None):
     code, aggregate = replay(archive)
     if code != 1 or aggregate["summary"]["probes_verified"] != 20 or aggregate["summary"]["probes_diverged"] != 3:
         sys.exit("The replay differs from the archived result.")
+    if sys.stdout.isatty() and not args.json:
+        show(archive, aggregate["summary"])
+        return
     print(json.dumps({"source": "offline_replay", "aggregate_exit_code": code, "report": aggregate}, indent=2))
 
 

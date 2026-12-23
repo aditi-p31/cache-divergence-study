@@ -8,6 +8,7 @@ See CONVERT.md in the CacheCheck repository.
 """
 
 from contextlib import contextmanager
+import hashlib
 from itertools import count
 import json
 import os
@@ -24,7 +25,8 @@ else:
 
 
 LOG_BYTES = 16 * replay.TRACE_BYTES
-# Providers whose logged body was compared with the body a server received.
+# Providers whose logged body was compared with the body a server received. In the stored
+# logs both also keep the id of the server's reply, so the two ids of a row can be compared.
 PROVIDERS = ("openai", "hosted_vllm")
 REDACTED = "redacted-by-litellm"
 
@@ -82,8 +84,52 @@ def _at_line(number):
         raise
 
 
-def _rows(stream, session):
-    """Yield (session id, record, payload) for one session, in log order."""
+def reply_identity(reply):
+    """The id, the time and the answer of a reply, however its JSON text was written.
+
+    Not the id alone. It can be a short number, as in the replies of Ollama 0.32.6, and then two
+    replies of the same second can have the same one by chance.
+    """
+    # An empty field, null and a missing field are the same. A value of another type stays as it is.
+    def called(call):
+        if not isinstance(call, dict):
+            return call
+        function = call.get("function")
+        if isinstance(function, dict):
+            function = [function.get(name) or None for name in ("name", "arguments")]
+        return [call.get("id"), function]
+
+    def answer(choice):
+        if not isinstance(choice, dict):
+            return choice
+        message = choice.get("message")
+        if isinstance(message, dict):
+            calls = message.get("tool_calls") or None
+            message = [message.get(name) or None for name in ("content", "reasoning", "reasoning_content")]
+            message.append(list(map(called, calls)) if isinstance(calls, list) else calls)
+        return [choice.get("finish_reason") or None, message]
+
+    answers = reply.get("choices")
+    if isinstance(answers, list):
+        answers = list(map(answer, answers))
+    return json.dumps([reply.get("id"), reply.get("created"), answers], sort_keys=True)
+
+
+def _digest(answer):
+    if not isinstance(answer, str):     # a row of another session may have none
+        return False
+    try:
+        answer = reply_identity(replay._object(answer))
+    except (ValueError, RecursionError, OverflowError):
+        pass                            # then compare the text
+    return hashlib.sha256(answer.encode("utf-8")).digest()
+
+
+def _rows(stream, session, others):
+    """Yield (line number, session id, record, payload) for one session, in log order.
+
+    The answers of the other sessions go into the set `others`, as digests.
+    """
     size, chosen, kinds = 0, session, set()
     for number in count(1):
         with _at_line(number):
@@ -103,20 +149,22 @@ def _rows(stream, session):
             if name != chosen:
                 _require(session is not None, "mixed_sessions")
                 _require(trace != chosen, "ambiguous_session")
+                others.add(_digest(record.get("answer")))
                 continue
             kinds.add(bool(own))
             _require(len(kinds) == 1, "ambiguous_session")
             _check_call(record, payload)
             # The next step writes numbers again, so check the digits here.
             replay._check_request_precision('{"request":%s}' % line.decode("utf-8"))
-        yield name, record, payload
+        yield number, name, record, payload
 
 
 def _convert(path, session, expected):
     _require(Path(path).is_file(), "expected_regular_file")
-    trace, end, no_retry_seen = [], None, True
+    trace, end, no_retry_seen, mine, others = [], None, True, {}, set()
+    providers, servers = set(), set()
     with open(path, "rb") as stream:
-        for name, record, payload in _rows(stream, session):
+        for number, name, record, payload in _rows(stream, session, others):
             position = len(trace) + 1
             with replay._at_position(position):
                 _require(position <= expected, "more_calls_than_expected")
@@ -131,9 +179,22 @@ def _convert(path, session, expected):
                 trace.append(dict(session_id=name, position=position,
                                   request=_body(record, payload),
                                   response=replay._object(record["answer"])))
+            with _at_line(number):
+                server = record.get("server")
+                _require(server is None or isinstance(server, str) and server, "invalid_data")
+                providers.add(payload["custom_llm_provider"])
+                servers.add(server)
+                _require(len(providers) == 1 and len(servers - {None}) <= 1, "mixed_servers")
+                ids = payload.get("id"), trace[-1]["response"].get("id")
+                _require(ids[0] == ids[1] or not all(isinstance(i, str) and i for i in ids),
+                         "answer_of_another_call")
+            mine[_digest(record["answer"])] = number
     _require(trace, "session_not_found")
     _require(len(trace) == expected, "fewer_calls_than_expected")
-    return trace, no_retry_seen
+    for digest, number in mine.items():
+        with _at_line(number):
+            _require(digest not in others, "reply_in_two_sessions")
+    return trace, no_retry_seen, None not in servers
 
 
 def _replay_import(trace, expected, target, history):
@@ -155,12 +216,15 @@ def _write(trace, args):
         out = open(args.out, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
     except FileExistsError:
         raise replay.InvalidReplay("output_file_exists") from None
+    known = os.fstat(out.fileno())
     try:
         with out:
             out.writelines(replay._encode(row) + b"\n" for row in trace)
         return _replay_import(args.out, args.expected, args.target, args.history)
     except BaseException:
-        os.unlink(args.out)
+        # Another program can have put its own file there while the check ran.
+        if os.path.lexists(args.out) and os.path.samestat(os.lstat(args.out), known):
+            os.unlink(args.out)
         raise
 
 
@@ -171,10 +235,9 @@ def _command(args):
         words = ["llm-cachecheck-replay"]
     else:       # started by its path, from an environment that is not active
         words = [sys.executable, "-m", "llm_cachecheck.replay"]
-    path = args.out
-    if path.startswith("-"):        # or it is read as an option
-        path = os.path.join(".", path)
-    words += ["import", path, "--expected", str(args.expected), "--target", str(args.target)]
+    path = os.path.abspath(args.out)
+    words += ["import", path, "--expected", str(args.expected), "--target", str(args.target),
+              "--out", os.path.splitext(path)[0] + "-plan.json"]
     if args.history:
         words += ["--history", args.history]
     return " ".join(map(shlex.quote, words))
@@ -197,11 +260,12 @@ def _cli(argv):
     _require(2 <= args.target <= args.expected <= replay.MAX_REQUESTS,
              "invalid_target_or_request_count")
     _require(args.out != "-", "private_output_required")
-    trace, no_retry_seen = _convert(args.log, args.session, args.expected)
+    trace, no_retry_seen, one_server = _convert(args.log, args.session, args.expected)
     checked = _write(trace, args)
     return dict(status="trace_written", exit_code=0, requests=len(trace),
                 import_status=checked["status"], history_status=checked["history_status"],
-                hidden_retries="none_seen" if no_retry_seen else "possible"), _command(args)
+                hidden_retries="none_seen" if no_retry_seen else "possible",
+                servers="one" if one_server else "not_recorded"), _command(args)
 
 
 def main(argv=None):

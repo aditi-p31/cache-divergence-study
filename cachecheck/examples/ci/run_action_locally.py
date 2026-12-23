@@ -11,7 +11,7 @@ download of the action. An input that action.yml does not have is refused.
 
 --stand-in KIND answers mode hosted or local from a made-up server in this process, with
 a made-up key. No provider is called. KIND is one of the kinds of test_hosted.py,
-test_local_runtime.py or test_local_servers.py, for example same or differs. Without
+test_second_test.py or test_local_servers.py, for example same or differs. Without
 --stand-in the mode hosted sends paid calls with your key.
 
 Standard library only. Run it from a copy of the repository.
@@ -83,9 +83,9 @@ def stand_in(kind, given):
             return made_up.ollama(kind), {"model": made_up.test_local_runtime.TAG}, {}
         return made_up.StandIn(shape, kind), {"model": made_up.MODEL}, {}
     if given.get("mode") == "local":
-        import test_local_runtime as made_up
+        import test_second_test as made_up
         server = made_up.FakeOllama(kind)
-        return server, {"model": made_up.TAG}, {}
+        return server, {"model": made_up.test_local_runtime.TAG}, {}
     import test_hosted as made_up
     server = made_up.StandIn(given["provider"], kind)
     return server, {"key-env": "STAND_IN_KEY", "args": given.get("args", "") + " --pause 0"}, {

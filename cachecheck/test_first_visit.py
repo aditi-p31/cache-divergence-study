@@ -30,8 +30,7 @@ import test_local_runtime
 import test_local_servers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LOCAL_GUIDE = "https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md"
-HOSTED_GUIDE = LOCAL_GUIDE.replace("LOCAL.md", "HOSTED.md")
+LOCAL_GUIDE = "https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md"
 MODEL, TAG = test_local_servers.MODEL, test_local_runtime.TAG
 OLLAMA_TEXT = ("the prompt is longer than the context length currently available to the model; "
                "shorten the prompt, adjust the context length in settings, or use a model with a "
@@ -156,15 +155,15 @@ class BlockTest(Case):
         server = self.serve("ollama")
         server.patch = {"done_reason": "length"}
         self.assertEqual(self.native(server, *self.files()), 0)
-        words = ("3 of 3 probes had answers that were cut at the token limit. Only the text up to "
-                 "the cut was compared.")
+        words = ("3 of 3 probes had answers that were cut, at --max-tokens or at the context "
+                 "length. Only the text up to the cut was compared.")
         self.assertIn("\nNote: %s\n" % words, self.text)
-        self.assertIn("\ncut answers: %s\n" % words, self.block())
+        self.assertTrue(self.block().endswith("\ncut answers: " + words))
         self.assertIn("\nNote: %s\n" % words, self.markdown())
         self.assertEqual(self.native(self.serve("ollama"), *self.files()), 0)
-        self.assertNotIn("cut at the token limit", self.text + self.markdown())
+        self.assertNotIn("answers that were cut", self.text + self.markdown())
 
-    def test_the_block_always_has_the_verdict(self):
+    def test_the_block_has_the_verdict_if_there_is_none(self):
         for kind, code, name in (("reuses", 0, "no_difference_detected"),
                                  ("differs", 1, "divergence"),
                                  ("differs-once", 2, "no_verdict_difference_not_confirmed"),
@@ -172,9 +171,9 @@ class BlockTest(Case):
                                  ("no-signal", 2, "no_verdict_reuse_not_reported")):
             with self.subTest(kind):
                 self.assertEqual(self.native(self.serve("ollama", kind), "--no-preflight"), code)
-                line = "\nverdict: %s (exit %d)" % (name, code)
-                self.assertTrue(self.block().endswith(
-                    line + ". This is no finding and no pass." * (code == 2)), self.block())
+                self.assertIn("\nverdict: %s (exit %d)\n" % (name, code), self.text)
+                self.assertEqual(self.block().endswith("\nverdict: " + name), code == 2)
+                self.assertEqual("verdict" in self.block(), code == 2)
                 self.assertEqual("differed once, not confirmed: 3" in self.block(),
                                  kind == "differs-once")
 
@@ -195,7 +194,22 @@ class ModelNameTest(Case):
                                    + (["--model", model] if model else [])))
 
     def test_the_replies_name_another_model(self):
-        self.assertEqual(self.ask(self.serve(), [MODEL], "nope"), 0)
+        """This gives no verdict, also if every answer is the same."""
+        self.assertEqual(self.ask(self.serve(), [MODEL], "nope"), 2)
+        self.assertEqual((self.report["verdict"], self.report["preflight"]["problem"]),
+                         ("no_verdict_first_check_failed", "other_model"))
+        self.assertIn("--model made-up/model. Or give the model another name where the server is "
+                      "started. llama-server takes one with --alias.", self.report["next_step"])
+        server = self.serve()
+        self.assertEqual(self.tool(server, "--model", "nope", "--no-preflight", *self.cold(server),
+                                   *self.files()), 2)
+        self.assertEqual(self.report["verdict"], "no_verdict_other_model")
+        self.assertIn("NO VERDICT. A reply of the server named another model than the one asked "
+                      "for.\nWhat to do next: ", self.text)
+        self.assertIn("probe  1/2: inconclusive (a reply named another model: 'made-up/model')",
+                      self.text)
+        self.assertEqual(self.report["summary"]["probes_valid"], 0)
+        self.assertTrue(self.block().endswith("\nverdict: no_verdict_other_model"))
         self.assertEqual((self.report["model"], self.report["server"]["model_reported_not_checked"]),
                          ("nope", MODEL))
         self.assertEqual(self.notes.count("Warning: --model is nope, but the replies name the "
@@ -266,12 +280,18 @@ class PathTest(Case):
                 self.assertNotIn(word, line)
 
     def test_the_server_names_a_path(self):
+        """Another name in --model gives no verdict. The name to use is shown without the path."""
         for path in self.PATHS:
             for more in ([], ["--no-text"]):
                 with self.subTest((path, more)):
                     server = self.named([path], path)
                     argv = self.cold(server) + self.files() + more
-                    self.assertEqual(self.tool(server, "--model", "mine", *argv, n=1), 0, self.text)
+                    self.assertEqual(self.tool(server, "--model", "mine", *argv, n=1), 2, self.text)
+                    self.private()
+                    self.assertIn("use its name: --model x.gguf. Or", self.report["next_step"])
+                    argv.append("--no-preflight")
+                    self.assertEqual(self.tool(server, "--model", "mine", *argv, n=1), 2, self.text)
+                    self.assertEqual(self.report["verdict"], "no_verdict_other_model")
                     self.private()
                     self.assertEqual(server.asked, {"mine"})
                     self.assertIn("does not list the model mine. It lists: %s. The" % self.WORDS,
@@ -288,11 +308,12 @@ class PathTest(Case):
 
     def test_model_is_a_path(self):
         for path in self.PATHS:
-            for listed, replied in (([path], path), (["x.gguf"], "x.gguf"), ([], None)):
+            for listed, replied, code in (([path], path, 0), (["x.gguf"], "x.gguf", 0),
+                                          ([], None, 2)):       # None: made-up/model
                 with self.subTest((path, replied)):
                     server = self.named(listed, replied)
-                    argv = self.cold(server) + self.files()
-                    self.assertEqual(self.tool(server, "--model", path, *argv, n=1), 0, self.text)
+                    argv = self.cold(server) + self.files() + ["--no-preflight"] * (code == 2)
+                    self.assertEqual(self.tool(server, "--model", path, *argv, n=1), code, self.text)
                     self.private()
                     self.assertEqual(server.asked, {path})
                     self.assertEqual("Warning" in self.notes, replied is None)
@@ -313,7 +334,11 @@ class PathTest(Case):
     def test_another_path_with_the_same_file_name(self):
         server = self.named(["/Users/other/x.gguf"], "/Users/other/x.gguf")
         self.assertEqual(self.tool(server, "--model", self.PATHS[0], *self.cold(server),
-                                   *self.files()), 0)
+                                   *self.files()), 2)
+        self.assertEqual(self.report["preflight"]["problem"], "other_model")
+        self.private("other/")
+        self.assertEqual(self.tool(server, "--model", self.PATHS[0], *self.cold(server),
+                                   *self.files(), "--no-preflight"), 2)
         self.private("other/")
         self.assertIn("The path in the list is not the one in --model.", self.notes)
         self.assertIn("not checked. It is another path than --model)", self.block())
@@ -326,7 +351,8 @@ class PathTest(Case):
             self.assertNotIn("Warning", self.notes)
             self.assertIn("\nmodel: %s\n" % name, self.block())
             self.assertEqual(self.report["model"], name)
-            self.assertEqual(self.tool(server, "--model", "mine", *self.cold(server)), 0)
+            self.assertEqual(self.tool(server, "--model", "mine", "--no-preflight",
+                                       *self.cold(server)), 2)
             self.assertIn("\nmodel in the replies: %s (reported" % name, self.block())
             self.assertNotIn("from a path", self.text + self.notes)
 
@@ -348,7 +374,8 @@ class PathTest(Case):
         server = self.named([], None)
         server.patch = lambda reply: dict(reply, model="/Users/%s/x.gguf" % (
             "someone" if len(server.requests) > 9 else "other"))
-        self.assertEqual(self.tool(server, *self.cold(server), *self.files()), 2)
+        self.assertEqual(self.tool(server, "--model", "x.gguf", *self.cold(server), *self.files()),
+                         2)
         self.assertEqual(self.report["verdict"], "no_verdict_setup_changed")
         self.assertIn("changed setup: model %s, another path" % self.WORDS, self.text)
         self.private("other/")
@@ -425,7 +452,7 @@ class StoppedTest(Case):
             os.remove(self.out)
         with subprocess.Popen(
                 [sys.executable, "-B", os.path.join(HERE, "local_runtime.py"), "--runtime", runtime,
-                 "--base-url", server.url, "--model", TAG if runtime == "ollama" else MODEL,
+                 "--base-url", server.url, "--model", TAG if hasattr(server, "ps") else MODEL,
                  "--n", str(n), "--out", self.out] + self.files() + list(argv),
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             started.append(child)
@@ -448,7 +475,7 @@ class StoppedTest(Case):
 
     def test_during_the_first_check(self):
         server = self.serve("ollama")
-        self.assertEqual(self.stop_at(server, 2), 2)
+        self.assertEqual(self.stop_at(server, 2, runtime="ollama-openai"), 2)
         self.check(0, [1, 2, 3])
         self.assertIsNone(server.loaded)
         self.assertEqual(self.stop_at(server, 1, "--preflight"), 2)
@@ -477,7 +504,7 @@ class StoppedTest(Case):
                 self.assertIsNone(server.loaded)
                 self.good_report()
                 self.assertIn("\nSecond tests not run: %s.\n" % words, self.text)
-                self.assertIn("\nsecond tests not run: %s\n" % words, self.block())
+                self.assertIn("\nsecond tests not run: %s\n" % words, self.block() + "\n")
                 if code == 2:
                     self.check(3, [])
                     self.assertTrue(self.report["reason"].endswith(
@@ -521,7 +548,7 @@ class ChanceTest(Case):
                 for words in ("can still be chance", "vary by themselves", "Run it again before",
                               LOCAL_GUIDE + "#chance"):
                     self.assertIn(words, step)
-                self.assertIn("\nNote: %s\n" % step, self.text)
+                self.assertIn("\nWhat to do next: %s\n" % step, self.text)
                 self.assertIn("can still be chance", self.markdown())
                 self.assertIsNone(self.report["reason"])
         self.assertEqual(self.native(self.serve("ollama")), 0)
@@ -650,22 +677,28 @@ class KeptReportTest(unittest.TestCase):
                       "2026-12-22T160927Z.2.json.\n" % name, self.text)
 
     def test_a_kept_name_that_exists_is_not_touched(self):
-        hosted.write_text("cachecheck_local_report.json", '{"date_utc": "2026-12-22T16:09:27Z"}')
+        earlier = {"command": "llm-cachecheck-local", "tool": "x", "verdict": "x", "probes": [],
+                   "date_utc": "2026-12-22T16:09:27Z"}
+        hosted.write_text("cachecheck_local_report.json", json.dumps(earlier))
         hosted.write_text("cachecheck_local_report.2026-12-22T160927Z.json", "mine")
         self.assertEqual(self.local(), 0)
         self.assertEqual(test_ci.read("cachecheck_local_report.2026-12-22T160927Z.json"), "mine")
-        self.assertEqual(self.read("cachecheck_local_report.2026-12-22T160927Z.2.json"),
-                         {"date_utc": "2026-12-22T16:09:27Z"})
+        self.assertEqual(self.read("cachecheck_local_report.2026-12-22T160927Z.2.json"), earlier)
 
     def test_a_file_without_a_readable_date(self):
-        for text in ("no json", "[]", '{"date_utc": 5}', '{"date_utc": "../../x"}', ""):
-            with self.subTest(text):
+        for date in ("", ', "date_utc": 5', ', "date_utc": "../../x"'):
+            with self.subTest(date):
+                text = '{"command": "llm-cachecheck-local", "tool": "x", "verdict": "x", "probes": []%s}' % date
                 hosted.write_text("cachecheck_local_report.json", text)
                 os.utime("cachecheck_local_report.json", (1e9, 1e9))
                 self.assertEqual(self.local(), 0)
                 kept = "cachecheck_local_report.2001-09-09T014640Z.json"
                 self.assertEqual(test_ci.read(kept), text)
                 os.remove(kept)
+        hosted.write_text("cachecheck_local_report.json", "")       # an empty file is no report
+        self.assertEqual(self.local(), 0)
+        self.assertNotIn("was kept as", self.text)
+        self.assertEqual(os.listdir("."), ["cachecheck_local_report.json"])
 
     def test_a_file_that_the_user_names_is_replaced_and_said(self):
         self.assertEqual(self.local("--out", "a.json", "--junit", "a.xml"), 0)
@@ -712,7 +745,8 @@ class GuideTest(Case):
     """P1 (W3), P9 (W12), P11 (W15)."""
 
     def test_the_help_ends_with_the_address(self):
-        for main, address in ((local_runtime.main, LOCAL_GUIDE), (hosted.main, HOSTED_GUIDE)):
+        for main, name in ((local_runtime.main, "LOCAL.md"), (hosted.main, "HOSTED.md")):
+            address = LOCAL_GUIDE.replace("reference/LOCAL.md", name)       # the short guide
             out = io.StringIO()
             with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
                 main(["--help"])
@@ -748,7 +782,8 @@ class GuideTest(Case):
         self.assertIn("Not the start", fields["date_utc"]["description"])
 
     def test_the_guides_say_how_to_get_it(self):
-        local, page = (test_ci.read(os.path.join(HERE, n)) for n in ("LOCAL.md", "HOSTED.md"))
+        local, page = (test_ci.read(os.path.join(HERE, "reference", n))
+                       for n in ("LOCAL.md", "HOSTED.md"))
         address = re.search(r'"(https://\S+/archive/REF\.zip#subdirectory=cachecheck)"', test_ci.read(
             os.path.join(HERE, "examples", "ci", "gitlab-ci.yml"))).group(1)
         for text in (local, page):
@@ -825,7 +860,7 @@ class EarlyStopTest(Case):
                       "--timeout (now 300 seconds)", "--no-early-stop"):
             self.assertIn(words, self.text)
         self.assertIn("\n  not run: 13\n", self.text)
-        self.assertIn("\nnot run: 13\n", self.block())
+        self.assertTrue(self.block().endswith("\nnot run: 13"))
         self.assertIn("| Not run | 13 probes |", self.markdown())
         self.assertIn("| 20 | not run |", self.markdown())
         self.assertEqual(self.cases(), ["failure"] * 2 + ["skipped"] * 18)
@@ -894,7 +929,8 @@ class ContextTest(Case):
             self.assertEqual(self.native(server, "--num-ctx", "128", "--no-preflight", *argv), 2)
             self.assertIn("\n  longer than the context length: 3. The conversation is", self.text)
             self.assertIn("Give a higher --num-ctx", self.report["next_step"])
-            self.assertEqual(self.native(server, "--num-ctx", "128", *argv), 2)
+            self.good_report()
+            self.assertEqual(self.tool(server, *argv, runtime="ollama-openai"), 2)
             self.assertEqual(self.report["preflight"]["message_kind"], "context_length")
             self.good_report()
 
@@ -929,7 +965,7 @@ class SilentStartTest(Case):
     def test_one_line_before_the_first_request(self):
         for argv, words in (([], "3 requests and 2 model loads, and at most three times that"),
                             (["--hit-tolerance", "5"], "at most 9 requests and 6 model loads")):
-            for more in ([], ["--preflight"]):
+            for runtime, more in (("ollama-openai", []), ("ollama", ["--preflight"])):
                 with self.subTest((argv, more)):
                     server = self.serve("ollama")
                     chat, before = server.chat, []
@@ -938,7 +974,8 @@ class SilentStartTest(Case):
                         before.append(sys.stderr.getvalue())
                         return chat(body)
                     server.chat = first
-                    self.assertEqual(self.native(server, "--timeout", "77", *(argv + more)), 0)
+                    self.assertEqual(self.tool(server, "--timeout", "77", *(argv + more),
+                                               runtime=runtime, n=3), 0)
                     line = ("The first check starts now: one conversation of two turns, the second "
                             "turn warm and cold. That is %s. One request may take up to 77 seconds "
                             "(--timeout).\n" % words)
@@ -946,8 +983,9 @@ class SilentStartTest(Case):
                     self.assertNotIn(line, self.text)
         self.assertEqual(self.tool(self.serve(), "--preflight"), 2)
         self.assertIn("That is 3 requests, and at most three times that. One", self.notes)
-        self.assertEqual(self.native(self.serve("ollama"), "--no-preflight"), 0)
-        self.assertNotIn("starts now", self.notes)
+        for argv in ([], ["--no-preflight"]):       # a full run of the runtime ollama starts at once
+            self.assertEqual(self.native(self.serve("ollama"), *argv), 0)
+            self.assertNotIn("irst check", self.notes)
 
 
 class SmallPartsTest(unittest.TestCase):

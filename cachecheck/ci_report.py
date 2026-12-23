@@ -1,8 +1,9 @@
 """Report files for CI, made from the JSON reports of the hosted and the local command.
 
 junit() gives JUnit XML and local_markdown() a short summary of a local run. Neither
-holds text of a prompt, of an answer or of a server message. See CI.md. make_room() keeps an
-earlier report, so that a new one does not replace it.
+holds text of a prompt, of an answer or of a server message. See reference/CI.md. keep_files() and
+write_files() are the rules for every file that the two commands write: an earlier report stays
+until the new one is complete, and no other file is replaced.
 
 Standard library only. Python 3.8 or newer.
 """
@@ -12,11 +13,16 @@ from collections import Counter
 import json
 import os
 import re
+import stat
+import sys
 import textwrap
 import time
 import urllib.parse
 import xml.etree.ElementTree as ElementTree
 
+# The first line of the Markdown file of each command.
+HEADS = {"llm-cachecheck-local": "# CacheCheck on a local runtime\n",
+         "llm-cachecheck-hosted": "# CacheCheck on a hosted model\n"}
 # Everything that XML 1.0 does not allow, half of a character pair included.
 NOT_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
@@ -146,28 +152,150 @@ def keep_earlier(path):
     return new
 
 
-def make_room(files):
-    """Before the files of a run are written. files: (path, True if the user gave the name).
-
-    An earlier file under a default name is moved. One whose name the user gave will be replaced.
-    Returns (lines that say where the earlier files went, the paths that will be replaced)."""
-    lines, replaced = [], []
-    for path, given in files:
-        if path and os.path.isfile(path):
-            if not given:
-                lines.append("The earlier file %s was kept as %s." % (path, keep_earlier(path)))
-            elif os.path.getsize(path):
-                replaced.append(path)
-    return lines, replaced
+class NotAReport(OSError):
+    """The report would replace a file that is not an earlier report."""
 
 
-def check_room(files):
-    """Raise OSError if an earlier file under a default name could not be moved."""
-    for path, given in files:
-        folder = os.path.dirname(path or "") or "."
-        if path and not given and os.path.isfile(path) and not os.access(folder, os.W_OK):
-            raise OSError("the earlier file %s cannot be kept, because no file can be added to "
-                          "its folder" % path)
+def new_name(path):
+    """A free name beside the report. The new report is written there first."""
+    return "%s.%s.new" % (os.path.realpath(path), os.urandom(4).hex())
+
+
+def check_out(path):
+    """Raise OSError if the report cannot be written. Leave no new file."""
+    if os.path.dirname(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        open(path, "a").close()
+    if is_screen(path) or is_open_file(path):
+        return
+    new = new_name(path)
+    try:
+        open(new, "x").close()
+    except OSError as exc:      # name the place that the user gave
+        raise OSError(exc.errno, exc.strerror, os.path.dirname(path) or ".") from None
+    os.remove(new)
+
+
+def is_report(path, command):
+    """True if the file holds one report of this command, in one of the three forms, and no more."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        if text.startswith(HEADS[command]):
+            return (text.count(HEADS[command]) == 1
+                    and text.rstrip("\n").rpartition("\n")[2].startswith("Method: "))
+        if text.startswith("<?xml"):
+            return (text.count("<testsuite ") == 1 and text.endswith("</testsuites>\n")
+                    and '<property name="command" value="%s" />' % command in text)
+        report = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(report, dict) and report.get("command") == command
+            and {"tool", "probes"} <= set(report) and bool({"verdict", "outcome"} & set(report)))
+
+
+def is_screen(path):
+    """True for the file that this command prints to, for example with --out /dev/stdout > FILE."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, "a") as fh:     # os.stat gives /dev/stdout another device number
+            # Python sets sys.stdout to None if number 1 is closed at the start. Then a file that
+            # is opened later, also the report itself, can get this number.
+            return (sys.stdout is not None
+                    and os.path.samestat(os.fstat(fh.fileno()), os.fstat(1)))
+    except OSError:
+        return False
+
+
+def keep_files(option, out, command, probes):
+    """Raise OSError if a report in `out` would replace anything but an earlier report."""
+    # NEW/../FILE is found only once the folder NEW is made. realpath gives FILE before that.
+    path = out if os.path.exists(out) else os.path.realpath(out)
+    if not os.path.exists(path):
+        return
+    if probes and os.path.exists(probes) and os.path.samefile(path, probes):
+        raise NotAReport("%s is the same file as --probes: %s. It was not changed" % (option, out))
+    if (os.path.isfile(path) and os.path.getsize(path) and not is_screen(path)
+            and not is_report(path, command)):
+        raise NotAReport("%s exists and is not an earlier report of this command. "
+                         "It was not changed" % out)
+
+
+def is_open_file(path):
+    """True for a place that cannot be replaced: /dev/null, a named pipe, or /dev/stderr 2> FILE."""
+    return os.path.exists(path) and (not os.path.isfile(path) or os.path.abspath(path).startswith(
+        ("/dev/std", "/dev/fd/")))
+
+
+def create(path):
+    # A server can send half of a character pair. That must not cost a run its report.
+    return open(path, "x", encoding="utf-8", errors="backslashreplace", newline="\n")
+
+
+def write_files(files, command, probes):
+    """Write every file in full beside its place first, so that an earlier one is not lost.
+
+    files: (option, path, True if the user gave the name, a function that writes to a file).
+    An earlier report under a name that the user gave is replaced. One under a default name is
+    kept under a name with its own date.
+    Returns (lines that say where earlier reports went, the paths that were replaced)."""
+    ready, done, moved, replaced = [], [], [], []
+    try:
+        for option, path, given, write in files:
+            if is_screen(path):         # a second way into the same file would write over the first
+                write(sys.stdout)
+                sys.stdout.flush()
+            elif is_open_file(path):
+                with open(path, "a", encoding="utf-8", errors="backslashreplace") as fh:
+                    write(fh)
+            else:
+                new = new_name(path)
+                with create(new) as fh:
+                    ready.append((option, path, given, new))
+                    write(fh)
+                    fh.flush()
+    except BaseException:
+        for _, _, _, new in ready:
+            os.remove(new)
+        raise
+    while ready:
+        option, path, given, new = ready[0]
+        target = os.path.realpath(path)
+        try:
+            keep_files(option, path, command, probes)       # look again, because a run takes its time
+            if os.path.exists(target):
+                if any(os.path.samefile(target, other) for other in done):
+                    raise NotAReport("%s is the same file as another output of this run" % path)
+                os.chmod(new, stat.S_IMODE(os.stat(target).st_mode))
+            size = os.path.getsize(target) if os.path.exists(target) else None
+            if size is not None and (given or not size):
+                os.replace(new, target)
+                replaced += [path] if size else []
+            else:
+                if size:
+                    earlier = target if os.path.islink(path) else path
+                    moved.append("The earlier file %s was kept as %s." % (path, keep_earlier(earlier)))
+                settle(new, target)
+        except OSError as exc:
+            raise NotAReport("%s. The new report is complete, in %s" % (
+                exc, " and ".join(name for _, _, _, name in ready))) from None
+        done.append(target)
+        del ready[0]
+    return moved, replaced
+
+
+def settle(new, target):
+    """Give the file its name, but not in place of a file that has got this name since."""
+    try:
+        os.link(new, target)
+    except FileExistsError:
+        raise NotAReport("%s appeared during the run. It was not changed" % target) from None
+    except OSError:             # no hard links in this folder
+        os.rename(new, target)
+    else:
+        os.remove(new)
 
 
 def reported_model(server, model):
@@ -187,11 +315,12 @@ def second_left(results):
     return needed.count("not_run"), len(needed)
 
 
-def cut_note(summary, tested):
-    """The sentence on answers that were cut at the token limit, or None."""
+def cut_note(summary):
+    """The sentence of a local run on answers that were cut, or None."""
     cut = summary["probes_truncated"]
-    return ("%d of %d probes had answers that were cut at the token limit. Only the text up to the "
-            "cut was compared." % (cut, tested)) if cut else None
+    return ("%d of %d probes had answers that were cut, at --max-tokens or at the context length. "
+            "Only the text up to the cut was compared." % (cut, summary["probes_planned"])
+            ) if cut else None
 
 
 def fingerprint(server):
@@ -337,7 +466,7 @@ def local_markdown(report):
         lines += ["No verdict. This is no finding and no pass.", ""]
     for text in (report["reason"], report["next_step"]):
         lines += [cell(text), ""] if text else []
-    for text in (report["stopped"], cut_note(s, len(report["probes"]))):
+    for text in (report["stopped"], cut_note(s)):
         lines += ["Note: " + cell(text), ""] if text else []
     lines += ["| | |", "|---|---|",
               "| Runtime | %s |" % cell(report["server"]["build_info"] or report["runtime"]),

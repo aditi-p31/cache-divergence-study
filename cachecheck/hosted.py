@@ -14,7 +14,7 @@ other. A saved run, or calls that your own code saved, can be checked offline.
 
 The calls cost money. The command prints the plan first and sends nothing
 without --yes. The key is read from an environment variable and is never
-written anywhere. See HOSTED.md in the CacheCheck repository.
+written anywhere. See reference/HOSTED.md in the CacheCheck repository.
 
 A probe that differs is tested once more. It counts only if the second test gives
 the same two answers again. --no-confirm switches that off.
@@ -56,7 +56,8 @@ else:
 SCHEMA, SCHEMA_VERSION = "llm-cachecheck-hosted-report", 1
 RUN_SCHEMA, RUN_FILE = "llm-cachecheck-hosted-run", "cachecheck-run.json"
 DOCS_READ = "2026-12-21"
-GUIDE = "https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md"
+GUIDE = "https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/HOSTED.md"
+COMMAND = "llm-cachecheck-hosted"
 REPORT_NAME, UNKNOWN_DATE = "cachecheck_hosted_report.json", "date of the calls unknown"
 DATE = r"[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z"
 EXTRA_CALLS = 10            # room for retries in the default --max-calls
@@ -78,6 +79,7 @@ SPENT = {"credit_balance_exhausted", "organization_spend_limit_exceeded",
 # Problems of a probe that only say that the model did not repeat its own answer.
 MISSES_VARY, HITS_VARY = "recompute path did not repeat", "cache path did not repeat"
 VARIES = {MISSES_VARY, HITS_VARY, "finish reason did not repeat"}
+OTHER_MODEL = "a reply named another model"
 
 
 class Unusable(cc.RequestError):
@@ -124,6 +126,10 @@ class Secrets:
     def ids(self, text):
         return text if self.keep_ids or not text else self.IDS.sub("[id removed]", text)
 
+    def name(self, text):
+        """A model name for the output. Of a path only the file name, see ci_report.is_path()."""
+        return text and ci_report.file_name(self.ids(self.key(text)))
+
     def clean(self, value):
         """Remove the key from every text of a report. The names of its fields stay."""
         return each_text(value, self.key, names=False)
@@ -137,7 +143,7 @@ class Secrets:
         return text[:300]
 
 
-# ---- Providers. Every field name and limit below is from the pages in HOSTED.md. ----
+# ---- Providers. Every name and limit below is from the pages in reference/HOSTED.md. ----
 
 def count(mapping, *names):
     """One count that can have several names. Unknown if absent or in conflict."""
@@ -193,6 +199,7 @@ class Provider:
     no_miss_text = ""
     note = ""
     steadier = ""               # how to make the model repeat itself more often
+    names_model = True          # --model is the name of a model, which a reply can repeat
 
     def proves_miss(self, model):
         """False if 0 tokens read is no proof of a miss on this model."""
@@ -360,6 +367,7 @@ class Azure(Chat):
     default_url, key_env, fixed = None, "AZURE_OPENAI_API_KEY", {}
     page = "https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/prompt-caching"
     miss_text = Chat.miss_text + ", on Standard pay-as-you-go deployments"
+    names_model = False         # but the name of a deployment
     note = ("The Azure page does not say whether a count of cached tokens proves that stored state "
             "was reused.")
 
@@ -772,8 +780,10 @@ class Client:
                 status, headers, reply = self.once(url, raw)
             except (OSError, http.client.HTTPException) as exc:
                 reason = getattr(exc, "reason", None) or exc
+                # The text of an HTTPException can be a line of the reply.
+                quoted = args.no_text and isinstance(exc, http.client.HTTPException)
                 problem = self.secrets.message("no complete reply (%s)" % (
-                    str(reason) or type(exc).__name__))
+                    not quoted and str(reason) or type(exc).__name__))
             else:
                 if status == 200:
                     try:
@@ -857,6 +867,25 @@ def read_reply(provider, data):
         value = next((data[n] for n in names if isinstance(data.get(n), str)), None)
         reply[key] = value
     return reply
+
+
+def same_model(asked, named):
+    """True if a reply names the model that was asked for, or a dated version of it."""
+    asked, named = (re.sub("^models/", "", name) for name in (asked, named))
+    if "/" not in asked or "/" not in named:        # some services leave the owner out
+        asked, named = (name.rpartition("/")[2] for name in (asked, named))
+    asked = re.sub("-latest$", "", asked)
+    return bool(re.fullmatch(
+        re.escape(asked) + r"(?:-latest|-\d{4}-\d{2}-\d{2}|-\d{8}|-\d{3,4})?", named))
+
+
+def other_models(args, calls, secrets):
+    """What to say about replies that name another model than the one asked for."""
+    if not args.model or not args.provider_info.names_model:
+        return []
+    names = sorted({r["model"] for _, r, _ in calls if r["model"]})
+    return ["%s: %s" % (OTHER_MODEL, ci_report.short_name(secrets.ids(name))) for name in names
+            if not same_model(args.model, name) and name != secrets.ids(args.model)]
 
 
 def identity_changed(groups):
@@ -956,10 +985,11 @@ def judge(planned, results, control, stopped, changed, confirm=False):
     text = " ".join(p for r in results for p in r["problems"])
     issues = [code for code, found in (
         ("run_stopped", stopped), ("no_miss_control", not control), ("request_failed", failed),
-        ("serving_identity_changed", changed),
+        ("serving_identity_changed", changed), ("other_model", OTHER_MODEL in text),
         ("telemetry_unknown", "usage block has no count" in text),
         ("recompute_cache_reuse", "recompute path reused" in text),
         ("low_coverage", len(valid) < probes_needed(planned))) if found]
+    # A reply of another model changes the identity, or makes every probe not valid.
     if changed or not control or "low_coverage" in issues:
         return "inconclusive", 2, issues
     if any(r["paths_differ"] for r in valid):
@@ -1045,7 +1075,8 @@ def second_step(untested, stopped, live, planned_known):
                 "again. See " + GUIDE)
     if untested and not live:
         return ("The saved calls hold no second test for %d of these probes. Put its calls into a "
-                "folder %s inside the folder of the probe%s. See Check saved calls in HOSTED.md" % (
+                "folder %s inside the folder of the probe%s. See Check saved calls in "
+                "reference/HOSTED.md" % (
                     untested, AGAIN, "" if planned_known else
                     ", or use --no-confirm to let one test decide"))
     return ("The difference can be chance, or it can be real and rare. Run it again with more "
@@ -1065,6 +1096,10 @@ def explain(planned, results, issues, seen, steadier, stopped, live, planned_kno
     if "no_miss_control" in issues and not text:
         return ("This run had no way to prove a second miss. The lines below are observations, "
                 "not a pass and not a finding about the cache."), None
+    if "other_model" in issues and not text:
+        name = next(p for r in results for p in r["problems"] if p.startswith(OTHER_MODEL))
+        return "%s. That is not the one asked for." % (name[0].upper() + name[1:]), (
+            "If the model in the replies is the one you want to check, use its name in --model.")
     if "serving_identity_changed" in issues and not text:
         return "The reported model or server fingerprint changed during the run.", None
     if "low_coverage" not in issues:
@@ -1115,7 +1150,8 @@ def around(text, place):
 def describe_probe(args, number, probe_id, calls, failure, secrets, flaws=()):
     """The part of the report for one probe. It holds no full answer."""
     if failure is None:
-        entry = evaluate(calls, args.repeats, args.miss_by is not None, flaws)
+        entry = evaluate(calls, args.repeats, args.miss_by is not None,
+                         list(flaws) + other_models(args, calls, secrets))
     else:
         entry = {"valid": False, "problems": [failure], "paths_differ": False, "result": "failed",
                  "truncated": False}
@@ -1143,8 +1179,14 @@ def describe_probe(args, number, probe_id, calls, failure, secrets, flaws=()):
              [r["content"], r["reasoning"]]).encode("ascii")).hexdigest(),
          "answer_chars": len(r["content"]), "seconds": r.get("seconds")},
         **{k: r[k] for k in ("prompt_tokens", "cached_tokens", "written_tokens",
-                             "completion_tokens", "finish_reason", "system_fingerprint")},
-        model=secrets.ids(r["model"])) for role, r, digest in calls]
+                             "completion_tokens", "finish_reason")},
+        system_fingerprint=r["system_fingerprint"] and ci_report.file_name(
+            secrets.key(r["system_fingerprint"])),
+        model=secrets.name(r["model"])) for role, r, digest in calls]
+    if args.no_text:        # a word that this command does not know can be any text
+        for call in entry["calls"]:
+            if call["finish_reason"] not in (None, "stop", "length"):
+                call["finish_reason"] = "other"
     return entry
 
 
@@ -1201,7 +1243,8 @@ def read_run(folder):
         # Fields that a folder saved by an earlier version does not have.
         good = (good and isinstance(run.get("settings", {}), dict)
                 and ("date_utc" not in run or re.fullmatch(DATE, run["date_utc"]))
-                and isinstance(run.get("planned_ids", []), list))
+                and isinstance(run.get("planned_ids", []), list)
+                and isinstance(run.get("calls_sha256", {}), dict))
     except (ValueError, KeyError, TypeError, RecursionError):
         good = False
     if not good:
@@ -1219,11 +1262,21 @@ def save_run(args, results, stopped, finished, secrets):
            # When the calls started, what they were sent with, and the id of each planned probe.
            "date_utc": args.calls_date, "settings": live_settings(args, secrets),
            "planned_ids": args.planned_ids,
+           # With this an offline check sees a reply that was put to another request.
+           "calls_sha256": args.saved_calls,
            "probes_planned": args.n, "finished": finished, "stopped": stopped,
            "probes": [{"folder": "probe-%03d" % r["probe"], "probe_id": r["probe_id"],
                        "failure": r["problems"][0] if r["result"] == "failed" else None,
                        "second_test_failure": second_failure(r)} for r in results]}
-    write_text(os.path.join(args.save, RUN_FILE), json.dumps(secrets.clean(run), indent=1) + "\n")
+    path = os.path.join(args.save, RUN_FILE)
+    new = ci_report.new_name(path)
+    try:
+        write_text(new, json.dumps(secrets.clean(run), indent=1) + "\n")
+        os.replace(new, path)       # an earlier one stays until this one is complete
+    except BaseException:
+        if os.path.exists(new):
+            os.remove(new)
+        raise
 
 
 def live_settings(args, secrets):
@@ -1271,8 +1324,9 @@ def read_folder(folder, args, secrets, run):
     if run and run["finished"] and names - set(known):
         raise ValueError("the folder holds a probe that is not in " + RUN_FILE)
     if not names and not run:
-        raise ValueError("the folder holds no probe folders. See HOSTED.md for the layout")
+        raise ValueError("the folder holds no probe folders. See reference/HOSTED.md for the layout")
     ids, probes, models, highest = cc.ResponseIDs(), [], set(), MIN_REPEATS
+    digests = run.get("calls_sha256", {}) if run else {}
 
     def failure_of(name, key):
         failure = known.get(name, {}).get(key)
@@ -1283,7 +1337,7 @@ def read_folder(folder, args, secrets, run):
         first, second = ([], None, []), None
         place = os.path.join(folder, name)
         if name in names:
-            first, more = read_calls(place, name, args, secrets, ids, models)
+            first, more = read_calls(place, name, args, secrets, ids, models, digests)
             highest = max(highest, more)
         failure = failure_of(name, "failure") or first[1]
         if failure is None and name not in names:
@@ -1291,7 +1345,8 @@ def read_folder(folder, args, secrets, run):
         again = os.path.join(place, AGAIN)
         broken = failure_of(name, "second_test_failure")
         if os.path.isdir(again):
-            second, _ = read_calls(again, "%s/%s" % (name, AGAIN), args, secrets, ids, models)
+            second, _ = read_calls(again, "%s/%s" % (name, AGAIN), args, secrets, ids, models,
+                                   digests)
             second = (second[0], broken or second[1], second[2])
         elif broken:
             second = ([], broken, [])
@@ -1299,7 +1354,7 @@ def read_folder(folder, args, secrets, run):
     return probes, models, highest
 
 
-def read_calls(place, name, args, secrets, ids, models):
+def read_calls(place, name, args, secrets, ids, models, digests):
     """The calls of one test. Returns ((calls, failure, flaws), highest call number)."""
     provider, isolation = args.provider_info, args.isolation
     found, calls, failure, flaws, highest = {}, [], None, [], MIN_REPEATS
@@ -1330,6 +1385,10 @@ def read_calls(place, name, args, secrets, ids, models):
         if (spot, "request") not in found or (spot, "response") not in found:
             raise ValueError("%s in %s needs a request file and a response file" % (label, name))
         data, sent = found[spot, "response"], found[spot, "request"]
+        file_name = "%s/%s" % (name, ROLES[spot[0]] if ROLES[spot[0]] == "opening" else label)
+        if digests.get(file_name, call_digest(sent, data)) != call_digest(sent, data):
+            raise ValueError("the files of %s are not the ones that the run saved. A reply may "
+                             "belong to another request" % file_name)
         if spot[0]:
             if not any(has_text(sent.get(k)) for k in provider.prompt_fields):
                 flaws.append("a saved request holds no prompt, so nothing shows that the calls "
@@ -1379,14 +1438,40 @@ def record(args, body, secrets):
     return dict(body, model=secrets.ids(body["model"]))
 
 
+def call_digest(sent, reply):
+    """SHA-256 of a saved call. It does not depend on spaces, line ends or the order of fields."""
+    return hashlib.sha256(json.dumps([sent, reply], sort_keys=True).encode("ascii")).hexdigest()
+
+
 def save_call(folder, number, label, body, data, secrets, keep_ids):
+    """Both files of a call, or none. A request without its reply would spoil the folder.
+
+    Returns the digest of the call, for the run file."""
     place = os.path.join(folder, "probe-%03d" % number, *label.split("/")[:-1])
     label = label.split("/")[-1]
     os.makedirs(place, exist_ok=True)
-    for kind, value in (("request", body),
-                        ("response", data if keep_ids else without_ids(data, secrets))):
-        write_text(os.path.join(place, "%s.%s.json" % (label, kind)),
-                   secrets.key(json.dumps(value, indent=1, ensure_ascii=False)) + "\n")
+    files = [(os.path.join(place, "%s.%s.json" % (label, kind)),
+              secrets.key(json.dumps(value, indent=1, ensure_ascii=False)) + "\n")
+             for kind, value in (("request", body),
+                                 ("response", data if keep_ids else without_ids(data, secrets)))]
+    try:
+        for path, text in files:
+            write_text(path, text)
+    except KeyboardInterrupt:       # the call is paid, so keep it before the run stops
+        for path, text in files:
+            write_text(path, text)
+        raise
+    except OSError:
+        for path, _ in files:
+            if os.path.exists(path):
+                os.remove(path)
+        raise
+    return call_digest(*(json.loads(text) for _, text in files))
+
+
+def what_failed(exc):
+    """What went wrong with a file, without its path. Reports and logs can be public."""
+    return exc.strerror or type(exc).__name__
 
 
 def write_text(path, text):
@@ -1395,15 +1480,23 @@ def write_text(path, text):
         fh.write(text)
 
 
-def check_out(path):
-    """Raise OSError if the file cannot be written. Leave no new file."""
-    if os.path.dirname(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-    existed = os.path.exists(path)
-    with open(path, "a", encoding="utf-8"):
-        pass
-    if not existed:
-        os.remove(path)
+def keep_calls(folder, path):
+    """Raise OSError if a report would go between the saved calls, where it could not stay."""
+    root, target = (os.path.realpath(p) for p in (folder, path))
+    inside = target[len(root) + 1:].split(os.sep) if target.startswith(root + os.sep) else []
+    if len(inside) > 1 or inside == [RUN_FILE]:
+        raise ci_report.NotAReport("%s is among the saved calls in %s. Give another name"
+                                   % (path, folder))
+
+
+def check_outputs(args, outputs):
+    """Raise OSError before anything is sent or replaced if a report cannot be written."""
+    for option, path, _ in outputs:
+        ci_report.keep_files(option, path, COMMAND, args.probes)
+        if args.save or args.from_responses:
+            keep_calls(args.save or args.from_responses, path)
+    for _, path, _ in outputs:
+        ci_report.check_out(path)
 
 
 def markdown(report):
@@ -1490,7 +1583,8 @@ def parse(argv):
                "same two answers again, 2 inconclusive, which is "
                "no finding and no pass. Below 80%% valid probes it is always 2. Built from "
                "the providers' documentation as read on %s and tested against stand-in servers. "
-               "Not yet run against a real provider. The guide: %s" % (DOCS_READ, GUIDE))
+               "Not yet run against a real provider. The guide: %s" % (
+                   DOCS_READ, GUIDE.replace("reference/", "")))
     ap.add_argument("--provider", required=True, choices=sorted(PROVIDERS))
     ap.add_argument("--model", help="model name, the deployment name on Azure, or the model ID on "
                                     "Bedrock, where only Anthropic Claude models get a verdict")
@@ -1524,14 +1618,15 @@ def parse(argv):
     ap.add_argument("--repeats", type=int, metavar="K",
                     help="misses, and hits, for each probe, from %d to %d (default %d). A probe is "
                          "valid only if all K misses agree and all K hits agree. A higher K makes "
-                         "a chance finding rarer: see HOSTED.md" % (
+                         "a chance finding rarer: see reference/HOSTED.md" % (
                              MIN_REPEATS, MAX_REPEATS, MIN_REPEATS))
     ap.add_argument("--confirm", action="store_true", default=None,
                     help="test a probe that differs once more, with new misses and hits, and count "
                          "it only if the same two answers come back (default). Costs nothing if no "
                          "probe differs")
     ap.add_argument("--no-confirm", dest="confirm", action="store_false",
-                    help="let one test decide. Exit 1 is then more often chance: see HOSTED.md")
+                    help="let one test decide. Exit 1 is then more often chance: see "
+                         "reference/HOSTED.md")
     ap.add_argument("--prompt-tokens", type=int, metavar="N",
                     help="length that the built-in probes aim above (default: enough for the "
                          "provider's documented minimum)")
@@ -1544,7 +1639,7 @@ def parse(argv):
     ap.add_argument("--extra-body", metavar="JSON",
                     help="more request fields as a JSON object, for example "
                          "'{\"reasoning_effort\": \"none\"}'. The report holds it as given. "
-                         "The output fields listed in HOSTED.md are refused")
+                         "The output fields listed in reference/HOSTED.md are refused")
     ap.add_argument("--max-calls", type=int,
                     help="most calls to send, second tests and retries included (default: enough for "
                          "both, with %d retries)"
@@ -1565,13 +1660,14 @@ def parse(argv):
     ap.add_argument("--keep-ids", action="store_true",
                     help="keep response ids in --save files, and ids and the address in the output")
     ap.add_argument("--out", help="JSON report (default: %s). Without this option an earlier "
-                                  "report is kept under a name with its date. A file that you "
-                                  "name is replaced" % REPORT_NAME)
+                                  "report is kept under a name with its date. With it, an earlier "
+                                  "report is replaced. Any other file is never replaced"
+                                  % REPORT_NAME)
     ap.add_argument("--markdown", metavar="FILE",
                     help="Markdown summary (default: the name of --out with .md)")
     ap.add_argument("--junit", metavar="FILE",
                     help="also write a JUnit XML file, with one test case for each probe and no "
-                         "text of prompts or answers. See CI.md")
+                         "text of prompts or answers. See reference/CI.md")
     ap.add_argument("--version", action="version", version=cc.__version__)
     args = ap.parse_args(argv)
 
@@ -1582,7 +1678,7 @@ def parse(argv):
     args.out = args.out if args.out_given else REPORT_NAME
     if args.markdown is None:
         args.markdown = os.path.splitext(args.out)[0] + ".md"
-    files = [os.path.abspath(p) for p in (args.out, args.markdown, args.junit) if p]
+    files = [os.path.realpath(p) for p in (args.out, args.markdown, args.junit) if p]
     if len(set(files)) < len(files):
         ap.error("--out, --markdown and --junit need different files")
     args.key_env = args.key_env or info.key_env
@@ -1808,9 +1904,10 @@ def run_live(args, probes, plan, key, secrets, say):
             if role != "opening":
                 label += "-%d" % (1 + sum(kind == role for kind, _, _ in calls))
             try:
-                save_call(args.save, number, label, body, data, secrets, args.keep_ids)
+                args.saved_calls["probe-%03d/%s" % (number, label)] = save_call(
+                    args.save, number, label, body, data, secrets, args.keep_ids)
             except OSError as exc:
-                raise Stop("cannot save a call: %s" % exc) from None
+                raise Stop("cannot save a call: %s" % what_failed(exc)) from None
         if data.get("error") is not None:
             raise Unusable("the reply is an error" + ("" if args.no_text else ": " +
                            secrets.message(error_fields(json.dumps(data).encode())[1])))
@@ -1833,65 +1930,68 @@ def run_live(args, probes, plan, key, secrets, say):
             return "the run stopped here", "stopped by the user"
         return None, None
 
-    for i, probe in enumerate(probes, 1):
-        calls, caches = [], new_caches()
+    def run_probes():
+        nonlocal stopped
+        for i, probe in enumerate(probes, 1):
+            calls, caches = [], new_caches()
 
-        def first_test():
-            opening = call(i, calls, "opening", probe["messages"], False, caches[0])
-            if not opening["content"].strip():
-                raise Unusable("the first answer is empty. Raise --max-tokens, or turn thinking "
-                               "off with --extra-body")
-            targets.append((i, probe["messages"] + [
-                {"role": "assistant", "content": opening["content"],
-                 "native": opening.get("native")},
-                {"role": "user", "content": probe["followup"]}]))
-            for role, cache, number in steps:
-                call(i, calls, role, targets[-1][1], cache, caches[number])
+            def first_test():
+                opening = call(i, calls, "opening", probe["messages"], False, caches[0])
+                if not opening["content"].strip():
+                    raise Unusable("the first answer is empty. Raise --max-tokens, or turn "
+                                   "thinking off with --extra-body")
+                targets.append((i, probe["messages"] + [
+                    {"role": "assistant", "content": opening["content"],
+                     "native": opening.get("native")},
+                    {"role": "user", "content": probe["followup"]}]))
+                for role, cache, number in steps:
+                    call(i, calls, role, targets[-1][1], cache, caches[number])
 
-        failure, stopped = attempt(first_test)
-        entry = describe_probe(args, i, probe.get("id"), calls, failure, secrets)
-        results.append(entry)
-        kept.append(calls)
-        say("probe %2d/%d: %s" % (i, len(probes), line_for(entry)))
-        show_difference(entry, say)
-        if stopped:
-            break
+            failure, stopped = attempt(first_test)
+            entry = describe_probe(args, i, probe.get("id"), calls, failure, secrets)
+            results.append(entry)
+            kept.append(calls)
+            say("probe %2d/%d: %s" % (i, len(probes), line_for(entry)))
+            if stopped:
+                break
 
-    for entry in to_test_again(args, len(probes), results, kept, stopped):
-        if stopped:
-            entry["second_test"] = second_test(args, entry, None, None, secrets)
-            continue
-        calls, caches, target = [], new_caches(), dict(targets)[entry["probe"]]
+        for entry in to_test_again(args, len(probes), results, kept, stopped):
+            if stopped:
+                entry["second_test"] = second_test(args, entry, None, None, secrets)
+                continue
+            calls, caches, target = [], new_caches(), dict(targets)[entry["probe"]]
 
-        def once_more():
-            for role, cache, number in steps:
-                call(entry["probe"], calls, role, target, cache, caches[number], AGAIN + "/")
+            def once_more():
+                for role, cache, number in steps:
+                    call(entry["probe"], calls, role, target, cache, caches[number], AGAIN + "/")
 
-        failure, stopped = attempt(once_more)
-        again.append(calls)
-        entry["second_test"] = second_test(args, entry, calls, failure, secrets)
-        say("probe %2d/%d, second test: %s" % (entry["probe"], len(probes),
-                                               second_line(entry["second_test"])))
+            failure, stopped = attempt(once_more)
+            again.append(calls)
+            entry["second_test"] = second_test(args, entry, calls, failure, secrets)
+            say("probe %2d/%d, second test: %s" % (entry["probe"], len(probes),
+                                                   second_line(entry["second_test"])))
+
+    try:
+        run_probes()
+    except KeyboardInterrupt:       # between two calls
+        stopped = "stopped by the user"
+        for entry in to_test_again(args, len(probes), results, kept, stopped):
+            entry["second_test"] = entry["second_test"] or second_test(
+                args, entry, None, None, secrets)
     if stopped:
         say("Stopped: " + stopped)
     return results, kept, again, stopped, client
 
 
-def show_difference(entry, say):
-    if entry["difference"] and entry["valid"]:
-        say("    miss: %s" % entry["difference"]["miss"])
-        say("    hit:  %s" % entry["difference"]["hit"])
-
-
-def make_notes(args, results, live, planned_known, outcome, seen):
-    """Limits that a reader of the result must see."""
+def make_notes(args, results, live, planned_known, outcome, seen, names):
+    """Limits that a reader of the result must see. names: of the models in the replies."""
     info, notes = args.provider_info, []
     differ = sum(r["valid"] and r["paths_differ"] for r in results)
     if outcome == "divergence" and args.confirm:
         found = sum(counts(r, True) for r in results)
         notes.append("%d of %d valid probes differed, and %d of these gave the same two answers "
                      "again in a second test. This can still be chance. More probes make that more "
-                     "likely, and a higher --repeats less. See Chance in HOSTED.md. It does not "
+                     "likely, and a higher --repeats less. It does not "
                      "prove that the cache is the cause." % (
                          differ, sum(r["valid"] for r in results), found))
         if found < differ:
@@ -1922,7 +2022,8 @@ def make_notes(args, results, live, planned_known, outcome, seen):
                      "up to the cut was compared." % (cut, len(results)))
     if not planned_known:
         notes.append("The folder has no %s, so the number of planned probes is unknown. Probes "
-                     "that are missing or failed cannot be seen." % RUN_FILE)
+                     "that are missing or failed cannot be seen. Nothing shows that a reply "
+                     "belongs to the request beside it." % RUN_FILE)
     if not live and args.provider == "bedrock" and not args.model:
         notes.append("The saved calls do not name the model. Add it as modelId to each saved "
                      "request, or give --model. Without it there is no verdict.")
@@ -1930,6 +2031,11 @@ def make_notes(args, results, live, planned_known, outcome, seen):
         notes.append(info.no_miss_text)
     if info.note:
         notes.append(info.note)
+    if not names:
+        notes.append("The replies name no model, so nothing here checks which model answered.")
+    elif not info.names_model:
+        notes.append("--model is the name of a deployment. The replies name the model %s. Nothing "
+                     "here checks that it is the one you want." % ", ".join(names))
     return notes
 
 
@@ -1941,6 +2047,7 @@ def make_report(args, planned, results, kept, again, stopped, plan, client, secr
     outcome, code, issues = judge(planned, results, control, stopped, changed, args.confirm)
     valid = [r for r in results if r["valid"]]
     calls = [r for one in kept + again for _, r, _ in one]
+    names = sorted({secrets.name(r["model"]) for r in calls if r["model"]})
     differ = sum(r["paths_differ"] for r in valid)
     confirmed = sum(counts(r, True) for r in valid) if args.confirm else None
     seen = agreement(results)
@@ -1967,7 +2074,7 @@ def make_report(args, planned, results, kept, again, stopped, plan, client, secr
 
     report = {
         "schema": SCHEMA, "schema_version": SCHEMA_VERSION,
-        "tool": "llm-cachecheck " + cc.__version__, "command": "llm-cachecheck-hosted",
+        "tool": "llm-cachecheck " + cc.__version__, "command": COMMAND,
         "date_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "calls_date_utc": args.calls_date,
         "source": "live calls" if live else "saved responses",
@@ -1976,7 +2083,7 @@ def make_report(args, planned, results, kept, again, stopped, plan, client, secr
         "provider": args.provider, "provider_label": info.label,
         "model_requested": args.shown_model,
         "profile_model_stated_by_user": args.shown_profile_model,
-        "models_reported": sorted({secrets.ids(r["model"]) for r in calls if r["model"]}),
+        "models_reported": names,
         "summary": summary, "observations": {"answers_that_differ": pair_counts(kept)},
         "spend": {"calls": client.calls, "retries": client.retries} if live else None,
         "tokens_reported": {"input": add("prompt_tokens"), "cache_read": add("cached_tokens"),
@@ -1986,28 +2093,57 @@ def make_report(args, planned, results, kept, again, stopped, plan, client, secr
         "settings": live_settings(args, secrets) if live else args.saved_settings,
         "documentation": {"page": info.page, "read": DOCS_READ if info.page else None,
                           "miss": miss_text(args) if live else None, "note": info.note or None},
-        "notes": make_notes(args, results, live, planned_known, outcome, seen),
+        "notes": make_notes(args, results, live, planned_known, outcome, seen, names),
         "probes": results, "method": cc.CITATION}
     return secrets.clean(report)
 
 
+def print_example(report, say):
+    """One changed answer that counts. Never from the user's own conversations."""
+    entry = next((e for e in report["probes"] if ci_report.counted(e, report)
+                  and e["difference"]), None)
+    if entry and (report["settings"] or {}).get("probe_set") == "built-in":
+        say("Same request, two answers (probe %d, near character %d):" % (
+            entry["probe"], entry["first_difference_char"]))
+        say("")
+        say("  Cache miss  ...%s..." % entry["difference"]["miss"])
+        say("  Cache hit   ...%s..." % entry["difference"]["hit"])
+        say("")
+
+
 def print_summary(report, say):
+    """The result first, then how it came about."""
     s, seen = report["summary"], report["observations"]["answers_that_differ"]
-    if report["source"] != "live calls":
-        say("Calls made: %s. Checked: %s." % (report["calls_date_utc"] or UNKNOWN_DATE,
-                                              report["date_utc"]))
     say("")
-    if report["outcome"] == "inconclusive":
-        say("NO VERDICT. " + report["reason"])
-        if report["next_step"]:
-            say("What to do next: " + report["next_step"])
-    say("Misses agreed with each other in %d of %d probes, hits in %d of %d." % (
-        s["misses_agreed"], s["misses_compared"], s["hits_agreed"], s["hits_compared"]))
+    print_example(report, say)
+    asked = s["probes_planned"] - s["probes_not_run"]
+    say("Asked: %d conversation%s of two turns. The second turn was sent %s." % (
+        asked, "" if asked == 1 else "s",
+        "again to read the provider's cache" if "no_miss_control" in report["issues"] else
+        "%d times past the provider's cache and %d times to read it" % (
+            report["repeats"], report["repeats"])))
     say("%d of %d valid probes gave a different answer on a cache hit."
         % (s["probes_differed_first"], s["probes_valid"]))
     if any(e["second_test"] for e in report["probes"]):
         say("Second test: %d of %d probes that differed gave the same two answers again."
             % (s["probes_confirmed"], s["probes_differed_first"]))
+    step = report["next_step"]
+    if report["outcome"] == "inconclusive":
+        say("NO VERDICT. " + report["reason"])
+    elif report["outcome"] == "divergence":
+        step = ("Run it again before you act on it, because this can still be chance. See Chance "
+                "in %s#chance" % GUIDE)
+    elif (report["settings"] or {}).get("probe_set") == "built-in":
+        step = "Check your own conversations. Add --probes FILE."
+    if step:
+        say("What to do next: " + step)
+    say("")
+    say("Details:")
+    if report["source"] != "live calls":
+        say("Calls made: %s. Checked: %s." % (report["calls_date_utc"] or UNKNOWN_DATE,
+                                              report["date_utc"]))
+    say("Misses agreed with each other in %d of %d probes, hits in %d of %d." % (
+        s["misses_agreed"], s["misses_compared"], s["hits_agreed"], s["hits_compared"]))
     if s["probes_valid"] < s["probes_planned"]:
         say("%d of %d probes were not valid:" % (s["probes_planned"] - s["probes_valid"],
                                                  s["probes_planned"]))
@@ -2035,7 +2171,7 @@ def run(argv):
     own = not args.from_responses and args.custom_url
     secrets = Secrets(key, args.keep_ids,
                       urllib.parse.urlsplit(args.base_url).hostname if own else None)
-    args.shown_model = secrets.ids(args.model)
+    args.shown_model = secrets.name(args.model)
     args.shown_profile_model = secrets.ids(args.profile_model)
 
     def say(text=""):
@@ -2046,8 +2182,9 @@ def run(argv):
 
     plan = client = stopped = None
     planned_known = True
-    outputs = [p for p in (args.out, args.markdown, args.junit) if p]
-    files = [(args.out, args.out_given), (args.markdown, args.markdown_given), (args.junit, True)]
+    outputs = [output for output in (("--out", args.out, args.out_given),
+                                     ("--markdown", args.markdown, args.markdown_given),
+                                     ("--junit", args.junit, True)) if output[1]]
     args.calls_date = args.saved_settings = None
     if args.from_responses:
         args.base_url, args.probe_sha = None, None
@@ -2069,13 +2206,17 @@ def run(argv):
                         RUN_FILE, "--confirm" if old.get("confirm") else "--no-confirm"))
                 args.confirm = old.get("confirm", False)
             saved, models, highest = read_folder(args.from_responses, args, secrets, old)
-            if args.provider == "bedrock" and len(models) > 1:
-                raise ValueError("the saved calls do not all name the same model in modelId")
+            if args.provider != "bedrock":      # its replies name no model, so there each must
+                models = models - {None} or models
+            if len(models) > 1:
+                raise ValueError("the saved calls do not all name the same model%s. Put the calls "
+                                 "to each model in a folder of their own"
+                                 % (" in modelId" if args.provider == "bedrock" else ""))
             named = next(iter(models)) if len(models) == 1 else None
             if named and args.model and named not in (args.model, Secrets().ids(args.model)):
                 raise ValueError("--model is not the model that the saved calls name")
             args.model = named or args.model or (old and old["model"])
-            args.shown_model = secrets.ids(args.model)
+            args.shown_model = secrets.name(args.model)
             args.shown_profile_model = secrets.ids(args.profile_model)
             # The rule of live runs: some providers have no miss that the numbers can prove.
             if args.provider == "compatible" and args.isolation:
@@ -2089,9 +2230,7 @@ def run(argv):
             # Without a run file the names of the files show how many calls were planned.
             args.repeats = args.repeats or (highest if args.miss_by else MIN_REPEATS)
             args.confirm = args.confirm is not False and args.miss_by is not None
-            for path in outputs:
-                check_out(path)
-            ci_report.check_room(files)
+            check_outputs(args, outputs)
         except (OSError, ValueError) as exc:
             say("NO VERDICT. " + str(exc))
             return 2
@@ -2141,11 +2280,9 @@ def run(argv):
                 % (args.key_env, KEY_CHARS))
             return 2
         try:
-            for path in outputs:
-                check_out(path)
-            ci_report.check_room(files)
+            check_outputs(args, outputs)
             args.calls_date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            args.planned_ids = [p.get("id") for p in probes]
+            args.planned_ids, args.saved_calls = [p.get("id") for p in probes], {}
             if args.save:
                 os.makedirs(args.save, exist_ok=True)
                 if os.listdir(args.save):
@@ -2160,30 +2297,34 @@ def run(argv):
                 save_run(args, results, stopped, True, secrets)
             except OSError as exc:
                 say("%s could not be written: %s. An offline check of these calls will give no "
-                    "verdict." % (RUN_FILE, exc))
+                    "verdict." % (RUN_FILE, what_failed(exc)))
 
     report = make_report(args, planned, results, kept, again, stopped, plan, client, secrets,
                          planned_known)
     print_summary(report, say)
+    ids = [p.get("id") for p in probes or []]
+    if args.from_responses:
+        ids = (old.get("planned_ids", []) + [None] * planned)[:planned]
+        ids = [saved_id(value, "probe-%03d" % k) for k, value in enumerate(ids, 1)]
+    writers = {"--out": lambda fh: fh.write(json.dumps(report, indent=1) + "\n"),
+               "--markdown": lambda fh: fh.write(markdown(report)),
+               "--junit": lambda fh: fh.write(ci_report.junit(report, secrets.clean(ids)))}
     try:
-        moved, replaced = ci_report.make_room(files)
-        # The report was cleaned value by value. Its own field names stay as they are.
-        write_text(args.out, json.dumps(report, indent=1) + "\n")
-        write_text(args.markdown, markdown(report))
-        if args.junit:
-            ids = [p.get("id") for p in probes or []]
-            if args.from_responses:
-                ids = (old.get("planned_ids", []) + [None] * planned)[:planned]
-                ids = [saved_id(value, "probe-%03d" % k) for k, value in enumerate(ids, 1)]
-            write_text(args.junit, ci_report.junit(report, secrets.clean(ids)))
+        moved, replaced = ci_report.write_files(
+            [output + (writers[output[0]],) for output in outputs], COMMAND, args.probes)
+    except ci_report.NotAReport as exc:
+        say("NO VERDICT. The report could not get its name: %s" % exc)
+        return 2
     except OSError as exc:
         say("NO VERDICT. The report could not be written: %s" % exc)
+        say("There is no new report. An earlier one was not changed.")
         return 2
     say("outcome: %s (exit %d)" % (report["outcome"], report["exit_code"]))
     for line in moved:
         say(line)
+    names = [path for _, path, _ in outputs]
     say("Report written to %s and %s.%s" % (
-        ", ".join(outputs[:-1]), outputs[-1],
+        ", ".join(names[:-1]), names[-1],
         " An earlier file was replaced: %s." % ", ".join(replaced) if replaced else ""))
     if args.save:
         say("Requests and responses are in %s. They hold the full text." % args.save)

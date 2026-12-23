@@ -27,13 +27,14 @@ import local_runtime
 import test_hosted
 import test_local_runtime
 import test_local_servers
+import test_second_test
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CI = os.path.join(HERE, "examples", "ci")
 KEY, StandIn = test_hosted.KEY, test_hosted.StandIn
 PROMPT, ANSWER = "PLANTED-PROMPT-MARKER", "PLANTED-ANSWER-MARKER"
 PIN = re.compile(r"[0-9a-f]{40}")
-# Element: (attributes it may have, attributes it needs), from junit-10.xsd. See CI.md, page 10.
+# Element: (attributes it may have, attributes it needs), from junit-10.xsd. See reference/CI.md, page 10.
 JUNIT = {
     "testsuites": ("name time tests failures errors", ""),
     "testsuite": ("name tests failures errors group time skipped flakes timestamp hostname id "
@@ -143,8 +144,13 @@ class Case(test_hosted.Case):
         return ["--runtime", "openai-compatible", "--model", test_local_servers.MODEL] + (
             ["--unload-call", "lmstudio"] if shape == "lmstudio" else [])
 
+    def other_files(self):
+        """A report of one command never replaces a report of the other."""
+        self.out = os.path.join(self.dir, "local.json")
+        self.junit = os.path.join(self.dir, "local.xml")
+
     def ollama(self, kind):
-        server = test_local_runtime.FakeOllama(kind)
+        server = test_second_test.FakeOllama(kind)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -285,7 +291,7 @@ class JUnitTest(Case):
 
     def test_a_run_without_a_verdict_has_no_passed_test(self):
         def reply(body, number):
-            return dict(real(body, number), model="m-0" if number <= 6 else "m-1")
+            return dict(real(body, number), model="stand-in:0-2026010" + "12"[number > 6])
         with StandIn("anthropic") as server:
             real, server.reply = server.reply, reply
             self.assertEqual(self.live(server, "--junit", self.junit), 2)
@@ -323,6 +329,7 @@ class JUnitTest(Case):
         suite = self.suite()
         self.assertEqual(self.results(suite), ["failure"] * 2)
         self.assertIsNone(suite.get("time"))        # the files do not say when a call was sent
+        self.other_files()
         for kind, code, expected in (("reuses", 0, "passed"), ("differs", 1, "failure"),
                                      ("differs-once", 2, "skipped"), ("no-signal", 2, "skipped")):
             with self.subTest(kind):
@@ -338,8 +345,8 @@ class JUnitTest(Case):
                                   read(self.junit))
         # A run that stops at the first check says why in each case, and keeps the names.
         path = self.probes("one", "two")
-        self.assertEqual(self.local(self.ollama("no-signal"), "--n", 2, "--probes", path, "--junit",
-                                    self.junit), 2)
+        self.assertEqual(self.local(self.other("ollama", "no-signal"), "--n", 2, "--probes", path, "--junit",
+                                    self.junit, "--runtime", "ollama-openai"), 2)
         cases = self.suite().findall("testcase")
         self.assertEqual([c.get("name") for c in cases], ["probe 1: one", "probe 2: two"])
         for case in cases:
@@ -385,12 +392,13 @@ class JUnitTest(Case):
                     for word in (PROMPT, ANSWER, KEY[:12], KEY[-12:], "PLANTED"):
                         self.assertNotIn(word, read(self.junit))
         server = self.ollama("differs")
+        self.other_files()
         self.assertEqual(self.local(server, "--n", 2, "--probes", path, "--junit", self.junit), 1)
         for word in ("PLANTED", "words ok", "changed"):
             self.assertNotIn(word, read(self.junit))
 
     def test_a_message_of_the_provider_is_never_in_the_junit_file(self):
-        """The rule of CI.md: the other files can hold it, unless --no-text is given."""
+        """The rule of reference/CI.md: the other files can hold it, unless --no-text is given."""
         path, summary = self.probes("one", "two"), os.path.join(self.dir, "report.md")
         for argv, there in (([], True), (["--no-text"], False)):
             with self.subTest(argv), StandIn("anthropic") as server:
@@ -443,9 +451,10 @@ class LocalFilesTest(Case):
         self.assertIn("changed", read(self.out))        # the default keeps every answer
 
     def test_an_error_of_the_server_that_repeats_the_prompt(self):
-        path, server = self.probes("one", "two"), self.ollama("reuses")
+        path, server = self.probes("one", "two"), self.other("ollama")
         server.chat = lambda body: (500, {"error": "cannot read " + PROMPT})
-        for argv, there in ((["--no-text"], False), ([], True)):
+        for more, there in ((["--no-text"], False), ([], True)):
+            argv = more + ["--runtime", "ollama-openai"]
             self.assertEqual(self.local(server, "--n", 2, "--probes", path, *argv), 2)
             self.assertIn("   HTTP 500", self.text)
             self.assertEqual(PROMPT in self.text + read(self.out), there)
@@ -486,7 +495,7 @@ class SchemaTest(Case):
 
     def test_local_reports(self):
         schema = self.schema("local")
-        for kind in test_local_runtime.KINDS:
+        for kind in test_second_test.KINDS:
             for argv in ([], ["--no-text"], ["--no-preflight"], ["--no-confirm"]):
                 with self.subTest((kind, argv)):
                     self.local(self.ollama(kind), *argv)
@@ -508,7 +517,7 @@ class SchemaTest(Case):
         schema, seen, checks = self.schema("local"), set(), set()
         for shape in test_local_servers.SHAPES:
             for kind in test_local_servers.KINDS if shape != "ollama" else (
-                    test_local_runtime.KINDS):
+                    test_second_test.KINDS):
                 with self.subTest((shape, kind)):
                     server = self.other(shape, kind)
                     for argv in ([], ["--no-text", "--no-preflight", "--extra-body", '{"x": 1}']):
@@ -643,7 +652,7 @@ class ActionTest(Case):
                                           fail_on=strict, base_url=self.ollama(kind).url), code)
 
     def test_a_provider_without_a_provable_miss_needs_two_repeats(self):
-        """As action.yml and CI.md say."""
+        """As action.yml and reference/CI.md say."""
         for given in (dict(provider="gemini"), dict(provider="compatible"),
                       dict(provider="bedrock", model="amazon.nova-pro-v1:0")):
             with self.subTest(given), StandIn(given["provider"]) as server:
@@ -767,6 +776,30 @@ class ActionTest(Case):
                         os.path.join(self.dir, "cachecheck-*", "*"))]:
                     for word in ("PLANTED", "words ok", KEY[:12], KEY[-12:]):
                         self.assertNotIn(word, text)
+
+    def test_no_folder_names_in_the_summary(self):
+        """A model name can be a path, and an error of the system names a file."""
+        path, folder = "/srv/planted/files/m.gguf", os.path.join(self.dir, "planted-calls")
+        for model, named in (("m.gguf", path), (path, path)):
+            with self.subTest(model), StandIn("compatible", "differs") as server:
+                server.patch = {"model": named}
+                self.assertEqual(self.hosted(
+                    server, provider="compatible", model=model, key_env="ANTHROPIC_API_KEY",
+                    isolation_field=test_hosted.FIREWORKS), 1, self.log)
+                self.assertEqual(server.requests[0][2]["model"], model)
+                self.assertIn("| Model | m.gguf |", self.summary)
+                self.check_no_folder(self.shown)
+        with StandIn("anthropic") as server:
+            test_hosted.lose_folder(server, folder)
+            self.assertEqual(self.hosted(server, args="--pause 0 --prompt-tokens 60 --save '%s'"
+                                         % folder), 0)
+            self.assertRegex(self.summary, r"\| Stopped \| cannot save a call: [A-Z][a-z ]+ \|")
+            # The last lines of the log say where the calls are, in the words of the input.
+            self.check_no_folder(self.shown.replace("are in %s. They" % folder, ""))
+
+    def check_no_folder(self, text):
+        for text in [text] + [read(self.outputs[k]) for k in ("report", "markdown", "junit")]:
+            self.assertNotIn("planted", text)
 
     def test_args_cannot_turn_the_text_on_or_move_the_files(self):
         other = os.path.join(self.dir, "other.json")
@@ -927,7 +960,7 @@ class ExampleTest(Case):
         self.assertFalse(os.path.exists(self.junit))
 
     def test_shell_gate_with_a_server_of_your_own(self):
-        """The commands of CI.md: a restart script, a key, the strict gate and a JUnit file."""
+        """The commands of reference/CI.md: a restart script, a key, the strict gate and a JUnit file."""
         path = self.probes("one", "two")
         script = os.path.join(self.work, "restart.sh")
         for kind, code in (("reuses", 0), ("differs", 1), ("differs-once", 2), ("no-signal", 2)):
@@ -938,7 +971,7 @@ class ExampleTest(Case):
                     KEY, sys.executable, test_local_servers.RESTART, server.url))
                 self.assertEqual(self.start([
                     "sh", os.path.join(CI, "gate.sh"), "--runtime", "openai-compatible",
-                    "--base-url", server.url, "--model", "MODEL", "--key-env",
+                    "--base-url", server.url, "--model", test_local_servers.MODEL, "--key-env",
                     "ANTHROPIC_API_KEY", "--cold-command", "sh restart.sh", "--probes", path,
                     "--n", "2"], CACHECHECK_COMMAND="llm-cachecheck-local", CACHECHECK_STRICT="1"),
                     code, self.text)
@@ -950,6 +983,45 @@ class ExampleTest(Case):
                                            for end in (".json", ".md", "-junit.xml")]:
                     for word in ("PLANTED", "words ok", KEY[:12], "restart.sh"):
                         self.assertNotIn(word, text)
+
+    def test_shell_gate_keeps_every_file_that_is_there(self):
+        """A file of the user and an earlier report get another name, whatever the run does."""
+        names = ("cachecheck.json", "cachecheck.md", "cachecheck-junit.xml")
+        gate = ["sh", os.path.join(CI, "gate.sh"), "--provider", "anthropic"]
+
+        def here(end=""):
+            return {name: sorted(read(p) for p in glob.glob(os.path.join(self.work, name + end)))
+                    for name in names}
+
+        nothing, mine = {name: [] for name in names}, {name: ["my " + name] for name in names}
+        for argv, code in ((["--nonsense"], 0), (["--model", "m", "--dry-run"], 2),
+                           (["--model", "m", "--dry-run", "--probes", names[0]], 0)):
+            with self.subTest(argv):
+                shutil.rmtree(self.work)
+                os.makedirs(self.work)
+                for name in names:
+                    hosted.write_text(os.path.join(self.work, name), "my " + name)
+                self.assertEqual(self.start(gate + argv), code, self.text)
+                self.assertEqual((here(), here(".*.old")), (nothing, mine))
+                for name in names:
+                    self.assertRegex(self.text, r"The earlier file %s was kept as %s\.[0-9TZ-]+\.[0-9]+"
+                                                r"\.old\.\n" % ((re.escape(name),) * 2))
+        shutil.rmtree(self.work)
+        os.makedirs(self.work)
+        check = gate + ["--from-responses", self.saved("same")]
+        self.assertEqual(self.start(check), 0, self.text)
+        self.assertNotIn("The earlier file", self.text)
+        report = here()
+        self.assertEqual(self.start(gate + ["--model", "m", "--dry-run"]), 2)
+        self.assertEqual((here(), here(".*.old")), (nothing, report))
+        self.assertEqual([self.start(check), self.start(check)], [0, 0])
+        self.assertEqual({len(found) for found in here(".*.old").values()}, {2})
+        report = here()
+        hosted.write_text(os.path.join(self.dir, "bin", "mv"), "#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(self.dir, "bin", "mv"), 0o755)
+        self.assertEqual(self.start(check), 2)
+        self.assertIn("CacheCheck checked nothing: cachecheck.json is in the way", self.text)
+        self.assertEqual(here(), report)
 
     # Commands that end with 0 or 1 but check nothing.
     NOTHING = ("--dry-run", "--version", "--help")
@@ -1055,7 +1127,8 @@ class ExampleTest(Case):
 
 class FilesTest(unittest.TestCase):
     def files(self):
-        names = ["ci_report.py", "test_ci.py", "CI.md", "local_runtime.py", "LOCAL.md",
+        names = ["ci_report.py", "test_ci.py", "CI.md", "reference/CI.md", "local_runtime.py", "LOCAL.md",
+                 "reference/LOCAL.md", "test_second_test.py", "test_shared_rules.py",
                  "test_local_runtime.py", "local_servers.py", "test_local_servers.py"]
         return ([os.path.join(HERE, n) for n in names] + glob.glob(os.path.join(CI, "*.*"))
                 + glob.glob(os.path.join(HERE, "action", "*.*")))
@@ -1070,20 +1143,20 @@ class FilesTest(unittest.TestCase):
                 self.assertIsNone(re.search(r"/Use" r"rs/|/home/[a-z]|[\w.]+@[\w-]+\.(?:com|org)", text))
 
     def test_the_guide_names_every_file_and_option(self):
-        guide = read(os.path.join(HERE, "CI.md"))
+        guide = read(os.path.join(HERE, "reference", "CI.md"))
         for path in glob.glob(os.path.join(CI, "*.*")):
             self.assertIn(os.path.basename(path), guide)
-        for name in re.findall(r"\(examples/ci/([^)#]+)\)", guide):
+        for name in re.findall(r"\(\.\./examples/ci/([^)#]+)\)", guide):
             self.assertTrue(os.path.exists(os.path.join(CI, name)), name)
         defaults, _, _, outputs = load("run_action_locally").read_action()
         for name in list(defaults) + outputs:
             self.assertIn("`%s`" % name, guide)
         self.assertIn("`divergence-or-no-verdict`", guide)
         for name in ("--junit", "--markdown", "--no-text"):
-            self.assertIn(name, read(os.path.join(HERE, "LOCAL.md")))
+            self.assertIn(name, read(os.path.join(HERE, "reference", "LOCAL.md")))
 
     def test_yaml_blocks_of_the_guide_are_in_the_examples(self):
-        guide = read(os.path.join(HERE, "CI.md"))
+        guide = read(os.path.join(HERE, "CI.md")) + read(os.path.join(HERE, "reference", "CI.md"))
         examples = [read(p) for p in glob.glob(os.path.join(CI, "*.yml"))]
         for block in re.findall(r"```yaml\n(.*?)```", guide, re.S):
             self.assertTrue(any(block in text for text in examples), block)

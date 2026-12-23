@@ -9,6 +9,7 @@ Copy this file into your application, then:
 The log holds every prompt and answer. Keep it private.
 """
 
+import hashlib
 import json
 import os
 import threading
@@ -26,8 +27,14 @@ class RequestLog(CustomLogger):
         super().__init__()
         self.lock, self.calls = threading.Lock(), {}
         # Open it now. LiteLLM hides an error that happens while it logs a call.
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         self.out = open(fd, "a", encoding="utf-8")
+        # A full disk or a kill can cut the last line. Begin a new one, so that only that call is lost.
+        if os.fstat(fd).st_size:
+            os.lseek(fd, -1, os.SEEK_END)
+            if os.read(fd, 1) != b"\n":
+                self.out.write("\n")
+                self.out.flush()
 
     def call(self, kwargs):
         empty = {"sent_body": None, "answer": None, "attempts": 0}
@@ -62,7 +69,10 @@ class RequestLog(CustomLogger):
         if REDACTED in json.dumps([payload.get(k) for k in ("messages", "response")], default=str):
             # Message logging is off in LiteLLM, so keep the content out of this log too.
             call["sent_body"] = call["answer"] = REDACTED
+        server = payload.get("api_base")
         row = {**call,
+               # Only a hash, to see if all calls of a session went to one server.
+               "server": hashlib.sha256(server.encode("utf-8")).hexdigest() if server else None,
                "max_retries": params.get("max_retries"),
                "attempted_retries": metadata.get("attempted_retries"),
                "attempted_fallbacks": metadata.get("attempted_fallbacks"),

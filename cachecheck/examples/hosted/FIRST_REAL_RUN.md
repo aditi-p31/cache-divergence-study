@@ -36,7 +36,7 @@ and the hits, and what it costs. It cannot show whether the cache changes answer
 model that answers yes or no and changes one answer in ten by chance gives exit 1 in 0.01% of runs and
 exit 0 in 65.6%. If it changes half of its answers, exit 1 comes in 0.78% and exit 0 in 12.5%. These
 numbers are from the formula in `chance.py`. A result needs `--n 5 --repeats 3`: see "Chance" in
-[HOSTED.md](../../HOSTED.md).
+[reference/HOSTED.md](../../reference/HOSTED.md).
 
 **What to keep.** The whole folder `first_real_run/`:
 
@@ -59,8 +59,8 @@ stopped run:
 python3 hosted.py --provider anthropic --from-responses first_real_run/calls --out first_real_run/offline.json
 ```
 
-After the run, add its date, model, result and limits to `HOSTED.md`, below the sentence that says
-no real run was made. One run with one provider says nothing about the others.
+After the run, add its date, model, result and limits to `reference/HOSTED.md`, below the
+sentence that says no real run was made, and correct that sentence there, in `HOSTED.md` and in `README.md`. One run with one provider says nothing about the others.
 
-For another provider, use its commands from [HOSTED.md](../../HOSTED.md) with `--n 1` and add
+For another provider, use its commands from [reference/HOSTED.md](../../reference/HOSTED.md) with `--n 1` and add
 `--save`.

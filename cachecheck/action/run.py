@@ -38,7 +38,7 @@ INPUTS = sorted({n for m in MODES.values() for n in m[2] + m[3]})
 SWITCHES = {"confirm": {"true": ["--confirm"], "false": ["--no-confirm"]},
             "preflight": {"true": [], "false": ["--no-preflight"]}}
 STRICT = "divergence-or-no-verdict"
-GATE_REPEATS = "3"          # the gate that HOSTED.md recommends, with the second test
+GATE_REPEATS = "3"          # the gate that reference/HOSTED.md recommends, with the second test
 SCHEMAS = {HOSTED: "llm-cachecheck-hosted-report", LOCAL: "llm-cachecheck-local-report"}
 
 
@@ -96,7 +96,7 @@ def run(script, argv):
         child = subprocess.Popen([sys.executable, "-B", os.path.join(FOLDER, script)] + argv,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT,
-                                 # An input must never name a program to run. See CI.md.
+                                 # An input must never name a program to run. See reference/CI.md.
                                  env=dict(os.environ, PYTHONIOENCODING="utf-8",
                                           CACHECHECK_NO_COLD_COMMAND="1"))
         with child.stdout:

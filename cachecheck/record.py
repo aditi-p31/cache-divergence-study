@@ -9,6 +9,7 @@ See RECORD.md in the CacheCheck repository.
 
 import argparse
 from collections import Counter
+import copy
 from email import errors
 import hashlib
 import http.client
@@ -28,11 +29,14 @@ import sys
 import threading
 import time
 from urllib.parse import urlsplit
+import zlib
 
 if __package__:
     from . import __version__, replay
+    from .log_convert import reply_identity
 else:
     from cachecheck import __version__
+    from log_convert import reply_identity
     import replay
 
 
@@ -54,6 +58,8 @@ FAILURES = ("failed_call", "cut_by_server", "cut_by_application", "server_timeou
 INCOMPLETE, COMPLETE = b'"incomplete"', b'"complete"  '
 # The last line of a trace that is not finished. The import check refuses the file for it.
 UNFINISHED = b'{"state":"incomplete"}\n'
+MIXED_ROUTES = ("The calls of this session did not all go to the same route. "
+                "A replay sends a session to one route only.")
 # The header parser skips lines or stops at one. It has other defects that lose nothing,
 # for example for every multipart request, because it does not see the body.
 LOST_LINES = (errors.MissingHeaderBodySeparatorDefect, errors.InvalidHeaderDefect,
@@ -63,7 +69,7 @@ _require = replay._require
 
 
 class _Broken(Exception):
-    """The call cannot go on. The reason is one of the fixed words in RECORD.md."""
+    """The call cannot go on. The reason is one of the fixed words in reference/RECORD.md."""
 
 
 class _Kept:
@@ -94,8 +100,8 @@ class _Kept:
 
 class _Call:
     def __init__(self, number, session):
-        self.number, self.session = number, session
-        self.reason = self.status = self.end = self.where = None
+        self.number, self.session = number, session     # no number: it came after the stop
+        self.reason = self.status = self.end = self.where = self.route = self.reply_id = None
         self.written = False
         self.blocks = True      # a call that is missing from the trace spoils its session
 
@@ -172,7 +178,7 @@ class Recorder(ThreadingHTTPServer):
         self.lock = threading.Condition()
         self.clock = self.number = self.active = self.size = 0
         self.calls, self.failed = [], set()
-        self.closed = self.capture_lost = False
+        self.stopping = self.closed = self.capture_lost = False
         self._write(b'{"state":' + INCOMPLETE + b',"schema_version":1,"tool_version":"%s"}\n'
                     % __version__.encode("ascii"))
 
@@ -216,9 +222,17 @@ class Recorder(ThreadingHTTPServer):
         self.clock += 1
         return self.clock
 
+    def shutdown(self):
+        """From here on no call is taken."""
+        with self.lock:
+            self.stopping = True
+        super().shutdown()
+
     def begin(self, name):
         """Number a call and find its session. A name that cannot be used marks the call."""
         with self.lock:
+            if self.stopping:
+                return _Call(None, None)
             self.number += 1
             name = name if name is None else name.strip()
             usable = name is None or (replay._label(name) and name.isascii() and len(name) <= 128)
@@ -242,6 +256,8 @@ class Recorder(ThreadingHTTPServer):
                     self.failed.add(key)
 
     def finish_call(self, call, request=None, reply=None):
+        if call.number is None:
+            return
         with self.lock:
             self.active -= 1
             if not self.closed:
@@ -261,7 +277,9 @@ class Recorder(ThreadingHTTPServer):
             if usable:
                 head, middle = row[:-1] + b',"request":', b',"response":'
                 first = self._write(head + request + middle + reply + b"}\n") + len(head)
-                call.where = (first, len(request)), (first + len(request) + len(middle), len(reply))
+                call.where = ((first, len(request), hashlib.sha256(request).digest()),
+                              (first + len(request) + len(middle), len(reply),
+                               hashlib.sha256(reply).digest()))
             else:
                 self._write(row + b"\n")
             call.written = True
@@ -271,8 +289,11 @@ class Recorder(ThreadingHTTPServer):
     def finish(self):
         """After the server stopped: close the capture and write one trace per session."""
         with self.lock:
+            self.stopping = True
             self.lock.wait_for(lambda: not self.active, STOP_SECONDS)
             self.closed = True
+            # Copies, because the thread of an unfinished call can still change its own.
+            self.calls = [copy.copy(call) for call in self.calls]
             for call in self.calls:
                 if not call.written:
                     call.reason = call.reason or "unfinished_at_stop"
@@ -280,25 +301,31 @@ class Recorder(ThreadingHTTPServer):
         drafts = []
         try:
             _require(not self.capture_lost, "capture_write_failed")
-            sessions = {}
+            sessions, owners = {}, {}
             for call in self.calls:
                 if call.blocks:
                     sessions.setdefault(call.session, []).append(call)
+                    if call.reply_id is not None:
+                        owners.setdefault(call.reply_id, set()).add(call.session)
+            self.shared = {reply_id for reply_id, names in owners.items() if len(names) > 1}
             reports = [self._session(number, name, calls, drafts)
                        for number, (name, calls) in enumerate(sessions.items(), 1)]
             # Import refuses every trace up to here, and the whole run is incomplete to the end.
-            for draft, size in drafts:
+            for draft, size, _ in drafts:
                 path = draft.with_suffix(".jsonl")
-                os.rename(draft, path)
+                _settle(draft, path)
                 os.truncate(path, size)
             self.capture.seek(len(b'{"state":'))
             self.capture.write(COMPLETE)
             self.capture.flush()
         finally:
-            self.capture.close()
-            for draft, _ in drafts:
-                if draft.exists():
-                    draft.unlink()
+            for draft, _, known in drafts:
+                _remove(draft, known)
+            try:
+                self.capture.close()
+            except OSError:     # it tries once more to write the row that did not fit
+                _require(not self.capture_lost, "capture_write_failed")
+                raise
         good = [r for r in reports if r["status"] == "trace_written"]
         counts = Counter(call.reason or "recorded" for call in self.calls)
         result = dict(status="recorded" if good and len(good) == len(reports) else
@@ -315,25 +342,32 @@ class Recorder(ThreadingHTTPServer):
         path = self.folder / ("trace-%d.jsonl" % number)
         try:
             _require(all(call.reason is None for call in calls), "session_has_unusable_call")
+            _require(len({call.route for call in calls}) == 1, "mixed_routes")
             _require(len(calls) >= 2, "fewer_than_two_calls")
             _require(len(calls) <= replay.MAX_REQUESTS, "too_many_calls")
             for before, after in zip(calls, calls[1:]):
                 _require(before.end < after.start, "calls_overlap")
-            history_status = self._draft(path.with_suffix(".unchecked"), name, calls, drafts)
+            draft = path.with_suffix(".unchecked")
+            _require(not (os.path.lexists(path) or os.path.lexists(draft)), "output_exists")
+            history_status = self._draft(draft, name, calls, drafts)
         except replay.InvalidReplay as error:
             report.update(status="refused", reason=str(error))
             if error.position is not None:
                 report["position"] = error.position
             if str(error) in ("history_prefix_changed", "unmatched_assistant_turn", "mixed_models"):
                 report.update(reason="not_one_conversation", import_reason=str(error))
+            if str(error) == "mixed_routes":
+                report.update(status="mixed_routes", explanation=MIXED_ROUTES)
         else:
             report.update(status="trace_written", file=path.name,
                           history_status=history_status)
         return report
 
     def _draft(self, draft, name, calls, drafts):
+        out = _create(draft)
+        known = os.fstat(out.fileno())
         try:
-            with _create(draft) as out:
+            with out:
                 for position, call in enumerate(calls, 1):
                     # The first byte is wrong until the last line is there.
                     out.write(b'%s"session_id":%s,"position":%d,"request":%s,"response":%s}\n' % (
@@ -357,16 +391,21 @@ class Recorder(ThreadingHTTPServer):
             plan = dict(schema_version=1, target=2, requests=bodies[0],
                         baseline=[reply["choices"][0] for reply in bodies[1]])
             _require(len(replay._encode(plan)) + 1 <= replay.PLAN_BYTES, "plan_too_large")
+            # Import sees one trace, so it cannot find this.
+            _require(self.shared.isdisjoint(call.reply_id for call in calls), "reply_in_two_sessions")
         except BaseException:
-            if draft.exists():
-                draft.unlink()
+            _remove(draft, known)
             raise
-        drafts.append((draft, size))
+        drafts.append((draft, size, known))
         return "unverified" if self.history == "transformed" else "append_only"
 
     def _slice(self, where):
-        self.capture.seek(where[0])
-        return self.capture.read(where[1])
+        start, size, known = where
+        self.capture.seek(start)
+        data = self.capture.read(size)
+        # Another program can have changed the file since.
+        _require(hashlib.sha256(data).digest() == known, "capture_changed")
+        return data
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -415,7 +454,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._refuse(403, call.reason)
             server.finish_call(call)
             return
-        call = server.begin(self.headers.get(SESSION_HEADER))
+        names = set(self.headers.get_all(SESSION_HEADER) or [None])
+        call = server.begin(names.pop() if len(names) == 1 else "")    # two names are no name
+        call.route = self.target        # kept in memory only, it can hold a key
         chat = self.command == "POST" and path.endswith("/chat/completions")
         if not chat:
             call.blocks = self.command == "POST" and not path.endswith(NOT_GENERATING)
@@ -440,7 +481,8 @@ class _Handler(BaseHTTPRequestHandler):
                 reason = "cut_by_application"       # the recorder ended the call, not the server
             if not self.started:        # an application that closed only one side still listens
                 self._refuse({"unreadable_request": 400, "cut_by_application": 400,
-                              "server_timeout": 504}.get(reason, 502), reason)
+                              "server_timeout": 504, "recorder_stopping": 503}.get(reason, 502),
+                             reason)
         except BaseException:
             self.close_connection = True
             self._settle("recorder_error")
@@ -469,7 +511,22 @@ class _Handler(BaseHTTPRequestHandler):
                 self.bodies = self._judge(problem)
             except replay.InvalidReplay as error:
                 call.reason = str(error)
+        if call.reply_id is None:
+            call.reply_id = self._identity()
         self.server.settle(call, self.request_kept.hash.digest())
+
+    def _identity(self):
+        """For a call that is not usable. Another session can have got the same reply."""
+        kept = self.reply_kept
+        if self.call.status != 200 or kept.size > kept.limit:
+            return None
+        raw = b"".join(kept.parts)
+        try:
+            if self.reply_encoding != "identity":       # 47: gzip or deflate
+                raw = zlib.decompressobj(47).decompress(raw, kept.limit + 1)
+            return reply_identity(replay._decode(raw, kept.limit))
+        except (ValueError, RecursionError, OverflowError, zlib.error):
+            return None
 
     def _judge(self, problem):
         """Return both bodies if the call is usable. Raise the fixed reason if it is not."""
@@ -486,7 +543,9 @@ class _Handler(BaseHTTPRequestHandler):
                  "request_compressed")
         _require(unread is None, unread)
         _require(self.reply_encoding == "identity", "reply_compressed")
-        return request, self.reply_kept.json("reply")[1]
+        reply, raw = self.reply_kept.json("reply")
+        self.call.reply_id = reply_identity(reply)
+        return request, raw
 
     def _request_body(self, chunked, length):
         """Yield the parts of the request body as they arrive."""
@@ -538,11 +597,15 @@ class _Handler(BaseHTTPRequestHandler):
         conn.auto_open = 0
         problem, sending = None, False
         try:
+            if self.call.number is None:
+                raise _Broken("recorder_stopping")
             conn.connect()
             self.upstream = conn.sock
             self.upstream.settimeout(self.server.wait)
             self._send_headers(conn, up.netloc)
             sending = True
+        except _Broken as error:
+            problem = str(error)
         except socket.timeout:
             problem = "server_timeout"
         except ssl.SSLError:
@@ -677,6 +740,25 @@ def _is_local(address):
             return False
 
 
+def _settle(draft, path):
+    """Give a draft its name, but never in place of a file that has this name already."""
+    try:
+        os.link(draft, path)
+    except FileExistsError:
+        raise replay.InvalidReplay("output_exists") from None
+    except OSError:         # no hard links in this folder
+        _require(not os.path.lexists(path), "output_exists")
+        os.rename(draft, path)
+    else:
+        os.unlink(draft)
+
+
+def _remove(draft, known):
+    """Remove a draft of ours, and not a file that has got its name since."""
+    if os.path.lexists(draft) and os.path.samestat(os.lstat(draft), known):
+        os.unlink(draft)
+
+
 def _create(path):
     return open(path, "xb+", opener=lambda name, flags: os.open(name, flags, 0o600))
 
@@ -721,9 +803,11 @@ def _cli(argv):
                           args.allow_host)
     except FileExistsError:
         raise replay.InvalidReplay("output_exists") from None
-    stop = threading.Event()
+    # Not an Event. Ctrl-C can come while the wait holds the lock of the Event, and then
+    # set() would wait for this lock for ever.
+    stop = []
     for name in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(name, lambda *_: stop.set())
+        signal.signal(name, lambda *_: stop.append(name))
     with server:
         host, port = server.server_address[:2]
         print("Recording. Set the base URL of your application to http://%s:%d%s"
@@ -735,9 +819,8 @@ def _cli(argv):
               file=sys.stderr, flush=True)
         thread = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
         thread.start()
-        # A wait without a limit would block Ctrl-C on some systems.
-        while not stop.wait(0.2):
-            pass
+        while not stop:
+            time.sleep(0.2)
         server.shutdown()
     return server.finish(), args
 
@@ -749,10 +832,9 @@ def _command(args, report):
         words = ["llm-cachecheck-replay"]
     else:       # started by its path, from an environment that is not active
         words = [sys.executable, "-m", "llm_cachecheck.replay"]
-    path = os.path.join(args.out, report["file"])
-    if path.startswith("-"):        # or it is read as an option
-        path = os.path.join(".", path)
-    words += ["import", path, "--expected", str(report["calls"]), "--target", "2"]
+    path = os.path.abspath(os.path.join(args.out, report["file"]))
+    words += ["import", path, "--expected", str(report["calls"]), "--target", "2",
+              "--out", os.path.splitext(path)[0] + "-plan.json"]
     if args.history:
         words += ["--history", args.history]
     return " ".join(map(shlex.quote, words))
@@ -774,7 +856,7 @@ def main(argv=None):
     if commands:
         print("Set --target to the first request after the restart you want to test.")
     if result["exit_code"] and "sessions" in result:
-        print('For the reasons see "Which calls are used" in RECORD.md. '
+        print('For the reasons see "Which calls are used" in reference/RECORD.md. '
               'REPLAY.md says what the import check accepts. '
               'Both files are in the CacheCheck repository.')
     return result["exit_code"]

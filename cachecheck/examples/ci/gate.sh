@@ -6,13 +6,23 @@
 #   CACHECHECK_COMMAND=llm-cachecheck-local sh gate.sh --model TAG
 #
 # The first line sends paid calls and needs the key in ANTHROPIC_API_KEY. The second sends
-# nothing. The third checks a server on this computer, see LOCAL.md for its options.
-# It writes cachecheck.json, cachecheck.md and cachecheck-junit.xml here.
+# nothing. The third checks a server on this computer, see reference/LOCAL.md for its options.
+# It writes cachecheck.json, cachecheck.md and cachecheck-junit.xml here. A file that has one of
+# these names already is not deleted. It first gets a name with the date and .old at the end.
 # Exit status: 1 for a divergence, 0 for no difference, and 0 with a warning for no verdict. Set
 # CACHECHECK_STRICT=1 to get 2 for no verdict. If the command is not installed, 127. If the command
 # ends with 0 or 1 but wrote no report, nothing was checked, as with --dry-run. That gives 2 always.
 code=0
-rm -f cachecheck.json cachecheck.md cachecheck-junit.xml
+end="$(date -u +%Y-%m-%dT%H%M%SZ).$$.old"
+for file in cachecheck.json cachecheck.md cachecheck-junit.xml; do
+  if [ -e "$file" ]; then
+    if [ -e "$file.$end" ] || ! mv "$file" "$file.$end"; then
+      echo "CacheCheck checked nothing: $file is in the way and could not be moved."
+      exit 2
+    fi
+    echo "The earlier file $file was kept as $file.$end."
+  fi
+done
 "${CACHECHECK_COMMAND:-llm-cachecheck-hosted}" "$@" --no-text --out cachecheck.json \
   --markdown cachecheck.md --junit cachecheck-junit.xml || code=$?
 if [ "$code" -le 1 ] && [ ! -s cachecheck.json ]; then

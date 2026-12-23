@@ -2,7 +2,7 @@
 # 0.33.3 or newer and the model. The command never downloads a model. It unloads and loads the
 # model many times, so nothing else may use this server. Put the full commit of the version you
 # want in place of REF, and the tag from "ollama list" in place of TAG. For another server set
-# runtime, and unload-call if it has one. LOCAL.md has a table.
+# runtime, and unload-call if it has one. reference/LOCAL.md has a table.
 # This file was not run on GitHub.
 name: CacheCheck local
 on: workflow_dispatch
@@ -29,5 +29,5 @@ jobs:
           mode: local
           base-url: http://127.0.0.1:11500
           model: TAG
-          # Why 5: "Chance in the local command" in CI.md
+          # Why 5: "Chance in the local command" in reference/CI.md
           n: 5

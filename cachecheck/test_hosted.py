@@ -1,7 +1,7 @@
 """Tests for the hosted command. Built from documentation, not from recorded real replies.
 
 Every stand-in server here follows a provider's documentation as read on
-2026-12-21. The pages are listed in HOSTED.md. No provider is called.
+2026-12-21. The pages are listed in reference/HOSTED.md. No provider is called.
 Run this file directly to serve one stand-in: test_hosted.py PROVIDER PORT [KIND].
 """
 
@@ -275,6 +275,19 @@ def error(shape, status, code, message, **more):
     return status, {}, json.dumps(body).encode("ascii")
 
 
+def lose_folder(server, folder):
+    """Put a file in place of the --save folder before the third reply, so that saving fails."""
+    real = server.reply
+
+    def reply(body, number):
+        if number == 3:
+            os.rename(folder, folder + "-moved")
+            hosted.write_text(folder, "")
+        return real(body, number)
+
+    server.reply = reply
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -316,6 +329,13 @@ class Case(unittest.TestCase):
                             *(extra + list(argv)))
         self.report = self.read(self.out) if os.path.exists(self.out) else None
         return code
+
+    def forget_calls(self, folder):
+        """As a folder of an earlier version, whose run file does not know each call."""
+        path = os.path.join(folder, hosted.RUN_FILE)
+        run = self.read(path)
+        del run["calls_sha256"]
+        hosted.write_text(path, json.dumps(run))
 
     @staticmethod
     def read(path):
@@ -1236,7 +1256,7 @@ class OfflineTest(Case):
                 path = Handler.PATHS[shape].replace("stand-in", CLAUDE.replace(":", "%3A"))
                 self.assertTrue(all(h.startswith("https://") and h.endswith(path)
                                     for h in hosts), hosts)
-                if kind == "differs":       # the second test as HOSTED.md says how to make it
+                if kind == "differs":       # the second test as the guide says how to make it
                     self.assertEqual(self.offline(shape, folder), 2)
                     self.assertIn("In the second test: 1 not run.", self.text)
                     save(folder + "-again")
@@ -1272,6 +1292,7 @@ class OfflineTest(Case):
         with StandIn("anthropic") as server:
             folder = os.path.join(self.dir, "calls")
             self.live(server, "--n", 1, "--save", folder)
+            self.forget_calls(folder)
             path = os.path.join(folder, "probe-001", "hit-2.request.json")
             body = self.read(path)
             body["max_tokens"] += 1
@@ -1284,6 +1305,7 @@ class OfflineTest(Case):
             with self.subTest(shape), StandIn(shape, "differs") as server:
                 folder = os.path.join(self.dir, shape)
                 self.assertEqual(self.live(server, "--n", 1, "--save", folder), 1)
+                self.forget_calls(folder)
                 files = sorted(glob.glob(os.path.join(folder, "*", "*.request.json")))
                 saved = {f: self.read(f) for f in files}
                 field = "input" if shape == "openai-responses" else "messages"
@@ -1387,6 +1409,7 @@ class SavedFolderTest(Case):
             with StandIn(shape) as server:
                 folder = os.path.join(self.dir, shape)
                 self.assertEqual(self.live(server, "--n", 1, "--save", folder), 0)
+            self.forget_calls(folder)
             path = os.path.join(folder, hosted.RUN_FILE)
             run = self.read(path)
             # The hits get another prompt. A field that hides this must not be taken.
@@ -1580,7 +1603,7 @@ class ChanceTest(Case):
         return runpy.run_path(os.path.join(HERE, "examples", "hosted", "chance.py"))
 
     def test_seeded_chance_and_a_true_difference(self):
-        """A small version of the tables in HOSTED.md."""
+        """A small version of the tables in reference/HOSTED.md."""
         shares = self.script()["shares"]
         for rate, n, repeats, single, twice in ((0.5, 5, 2, 0.02, 0.0), (0.1, 5, 2, 0.03, 0.0),
                                                 (0.5, 5, 3, 0.0, 0.0), (0.1, 10, 3, 0.0, 0.0)):
@@ -1651,7 +1674,7 @@ class ChanceTest(Case):
 
     def test_the_guide_holds_the_output_of_the_script(self):
         """Exact numbers are computed again. The measured ones need the full run."""
-        with open(os.path.join(HERE, "HOSTED.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "HOSTED.md"), encoding="utf-8") as fh:
             guide = fh.read()
         script = self.script()
         exact = script["exact_false_alarm"]
@@ -1694,7 +1717,7 @@ class ChanceTest(Case):
                 self.assertLess(float(share), 100 * int(n) * 2 * 0.25 ** (2 * repeats) + 0.001)
 
     def test_the_gate_in_the_guide_is_the_cheapest_that_the_rule_allows(self):
-        with open(os.path.join(HERE, "HOSTED.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "HOSTED.md"), encoding="utf-8") as fh:
             guide = fh.read()
         script = self.script()
         table = script["gate_table"]((5, 10), (2, 3, 5))
@@ -1705,7 +1728,8 @@ class ChanceTest(Case):
         best = next(row for row in table if row[-1] <= 0.01)
         self.assertEqual(best[:5], (5, 3, True, 40, 75))
         self.assertLessEqual(script["largest_false_alarm"](5, 2, True)[0], 0.02)
-        for name in ("HOSTED.md", "CI.md", "examples/hosted/FIRST_REAL_RUN.md"):
+        for name in ("HOSTED.md", "reference/HOSTED.md", "reference/CI.md",
+                     "examples/hosted/FIRST_REAL_RUN.md"):
             with open(os.path.join(HERE, name), encoding="utf-8") as fh:
                 text = fh.read()
             self.assertIn("--n 5 --repeats 3", text, name)
@@ -2202,7 +2226,8 @@ class FilesTest(unittest.TestCase):
     """The files of this command: syntax of Python 3.8, plain characters, LF."""
 
     def files(self):
-        return ([os.path.join(HERE, n) for n in ("hosted.py", "test_hosted.py", "HOSTED.md")]
+        return ([os.path.join(HERE, n) for n in ("hosted.py", "test_hosted.py", "HOSTED.md",
+                                               "reference/HOSTED.md")]
                 + glob.glob(os.path.join(HERE, "examples", "hosted", "*.*")))
 
     def test_files(self):
@@ -2214,7 +2239,7 @@ class FilesTest(unittest.TestCase):
                     ast.parse(text, feature_version=(3, 8))
 
     def test_guide_names_every_page_and_option(self):
-        with open(os.path.join(HERE, "HOSTED.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "HOSTED.md"), encoding="utf-8") as fh:
             guide = fh.read()
         for info in hosted.PROVIDERS.values():
             if info.page:

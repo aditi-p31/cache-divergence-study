@@ -13,6 +13,9 @@ says that there is no verdict and exits 2.
   llm-cachecheck-local --model TAG          (installed command)
   llm-cachecheck-local --model TAG --preflight      (is a verdict possible here?)
 
+The first check (--preflight) comes before every full run, but not with the runtime ollama. There
+the command reads the version and the list of models at the start instead.
+
 A probe that differs is tested once more. The run ends as a divergence only if the
 second test gives the same two answers again. --no-confirm switches that off.
 
@@ -41,7 +44,9 @@ import sys
 import time
 import traceback
 import types
+import urllib.error
 import urllib.parse
+import urllib.request
 
 if __package__:
     import llm_cachecheck as cc
@@ -54,14 +59,15 @@ else:
 
 SCHEMA, SCHEMA_VERSION = "llm-cachecheck-local-report", 1
 
-GUIDE = "https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md"
-REPORT_NAME = "cachecheck_local_report.json"
-CHANCE = ("This can still be chance if the answers of this server vary by themselves. Run it again "
-          "before you act on it. See Chance in %s#chance" % GUIDE)
+GUIDE = "https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md"
+COMMAND, REPORT_NAME = "llm-cachecheck-local", "cachecheck_local_report.json"
+CHANCE = ("Run it again before you act on it. This can still be chance if the answers of this server "
+          "vary by themselves. See Chance in %s#chance" % GUIDE)
 
 # run_probe's words for args.serving_identity_changed, and what this mode saw.
 FINGERPRINT_PROBLEM = "reported model or server fingerprint changed during run"
 SETUP_PROBLEM = "loaded size, GPU share or context length changed during run"
+MODEL_PROBLEM = "a reply named another model"
 NO_COLD_PROBLEM = "recompute path not proven: no way was given to make the server drop its state"
 PATHS = ("turn1", "cache_path", "recompute_path")
 FIRST_CHECK_TRIES = 3
@@ -89,7 +95,7 @@ PROBLEM_KINDS = (
     ("completion exceeds requested token limit", "answers_not_comparable"),
     ("completion token count did not repeat", "answers_not_comparable"))
 # The first check may stop a run only for these. AT_ONCE: one conversation shows it.
-AT_ONCE = {"reuse_not_reported", "no_cold_path", "setup_changed"}
+AT_ONCE = {"reuse_not_reported", "no_cold_path", "setup_changed", "other_model"}
 FAILED = {"request_failed", "cold_path_failed"}         # every conversation failed
 EACH_TIME = {"cold_path_reuses", "reuse_not_always_reported"}   # the same one every time
 
@@ -98,13 +104,44 @@ class RemoteModel(cc.RequestError):
     """The model does not run on this server. Nothing more may be sent."""
 
 
+# The rules for every file that this command and llm-cachecheck-hosted write.
+NotAReport, check_out = ci_report.NotAReport, ci_report.check_out
+
+
+def full_name(tag):
+    """One spelling for the names that Ollama takes as the same.
+
+    The log of Ollama 0.40.25 writes registry.ollama.ai/library/NAME:TAG for NAME:TAG.
+    """
+    default = "registry.ollama.ai/library/"
+    if tag.startswith(default):
+        tag = tag[len(default):]
+    return tag if ":" in tag.rpartition("/")[2] else tag + ":latest"
+
+
+def without_proxy(function):
+    """The same function, but it ignores http_proxy and the proxy of the system.
+
+    A proxy would get every conversation. The function finds urllib among its module's
+    globals. This gives it a private copy of them, so the imported module is not changed.
+    """
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    names = types.SimpleNamespace(error=urllib.error, request=types.SimpleNamespace(
+        Request=urllib.request.Request, urlopen=direct.open))
+    return types.FunctionType(function.__code__, dict(vars(cc), urllib=names),
+                              function.__name__, function.__defaults__)
+
+
+http_json = without_proxy(cc.http_json)
+
+
 class Ollama:
     """Ollama's own HTTP API.
 
     To add a runtime, write a class with the same members and add it to RUNTIMES:
-    default_url, signal, signal_note, setup_words, setup_problem, setup_change,
-    cold_path, cold_name, unload_note, start_note, describe(), reported(), settings(),
-    finish() and send(messages, cold).
+    default_url, signal, signal_note, setup_words, setup_problem, setup_change, placement,
+    other_models, cold_path, cold_name, unload_note, start_note, checks_first, describe(),
+    check_version(), reported(), settings(), finish() and send(messages, cold).
     send() must return the dict that cachecheck.post_chat returns. Its
     cached_tokens must be None unless the server reported a count, and a cold
     request must raise cc.RequestError when the cold state is not confirmed.
@@ -113,10 +150,11 @@ class Ollama:
     default_url = "http://127.0.0.1:11434"
     signal = "prompt_eval_cached_count"
     signal_note = "By its source, Ollama reports this from version 0.33.3."
-    setup_words = "The loaded size, GPU share or context length"
+    setup_words = "The server version, loaded size, GPU share or context length"
     setup_problem = SETUP_PROBLEM
     cold_path, cold_name, unload_note = "call: ollama", "model loads", None
     start_note = None
+    checks_first = False        # describe() asks for the version and the list of models instead
     # Keep the model loaded for much longer than the gap between two requests
     # of one probe.
     keep_alive = "10m"
@@ -126,17 +164,27 @@ class Ollama:
         self.args = args
         self.url = args.base_url.rstrip("/")
         self.digest = None
+        self.version = None
         self.placement = None
         self.setup_change = None
+        self.other_models = []      # names in replies that are not the model asked for
 
     def _call(self, path, body=None):
         try:
-            data = cc.http_json(self.url + path, body, None, self.args.timeout)
-        except (http.client.HTTPException, ValueError) as exc:
-            # http_json lets a reply that was cut short and a bad URL through.
+            data = http_json(self.url + path, body, None, self.args.timeout)
+        except (http.client.HTTPException, OSError, ValueError) as exc:
+            # http_json lets a reply that was cut short and a bad URL through, and an error
+            # reply whose text does not arrive.
             raise cc.RequestError("no complete reply from %s: %s" % (path, exc)) from exc
         if not isinstance(data, dict):
             raise cc.RequestError("expected a JSON object from " + path)
+        return data
+
+    def _chat(self, body):
+        data = self._call("/api/chat", body)
+        name = data.get("model")
+        if name and (not isinstance(name, str) or full_name(name) != full_name(self.args.model)):
+            self.other_models.append(name)
         return data
 
     def _models(self, path):
@@ -147,7 +195,7 @@ class Ollama:
 
     def describe(self):
         """Read the version and the model digest. Raise if the tag is absent."""
-        version = self._call("/api/version").get("version")
+        self.version = version = self._call("/api/version").get("version")
         wanted = (self.args.model, self.args.model + ":latest")
         found = [m for m in self._models("/api/tags") if m.get("name") in wanted]
         if len(found) != 1 or not isinstance(found[0].get("digest"), str):
@@ -160,6 +208,14 @@ class Ollama:
         return {"build_info": "ollama %s" % version if isinstance(version, str) else None,
                 "model_digest": self.digest}
 
+    def check_version(self):
+        """Another server can have started during the run."""
+        version = self._call("/api/version").get("version")
+        if version != self.version:
+            self.setup_change = self.setup_change or {"first": {"version": self.version},
+                                                      "changed": {"version": version}}
+            self.args.serving_identity_changed = True
+
     def _loaded(self):
         for m in self._models("/api/ps"):
             if m.get("digest") == self.digest:
@@ -168,8 +224,8 @@ class Ollama:
 
     def unload(self):
         """End the model process and wait until the server stops listing it."""
-        reply = self._call("/api/chat", {"model": self.args.model, "messages": [],
-                                         "keep_alive": 0, "stream": False})
+        reply = self._chat({"model": self.args.model, "messages": [],
+                            "keep_alive": 0, "stream": False})
         if reply.get("done_reason") != "unload":
             raise local_servers.ColdError("the server did not confirm the unload request")
         deadline = time.monotonic() + self.unload_wait
@@ -209,7 +265,7 @@ class Ollama:
                             "frequency_penalty": 0.0}}
         if args.no_think:
             body["think"] = False
-        data = self._call("/api/chat", body)
+        data = self._chat(body)
         message = data.get("message")
         if (data.get("done") is not True or data.get("error") is not None
                 or not isinstance(message, dict) or message.get("role") != "assistant"
@@ -224,6 +280,9 @@ class Ollama:
         cached = cc.token_count(data.get(self.signal))
         if cached is not None and (prompt is None or cached > prompt):
             cached = None
+        rejected = {}
+        if cached is None and data.get(self.signal) is not None:
+            rejected["rejected_cached_tokens"] = data[self.signal]
         return {"content": message.get("content") or "",
                 "reasoning": message.get("thinking") or "",
                 "finish_reason": data.get("done_reason"),
@@ -232,7 +291,7 @@ class Ollama:
                 "cached_tokens": cached,
                 "system_fingerprint": None,
                 "prompt_eval_duration_ns": cc.token_count(data.get("prompt_eval_duration")),
-                "load_duration_ns": cc.token_count(data.get("load_duration"))}
+                "load_duration_ns": cc.token_count(data.get("load_duration")), **rejected}
 
     def check_placement(self):
         """A reload with another context size or GPU share is another setup."""
@@ -254,12 +313,17 @@ class OllamaOpenAI(local_servers.OpenAICompatible):
     default_url = Ollama.default_url
     signal = "usage.prompt_tokens_details.cached_tokens"
     signal_note = Ollama.signal_note
-    setup_words = "The reported model, the loaded size, GPU share or context length"
+    setup_words = "The reported model, server version, loaded size, GPU share or context length"
     setup_problem = "reported model, loaded size, GPU share or context length changed during run"
 
     def __init__(self, args):
         super().__init__(args)
         self.native = Ollama(args)
+        self.other_models = self.native.other_models    # both APIs name the model in a reply
+
+    @property
+    def placement(self):
+        return self.native.placement
 
     @property
     def cold_path(self):
@@ -279,6 +343,13 @@ class OllamaOpenAI(local_servers.OpenAICompatible):
     def after_reply(self):
         self.native.check_placement()
         self.setup_change = self.setup_change or self.native.setup_change
+
+    def check_version(self):
+        self.native.check_version()
+        self.setup_change = self.setup_change or self.native.setup_change
+
+    def is_model(self, name):
+        return full_name(name) == full_name(self.args.model)
 
     def finish(self):
         self.native.unload()
@@ -361,17 +432,6 @@ def reason(problem):
     return problem.split(":")[0]
 
 
-def check_out(path):
-    """Raise OSError if the report cannot be written. Leave no new file."""
-    if os.path.dirname(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-    existed = os.path.exists(path)
-    with open(path, "a", encoding="utf-8"):
-        pass
-    if not existed:
-        os.remove(path)
-
-
 def error_text(exc, args):
     """A server can repeat a prompt in its error message. With --no-text keep only the status."""
     found = re.match(r"HTTP [0-9]{3}", str(exc))
@@ -383,6 +443,8 @@ def without_text(results):
     """The same results with a hash and a length in place of each answer."""
     def short(reply):
         out = {k: v for k, v in reply.items() if k not in ("content", "reasoning")}
+        if type(out.get("rejected_cached_tokens", 0)) not in (int, float):
+            out["rejected_cached_tokens"] = "not a number"
         return dict(out, answer_sha256=answer(reply), answer_chars=len(reply["content"]))
 
     def one(result):
@@ -393,12 +455,7 @@ def without_text(results):
     return [one(r) for r in results]
 
 
-def write_text(path, text):
-    with open(path, "w", encoding="utf-8", errors="backslashreplace", newline="\n") as fh:
-        fh.write(text)
-
-
-def judge(planned, results, signal_reported, changed, confirm=False, cold=True):
+def judge(planned, results, signal_reported, changed, other_model, confirm=False, cold=True):
     """Return (verdict, exit code). No reuse report means no verdict.
 
     With confirm, a difference counts only if a second test showed it again."""
@@ -411,6 +468,8 @@ def judge(planned, results, signal_reported, changed, confirm=False, cold=True):
         return "no_verdict_no_cold_path", 2
     if changed:
         return "no_verdict_setup_changed", 2
+    if other_model:
+        return "no_verdict_other_model", 2
     if any(r["paths_differ"] for r in valid):
         if confirm and not any(confirmed(r) for r in valid):
             return "no_verdict_difference_not_confirmed", 2
@@ -480,6 +539,8 @@ def look(result, runtime):
         # A cold path would not help a server that leaves the count out.
         return ("reuse_not_always_reported" if None in counts and complete(result)
                 else "no_cold_path")
+    if runtime.other_models:
+        return "other_model"
     if result["valid"]:
         return None
     return ("setup_changed" if "setup_changed" in kinds else
@@ -601,13 +662,36 @@ def no_think_words(args):
             "the field of your server that turns thinking off, in --extra-body")
 
 
+def full_run_words(runtime):
+    """How to start a full run after a first check."""
+    return "add --no-preflight" if runtime.checks_first else "leave out --preflight"
+
+
+def other_name(runtime, number=0):
+    """The name of another model in a reply, for one line of text."""
+    name = runtime.other_models[number]
+    return "%.100r" % (ci_report.short_name(name) if isinstance(name, str) else name)
+
+
+def model_step(args, runtime):
+    """What to do about a reply that named another model."""
+    if args.runtime == "ollama":
+        return ("Look at which server answers at this address. It has to answer with the model in "
+                "--model.")
+    return clean(args, "If the model in the replies is the one you want to check, use its name: "
+                 "--model %s. Or give the model another name where the server is started. "
+                 "llama-server takes one with --alias."
+                 % ci_report.one_line(ci_report.file_name(runtime.other_models[0])))
+
+
 def advice(check, args, runtime):
     """What to do about a problem that rules a verdict out."""
     refused = re.match("HTTP (400|422)", check["message"] or "")
-    # Without a cold path, or after a change of the setup, a full run has no verdict either.
-    rest = "" if runtime.cold_path == "none" or check["problem"] in ("no_cold_path", "setup_changed") else (
-        " The check tried %d conversation%s. To start the full run anyway, add --no-preflight."
-        % (check["tries"], "s" * (check["tries"] > 1)))
+    # Without a cold path, or after one of these problems, a full run has no verdict either.
+    rest = "" if runtime.cold_path == "none" or check["problem"] in (
+        "no_cold_path", "setup_changed", "other_model") else (
+        " The check tried %d conversation%s. To start the full run anyway, %s."
+        % (check["tries"], "s" * (check["tries"] > 1), full_run_words(runtime)))
     if check["message_kind"] == "context_length":
         return check_context_advice(check, args) + rest
     return {
@@ -626,6 +710,7 @@ def advice(check, args, runtime):
                         "with a program that restarts or unloads your server.",
         "setup_changed": "%s changed between two requests. Keep them fixed."
                          % runtime.setup_words,
+        "other_model": model_step(args, runtime) if check["problem"] == "other_model" else None,
         "cold_path_reuses": "The cold request must start from nothing. %sLook for a cache on disk "
                             "or a server that did not restart, or use a --cold-command that ends "
                             "the server." % (runtime.unload_note + " " if runtime.unload_note
@@ -731,7 +816,7 @@ def cost_lines(n, args, runtime):
                  "requests and %d %s, and none if no probe differs."
                  % (6 * n, 4 * n, runtime.cold_name) if args.confirm else
                  "Second test: off. One test decides.")
-    return lines + ([] if args.no_preflight or args.preflight else [
+    return lines + ([] if args.no_preflight or args.preflight or not runtime.checks_first else [
         ("The first check comes before that: at most 9 requests and 6 %s."
          if args.hit_tolerance > 1 else
          "The first check comes before that: 3 requests and 2 %s, and at most three times that.")
@@ -762,6 +847,9 @@ def explain(verdict, results, planned, check, args, runtime):
         return ci_report.not_confirmed(results), (
             "The difference can be chance, or it can be real and rare. Run it again with more "
             "conversations (--probes) and compare the answers in the reports. See LOCAL.md.")
+    if verdict == "no_verdict_other_model":
+        return ("A reply of the server named another model than the one asked for.",
+                model_step(args, runtime))
     return {
         "no_verdict_stopped_by_user": "The run was stopped by the user. %d of %d probes were "
                                       "finished. This is no finding and no pass." % (
@@ -773,6 +861,11 @@ def explain(verdict, results, planned, check, args, runtime):
         "no_verdict_setup_changed": runtime.setup_words + " changed during the run.",
         "no_verdict_too_few_valid_probes": "Only %d of %d probes were valid, and 80%% are needed."
                                            % (valid, planned)}.get(verdict), (
+        "Run it again while nothing else uses this server."
+        if verdict == "no_verdict_setup_changed" else
+        "Run the same command with --preflight. It says what is missing and lists possible causes."
+        if check is None and verdict in ("no_verdict_too_few_valid_probes",
+                                         "no_verdict_every_probe_failed") else
         "The first check was not clear. The option --preflight lists possible causes."
         if verdict == "no_verdict_too_few_valid_probes" and check
         and check["outcome"] == "not clear" else None)
@@ -784,24 +877,47 @@ def print_next(step):
         print("LOCAL.md is at " + GUIDE)
 
 
-def print_summary(report, runtime, thinking, why, step, too_long):
+def print_example(report, probes):
+    """One changed answer that counts, as llm-cachecheck shows it. Never for the user's own probes."""
+    row = next((r for r in report["probes"] if ci_report.counted(r, report)
+                and r["first_difference_char"] is not None), None)
+    if row and report["probe_set"] == "built-in" and "content" in row["cache_path"][0]:
+        print("Same conversation, same settings, two answers (probe %d):\n" % row["probe"])
+        cc.show_change(probes[row["probe"] - 1]["followup"], row)
+        print()
+
+
+def print_summary(report, runtime, thinking, why, step, too_long, probes):
     """why: the reason without the second tests that were not run, which have a line of their own.
     step: the next step, with the short name of the guide. too_long: a line, or None."""
     summary, seen = report["summary"], report["observations"]
     n = summary["probes_planned"]
     print()
+    print_example(report, probes)
+    asked = n - summary["probes_not_run"]
+    print("Asked: %d conversation%s of two turns, %s." % (
+        asked, "" if asked == 1 else "s",
+        "with the cache in use" if runtime.cold_path == "none" else
+        "each with the cache in use and again after %s" % (
+            "your cold command" if runtime.cold_path == "command" else "the model was unloaded")))
     if report["verdict"] == "no_verdict_reuse_not_reported":
-        print("NO VERDICT. No reply said how many prompt tokens were reused "
-              "(field %s)." % runtime.signal)
+        rejected = [x["rejected_cached_tokens"] for r in report["probes"] for x in replies(r)
+                    if "rejected_cached_tokens" in x]
+        if rejected:
+            print("NO VERDICT. The replies gave numbers of reused prompt tokens that cannot be "
+                  "right (field %s), for example %.40r." % (runtime.signal, rejected[0]))
+        else:
+            print("NO VERDICT. No reply said how many prompt tokens were reused "
+                  "(field %s)." % runtime.signal)
         print("The cache may or may not have been used. The lines below are "
               "observations, not a pass and not a finding about the cache.")
-        if runtime.signal_note:
+        if runtime.signal_note and not rejected:
             print(runtime.signal_note)
         print("  repeatable probes: %d of %d" % (seen["probes_repeatable"], n))
         print("  of these, warm and cold answers differed: %d"
               % seen["probes_repeatable_and_different"])
     else:
-        print("%d of %d valid probes gave a different turn-2 answer on the warm path."
+        print("%d of %d answers differed with the cache in use."
               % (summary["probes_differed_first"], summary["probes_valid"]))
         if any(r["second_test"] for r in report["probes"]):
             print("Second test: %d of %d probes that differed gave the same two answers again."
@@ -819,16 +935,31 @@ def print_summary(report, runtime, thinking, why, step, too_long):
             print("  Every request could reuse the cache. The report has the number for each.")
         elif report["verdict"] == "no_verdict_setup_changed":
             print("NO VERDICT. %s changed during the run." % runtime.setup_words)
+            print_next(step)
+        elif report["verdict"] == "no_verdict_other_model":
+            print("NO VERDICT. " + report["reason"])
+            print_next(step)
         elif report["verdict"] == "no_verdict_every_probe_failed":
             print("NO VERDICT. No probe completed.")
         elif report["verdict"] == "no_verdict_too_few_valid_probes":
             print("NO VERDICT. Fewer than 80% of the probes were valid.")
-            if step and not (too_long or report["stopped"]):     # not on standard output, which stays as it was
-                note("What to do next: " + step)
+        if report["verdict"] == "divergence":
+            print("What to do next: " + step)
+        elif report["exit_code"] == 0 and report["probe_set"] == "built-in":
+            print("What to do next: Check your own conversations. Add --probes FILE.")
+        if (report["exit_code"] == 2 and "--preflight" in (step or "")
+                and not (too_long or report["stopped"])):
+            (note if report["preflight"] else print)("What to do next: " + step)
     if report["setup_change"]:
         for name in ("first", "changed"):
             print("  %s setup: %s" % (name, ", ".join(
                 "%s %s" % item for item in report["setup_change"][name].items())))
+    context, asked = (report["loaded"] or {}).get("context_length"), report["settings"].get("num_ctx")
+    if None not in (context, asked) and context != asked:
+        print("The server loaded the model with context length %s, not %s as asked with --num-ctx."
+              % (context, asked))
+    if ci_report.cut_note(summary):
+        print("Note: " + ci_report.cut_note(summary))
     if None not in (seen["median_prompt_ms_warm"], seen["median_prompt_ms_cold"]):
         print("  median prompt time: warm %.1f ms, cold %.1f ms (timing does "
               "not prove reuse)" % (seen["median_prompt_ms_warm"], seen["median_prompt_ms_cold"]))
@@ -842,7 +973,8 @@ def print_summary(report, runtime, thinking, why, step, too_long):
             print("  not run: %d" % summary["probes_not_run"])
         reasons = dict(summary["inconclusive_reasons"])
         if report["verdict"] == "no_verdict_reuse_not_reported":
-            print("  every completed probe lacks the count of reused prompt tokens")
+            print("  every completed probe lacks %s count of reused prompt tokens"
+                  % ("a possible" if rejected else "the"))
             for key in ("cache hit not confirmed", "recompute path not confirmed"):
                 reasons.pop(key, None)
             if all(x["prompt_tokens"] and x["completion_tokens"]
@@ -866,7 +998,7 @@ def parse(argv):
                "--no-confirm: one test), 2 no verdict. "
                "With --preflight: 0 a verdict is possible or it is not clear, 2 it is not "
                "possible. The first line says which. "
-               "With Ollama a verdict needs 0.33.3 or newer. By its source, that is the "
+               "A verdict needs Ollama 0.33.3 or newer. By its source, that is the "
                "first release that reports reused prompt tokens. Another server must report "
                "them too. Real runs, "
                "on one Mac with qwen2.5-coder:0.5b-instruct-q4_K_M. On 2026-12-21: "
@@ -877,7 +1009,7 @@ def parse(argv):
                "openai-compatible and --cold-command, gave no difference on 5 probes, 4 of them "
                "valid. With 9 probes Ollama 0.40.25 gave the verdict divergence, confirmed by the "
                "second test. No other version and no other server was run. "
-               "The guide: " + GUIDE)
+               "The guide: " + GUIDE.replace("reference/", ""))
     ap.add_argument("--runtime", choices=sorted(RUNTIMES), default="ollama",
                     help="ollama (default), openai-compatible for any other server, or a preset of "
                          "it. The presets lemonade and tabbyapi were tested only against "
@@ -890,7 +1022,8 @@ def parse(argv):
                          "verdict is possible on this server: yes, not clear or no. Writes no "
                          "report")
     ap.add_argument("--no-preflight", action="store_true",
-                    help="start the full run without the first check")
+                    help="start the full run without the first check. With the runtime ollama a run "
+                         "always starts like this")
     ap.add_argument("--confirm", action="store_true", default=True,
                     help="test a probe that differs once more (this is the default)")
     ap.add_argument("--no-confirm", dest="confirm", action="store_false",
@@ -935,15 +1068,16 @@ def parse(argv):
                          "for the runtime ollama")
     ap.add_argument("--out",
                     help="report file. It holds every answer, unless --no-text is given. Without "
-                         "this option it is %s, and an earlier file with that name is kept under a "
-                         "name with its date. A file that you name is replaced" % REPORT_NAME)
+                         "this option it is %s, and an earlier report with that name is kept "
+                         "under a name with its date. With it, an earlier report is replaced. Any "
+                         "other file is never replaced" % REPORT_NAME)
     ap.add_argument("--no-text", action="store_true",
                     help="put no answer and no server message in the output. The report has a "
                          "hash of each answer instead")
     ap.add_argument("--markdown", metavar="FILE", help="also write a short Markdown summary")
     ap.add_argument("--junit", metavar="FILE",
                     help="also write a JUnit XML file, with one test case for each probe and no "
-                         "text of prompts or answers. See CI.md")
+                         "text of prompts or answers. See reference/CI.md")
     ap.add_argument("--version", action="version", version=cc.__version__)
     args = ap.parse_args(argv)
     args.out_given = args.out is not None
@@ -961,9 +1095,10 @@ def parse(argv):
         ap.error("invalid settings")
     if args.preflight and args.no_preflight:
         ap.error("use --preflight or --no-preflight, not both")
+    args.no_preflight = args.no_preflight or not RUNTIMES[args.runtime].checks_first
     args.secrets = args.key = args.cold_words = None
     server_options(ap, args, native)
-    files = [os.path.abspath(p) for p in (args.out, args.markdown, args.junit) if p]
+    files = [os.path.realpath(p) for p in (args.out, args.markdown, args.junit) if p]
     if len(set(files)) < len(files):
         ap.error("--out, --markdown and --junit need different files")
     args.probe_sha = None
@@ -1041,7 +1176,7 @@ def signal_reported(results):
 
 def verdict_of(probes, results, args, runtime, confirm=False):
     return judge(len(probes), results, signal_reported(results), args.serving_identity_changed,
-                 confirm, runtime.cold_path != "none")
+                 runtime.other_models, confirm, runtime.cold_path != "none")
 
 
 def checked(runtime, args, probes):
@@ -1161,8 +1296,8 @@ def preflight_only(args, probes, runtime, props):
         for line in causes(check, args, reused):
             print("  - " + line)
         print("What to do next: remove a cause that you find, or start the full run. It goes on "
-              "after this result, and the number of valid probes decides. To skip this check, add "
-              "--no-preflight.")
+              "after this result, and the number of valid probes decides. To skip this check, %s."
+              % full_run_words(runtime))
     print("The full run would cost:")
     for line in cost_lines(len(probes), args, runtime):
         print("  " + line)
@@ -1174,7 +1309,7 @@ def stop_advice(args):
             "%g seconds). To try every probe in any case, add --no-early-stop." % args.timeout)
 
 
-def block_lines(report, cut):
+def block_lines(report):
     """More lines for the block for sharing, so that it is not misread on its own."""
     summary, model = report["summary"], ci_report.reported_model(report["server"], report["model"])
     once = summary["probes_differed_first"] - (summary["probes_diverged"])
@@ -1184,10 +1319,9 @@ def block_lines(report, cut):
         once and "differed once, not confirmed: %d" % once,
         left and "second tests not run: %d of %d" % (left, needed),
         summary["probes_not_run"] and "not run: %d" % summary["probes_not_run"],
-        cut and "cut answers: " + cut,
-        "verdict: %s (exit %d)%s" % (
-            report["verdict"], report["exit_code"],
-            ". This is no finding and no pass." if report["exit_code"] == 2 else "")) if line]
+        ci_report.cut_note(summary) and "cut answers: " + ci_report.cut_note(summary),
+        # The counts can look like a clean result.
+        report["exit_code"] == 2 and "verdict: " + report["verdict"]) if line]
 
 
 def note(text):
@@ -1197,6 +1331,15 @@ def note(text):
 
 def run(argv):
     args, probes = parse(argv)
+    outputs = [(option, path, given) for option, path, given in (
+        ("--out", args.out, args.out_given), ("--markdown", args.markdown, True),
+        ("--junit", args.junit, True)) if path and not args.preflight]
+    try:
+        for option, path, _ in outputs:
+            ci_report.keep_files(option, path, COMMAND, args.probes)
+    except OSError as exc:
+        print("NO VERDICT. Cannot write the report: %s" % exc)
+        return 2
     runtime = RUNTIMES[args.runtime](args)
     if args.preflight:
         note(check_line(args, runtime))
@@ -1209,6 +1352,9 @@ def run(argv):
         for line in start_help(args, exc):
             print(line)
         return 2
+    except KeyboardInterrupt:
+        print("NO VERDICT. The command was stopped by the user.")
+        return 2
     if runtime.start_note:
         note(runtime.start_note)
         note("LOCAL.md is at " + GUIDE)
@@ -1216,12 +1362,9 @@ def run(argv):
         note(list_warning(args, runtime))
     if args.preflight:
         return preflight_only(args, probes, runtime, props)
-    files = [(args.out, args.out_given), (args.markdown, True), (args.junit, True)]
     try:
-        for path, _ in files:
-            if path:
-                check_out(path)
-        ci_report.check_room(files)
+        for _, path, _ in outputs:
+            check_out(path)         # not earlier, because it makes the folder of the report
     except OSError as exc:
         print("NO VERDICT. Cannot write the report: %s" % exc)
         return 2
@@ -1235,6 +1378,7 @@ def run(argv):
 
     def test(probe, i, name):
         """One test of one probe, or None after a message if a request failed."""
+        named = len(runtime.other_models)
         try:
             r = run_probe(probe, i, args, "local")
         except RemoteModel:
@@ -1251,6 +1395,9 @@ def run(argv):
         if runtime.cold_path == "none":
             r["valid"] = False
             r["problems"].append(NO_COLD_PROBLEM)
+        if len(runtime.other_models) > named:
+            r["problems"].append("%s: %s" % (MODEL_PROBLEM, other_name(runtime, named)))
+            r["valid"], r["inconsistent_comparison"] = False, True
         return r
 
     i = lost = 0
@@ -1298,6 +1445,11 @@ def run(argv):
                 if again:
                     print("probe %2d/%d, second test: %s" % (
                         i, len(probes), second_line(r["second_test"])), flush=True)
+        if results or failed:
+            try:
+                runtime.check_version()
+            except cc.RequestError:
+                print("Could not read the server version again at the end of the run.")
     except RemoteModel as exc:
         print("NO VERDICT. Stopped at %s: %s" % ("probe %d" % i if i else "the first check", exc))
         return 2
@@ -1332,8 +1484,9 @@ def run(argv):
                "probes_diverged": differ if again is None else again,
                "probes_differed_first": differ, "probes_confirmed": again,
                "probes_truncated": sum(r["truncated"] for r in results),
-               "inconclusive_reasons": dict(Counter(reason(p) for r in results
-                                                    for p in r["problems"])),
+               # Once per probe, also if both of its warm requests have the same problem.
+               "inconclusive_reasons": dict(Counter(
+                   key for r in results for key in {reason(p) for p in r["problems"]})),
                "hit_check": "on" if signal_reported(results) else "not possible"}
     why, step = explain(verdict, results, len(probes), check, args, runtime)
     left, needed = ci_report.second_left(results)
@@ -1350,7 +1503,7 @@ def run(argv):
                 context_advice(args, *too_long[0]) if too_long else step)
     now = time.gmtime()
     report = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION,
-              "tool": "llm-cachecheck " + cc.__version__, "command": "llm-cachecheck-local",
+              "tool": "llm-cachecheck " + cc.__version__, "command": COMMAND,
               "date_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", now),
               "runtime": args.runtime,
               # The word that llm-cachecheck-hosted uses. verdict says why there is none.
@@ -1373,7 +1526,8 @@ def run(argv):
               "probe_set": "own file" if args.probes else "built-in",
               "probe_file_sha256": args.probe_sha,
               "summary": summary, "observations": observe(results),
-              "setup_change": runtime.setup_change, "failed_probes": failed,
+              "loaded": runtime.placement, "setup_change": runtime.setup_change,
+              "failed_probes": failed,
               "not_run_probes": not_run,
               "probes": results, "method": cc.CITATION}
     if args.no_text:
@@ -1381,22 +1535,18 @@ def run(argv):
         report["probes"] = without_text(results)
     if args.key:
         report = args.secrets.clean(report)
+    writers = {"--out": lambda fh: json.dump(report, fh, indent=1),
+               "--markdown": lambda fh: fh.write(ci_report.local_markdown(report)),
+               "--junit": lambda fh: fh.write(ci_report.junit(report))}
     try:
-        moved, replaced = ci_report.make_room(files)
-    except OSError as exc:
-        print("NO VERDICT. The report was not written, because an earlier file could not be kept: "
-              "%s" % exc)
+        moved, replaced = ci_report.write_files(
+            [output + (writers[output[0]],) for output in outputs], COMMAND, args.probes)
+    except NotAReport as exc:
+        print("NO VERDICT. The report could not get its name: %s" % exc)
         return 2
-    try:
-        with open(args.out, "w", encoding="utf-8") as fh:
-            json.dump(report, fh, indent=1)
-        if args.markdown:
-            write_text(args.markdown, ci_report.local_markdown(report))
-        if args.junit:
-            write_text(args.junit, ci_report.junit(report))
     except OSError as exc:
         print("NO VERDICT. The report could not be written: %s" % exc)
-        print("The file %s is missing or incomplete." % args.out)
+        print("There is no new report. An earlier one was not changed.")
         return 2
 
     if verdict == "no_verdict_first_check_failed":
@@ -1406,11 +1556,9 @@ def run(argv):
         print_next(step)
     else:
         print_summary(report, runtime, any(x["reasoning"] for r in results for x in replies(r)),
-                      why, step, advised)
-    cut = ci_report.cut_note(summary, len(results))
-    for text in (cut, stopped if code == 1 else None, step if code == 1 else None):
-        if text:
-            print("Note: " + text)
+                      why, step, advised, probes)
+    if stopped and code == 1:
+        print("Note: " + stopped)
     if reply_warning(args, runtime):
         note(reply_warning(args, runtime))
     print("verdict: %s (exit %d)" % (verdict, code))
@@ -1426,7 +1574,7 @@ def run(argv):
     args.model = model_words(args)          # no request follows
     block = cc.result_block(args, dict(props, build_info=build_words(report["server"])), summary,
                             time.strftime("%Y-%m-%d %H:%M", now)).split("\n")
-    block[-1:-1] = block_lines(report, cut)
+    block[-1:-1] = block_lines(report)
     print("\n".join(block))
     print("Method: " + cc.CITATION)
     return code
@@ -1436,9 +1584,6 @@ def main(argv=None):
     """Python exits 1 on an uncaught error. Here 1 means only a difference."""
     try:
         return run(argv)
-    except KeyboardInterrupt:
-        print("NO VERDICT. The command was stopped by the user.")
-        return 2
     except Exception:
         traceback.print_exc()
         print("NO VERDICT. The command failed.", file=sys.stderr)

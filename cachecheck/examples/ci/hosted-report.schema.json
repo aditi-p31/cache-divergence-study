@@ -56,6 +56,7 @@
      "no_miss_control",
      "request_failed",
      "serving_identity_changed",
+     "other_model",
      "telemetry_unknown",
      "recompute_cache_reuse",
      "low_coverage",
@@ -100,7 +101,8 @@
    "type": [
     "string",
     "null"
-   ]
+   ],
+   "description": "The value of --model. If it was a path, only its last part, the file name"
   },
   "profile_model_stated_by_user": {
    "type": [
@@ -112,7 +114,8 @@
    "type": "array",
    "items": {
     "type": "string"
-   }
+   },
+   "description": "The model names in the replies. If a name was a path, only its last part, the file name"
   },
   "summary": {
    "type": "object",

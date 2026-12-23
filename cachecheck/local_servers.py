@@ -4,7 +4,7 @@ A reply counts only by the numbers that the server puts in it. A cold request ne
 make the server drop its state: a documented call of the server, or a program of the user.
 Whether that worked is read from the next reply, never from the time it took.
 
-Every path, port and field name of a server is from its own pages. LOCAL.md has the
+Every path, port and field name of a server is from its own pages. reference/LOCAL.md has the
 addresses and the date they were read, and the list of real runs. The presets lemonade and
 tabbyapi were run only against stand-ins that were written from these pages, in
 test_local_servers.py.
@@ -29,10 +29,12 @@ import urllib.request
 if __package__:
     import llm_cachecheck as cc
     from llm_cachecheck import ci_report, hosted
+    from llm_cachecheck.log_convert import reply_identity
 else:
     import cachecheck as cc
     import ci_report
     import hosted
+    from log_convert import reply_identity
 
 
 SHORTEST_KEY = 8
@@ -178,12 +180,17 @@ def run_program(words, timeout):
                         "Run it by hand to see it" % code)
 
 
-def reported_reuse(data):
-    """Reused prompt tokens by the reply. None if it has no count, or two that disagree."""
+def reuse_fields(data):
+    """What the reply has in the fields for reused prompt tokens, without the empty ones."""
     found = [hosted.sub(hosted.sub(data, "usage"), "prompt_tokens_details").get("cached_tokens"),
              hosted.sub(data, "timings").get("cache_n"),
              hosted.sub(data, "x_lemonade_context").get("cached_prompt_tokens")]
-    counts = {cc.token_count(value) for value in found if value is not None}
+    return [value for value in found if value is not None]
+
+
+def reported_reuse(data):
+    """Reused prompt tokens by the reply. None if it has no count, or two that disagree."""
+    counts = {cc.token_count(value) for value in reuse_fields(data)}
     return counts.pop() if len(counts) == 1 else None
 
 
@@ -210,6 +217,8 @@ class OpenAICompatible:
               "x_lemonade_context.cached_prompt_tokens")
     signal_note = None
     unload_call = None
+    placement = None            # nothing that every server says
+    checks_first = True
     setup_words = "The reported model or server fingerprint"
     setup_problem = "reported model or server fingerprint changed during run"
 
@@ -219,11 +228,11 @@ class OpenAICompatible:
         self.identity = {}
         self.listed = []                # the names under /v1/models, if the server gives a list
         self.fingerprints = []          # each different value, in the order of the replies
+        self.other_models = []          # names in replies that are not the model asked for
+        self.answered = {}              # the replies with each id
         self.unload_note = None
-        handlers = [hosted.NoRedirect]          # a redirect could take the text or the key away
-        if hosted.loopback(urllib.parse.urlsplit(self.url).hostname):
-            handlers.append(urllib.request.ProxyHandler({}))
-        self.opener = urllib.request.build_opener(*handlers)
+        # A redirect or a proxy could take the text or the key away.
+        self.opener = urllib.request.build_opener(hosted.NoRedirect, urllib.request.ProxyHandler({}))
         self.calls = UNLOAD_CALLS.get(args.unload_call or self.unload_call)
         if args.cold_words:
             self.calls = None
@@ -339,6 +348,13 @@ class OpenAICompatible:
     def after_reply(self):
         pass
 
+    def check_version(self):
+        """Nothing to ask here. Each reply is compared with the first one."""
+
+    def is_model(self, name):
+        """True if a name in a reply is the model asked for."""
+        return ci_report.fits(name, self.args.model)
+
     def send(self, messages, cold):
         args = self.args
         end = None
@@ -369,12 +385,16 @@ class OpenAICompatible:
         except (ValueError, RecursionError):
             raise cc.RequestError("the reply is not valid JSON") from None
         choice = cc.text_choice(data)
+        self._check_repeated(data)
         self._check_identity(data)
         self.after_reply()
         message, usage = choice["message"], hosted.sub(data, "usage")
         prompt, cached = cc.token_count(usage.get("prompt_tokens")), reported_reuse(data)
         if cached is not None and (prompt is None or cached > prompt):
             cached = None
+        rejected = {}
+        if cached is None and reuse_fields(data):
+            rejected["rejected_cached_tokens"] = reuse_fields(data)[0]
         finish = choice.get("finish_reason")
         return {"content": message.get("content") or "",
                 "reasoning": message.get("reasoning_content") or message.get("reasoning") or "",
@@ -383,13 +403,31 @@ class OpenAICompatible:
                 "completion_tokens": cc.token_count(usage.get("completion_tokens")),
                 "cached_tokens": cached,
                 "system_fingerprint": without_folders(data.get("system_fingerprint")),
-                "prompt_eval_duration_ns": None, "load_duration_ns": None}
+                "prompt_eval_duration_ns": None, "load_duration_ns": None, **rejected}
+
+    def _check_repeated(self, data):
+        """A stored reply that is sent again belongs to an earlier request.
+
+        This needs ids that differ. A server can also give every reply the same one."""
+        if data.get("id") is None:
+            return
+        try:
+            name = json.dumps(data["id"], sort_keys=True)
+            text = hashlib.sha256(reply_identity(data).encode("utf-8", "surrogatepass")).digest()
+        except (TypeError, ValueError, RecursionError):
+            raise cc.RequestError("the id of the reply cannot be read") from None
+        seen = self.answered.setdefault(name, set())
+        if seen == {text}:
+            raise cc.RequestError("the server sent the reply to an earlier request again")
+        seen.add(text)
 
     def _check_identity(self, data):
         """The server's names for the model and for itself must stay the same."""
         now = {k: data.get(k) for k in ("model", "system_fingerprint")}
         if any(v is not None and not isinstance(v, str) for v in now.values()):
             raise cc.RequestError("malformed model name or server fingerprint")
+        if now["model"] and not self.is_model(now["model"]):
+            self.other_models.append(now["model"])
         if now["system_fingerprint"] not in self.fingerprints:
             self.fingerprints.append(now["system_fingerprint"])
         self.identity = self.identity or now

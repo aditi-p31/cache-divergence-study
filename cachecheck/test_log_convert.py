@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import types
 import unittest
 from unittest.mock import patch
 
@@ -96,8 +97,9 @@ class LogConvert(unittest.TestCase):
                 out = StringIO()
                 with redirect_stdout(out):
                     self.assertEqual(replay.main(words[3:]), 0)
-                self.assertEqual(json.loads(out.getvalue())["status"], "valid_trace")
+                self.assertEqual(json.loads(out.getvalue())["status"], "plan_written")
                 self.out.unlink()
+                Path(words[words.index("--out") + 1]).unlink()
 
     def test_the_import_check_uses_the_parser_of_replay(self):
         """An option that replay.py adds later gets its default from that parser."""
@@ -121,9 +123,9 @@ class LogConvert(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         words = shlex.split(done.stdout.decode("utf-8").splitlines()[1])
         self.assertEqual(words[:2], ["Next:", "python3"])
-        done = subprocess.run([sys.executable, "-B"] + words[2:], cwd=str(folder), stdout=subprocess.PIPE)
+        done = subprocess.run([sys.executable, "-B"] + words[2:], cwd=str(self.root), stdout=subprocess.PIPE)
         self.assertEqual((done.returncode, json.loads(done.stdout.decode("utf-8"))["status"]),
-                         (0, "valid_trace"))
+                         (0, "plan_written"))
 
     def test_printed_command_works_for_a_name_that_starts_with_a_dash(self):
         done = subprocess.run(
@@ -134,7 +136,7 @@ class LogConvert(unittest.TestCase):
         words = shlex.split(done.stdout.decode("utf-8").splitlines()[1])
         done = subprocess.run([sys.executable, "-B"] + words[2:], cwd=str(self.root), stdout=subprocess.PIPE)
         self.assertEqual((done.returncode, json.loads(done.stdout.decode("utf-8"))["status"]),
-                         (0, "valid_trace"))
+                         (0, "plan_written"))
 
     def test_installed_command_that_is_not_on_the_path(self):
         for found, words in (("/x/llm-cachecheck-replay", ["llm-cachecheck-replay"]),
@@ -250,6 +252,139 @@ class LogConvert(unittest.TestCase):
             rows = self.rows()
             rows[2]["sent_body"]["extra_body"].update(change)
             self.refuse(reason, self.save(rows))
+
+    def test_a_file_that_took_the_name_is_not_removed(self):
+        def check(*args):
+            self.log.with_name("mine").write_text("mine")
+            os.replace(str(self.log.with_name("mine")), str(self.out))
+            raise replay.InvalidReplay("unsupported_decoding")
+        with patch.object(log_convert, "_replay_import", check):
+            report, _ = self.cli(2, self.save(self.rows()), "--expected", 3, "--target", 2)
+        self.assertEqual((report["reason"], self.out.read_text()), ("unsupported_decoding", "mine"))
+
+    @staticmethod
+    def callback():
+        """The module litellm_logger. LiteLLM itself is not installed here."""
+        base = types.ModuleType("litellm.integrations.custom_logger")
+        base.CustomLogger = type("CustomLogger", (), {})
+        names = {"litellm": types.ModuleType("litellm"), base.__name__: base,
+                 "litellm.integrations": types.ModuleType("litellm.integrations")}
+        with patch.dict(sys.modules, names), patch.object(sys, "path", [str(LOGS)] + sys.path):
+            import litellm_logger
+            return sys.modules.pop("litellm_logger")
+
+    def test_calls_to_two_servers_or_providers(self):
+        """The rows come from the callback itself, with the fields that LiteLLM gives it."""
+        def log(*calls):
+            if self.log.exists():
+                self.log.unlink()
+            out = self.callback().RequestLog(str(self.log))
+            for row, (server, provider) in zip(self.rows(), calls):
+                kwargs = {"litellm_call_id": "x", "additional_args": {"complete_input_dict": row["sent_body"]},
+                          "original_response": row["answer"], "litellm_params": {"max_retries": 0},
+                          "standard_logging_object": dict(row["standard_logging_object"], api_base=server,
+                                                          custom_llm_provider=provider)}
+                out.log_pre_api_call("m", [], kwargs)
+                out.log_post_api_call(kwargs, None, None, None)
+                out.log_success_event(kwargs, None, None, None)
+            out.out.close()
+            return self.log
+        a, b = "http://127.0.0.1:8000/PRIVATE", "http://127.0.0.1:9000/PRIVATE"
+        for calls, servers in (([(a, "openai")] * 3, "one"), ([("", "openai")] * 3, "not_recorded"),
+                               ([(a, "openai"), ("", "openai"), (a, "openai")], "not_recorded")):
+            report, _ = self.cli(0, log(*calls), "--expected", 3, "--target", 2)
+            self.assertEqual((report["servers"], report["hidden_retries"]), (servers, "none_seen"))
+            self.assertNotIn("PRIVATE", self.log.read_text(encoding="utf-8").replace("PRIVATE ", ""))
+            self.out.unlink()
+        for calls in ([(a, "openai"), (b, "openai"), (a, "openai")],
+                      [(a, "openai"), (a, "hosted_vllm"), (a, "openai")],
+                      [("", "openai"), ("", "hosted_vllm"), ("", "openai")]):
+            report = self.refuse("mixed_servers", log(*calls))
+            self.assertEqual(report["line"], 2)
+
+    def test_a_cut_line_costs_only_that_call(self):
+        rows, litellm_logger = self.rows(), self.callback()
+        whole = "".join(json.dumps(row) + "\n" for row in rows)
+        for before, after in (("", ""), (whole, whole), (whole + '{"sent_body": {"mod', whole + '{"sent_body": {"mod\n')):
+            with self.subTest(before=before[-20:]):
+                self.log.write_text(before, encoding="utf-8")
+                litellm_logger.RequestLog(str(self.log)).out.close()
+                self.assertEqual(self.log.read_text(encoding="utf-8"), after)
+        with open(str(self.log), "a", encoding="utf-8") as log:
+            log.write(json.dumps(self.rows("openai-tool")[0]) + "\n")
+        self.assertEqual(self.refuse("invalid_data", self.log, "--session", "openai-plain")["line"], 4)
+        kept = self.log.read_text(encoding="utf-8").splitlines(True)
+        self.log.write_text("".join(kept[:3] + kept[4:]), encoding="utf-8")
+        self.cli(0, self.log, "--session", "openai-plain", "--expected", 3, "--target", 2)
+
+    def test_answer_of_another_call_is_refused(self):
+        rows = self.rows()
+        rows[2]["answer"] = self.rows("hosted_vllm-vllm-plain")[2]["answer"]
+        report = self.refuse("answer_of_another_call", self.save([rows[0], self.rows("openai-tool")[0]]
+                                                                 + rows[1:]), "--session", "openai-plain")
+        self.assertEqual(report["line"], 4)
+        self.assertNotIn("position", report)
+        # A missing id is no mismatch here.
+        for change in (lambda row: row["standard_logging_object"].update(id=None),
+                       lambda row: row["standard_logging_object"].pop("id")):
+            rows = self.rows()
+            change(rows[2])
+            self.cli(0, self.save(rows), "--expected", 3, "--target", 2)
+            self.out.unlink()
+        rows = self.rows()
+        rows[2]["answer"] = json.dumps(dict(json.loads(rows[2]["answer"]), id=None))
+        self.refuse("missing_response_id", self.save(rows))     # from the import check
+
+    def test_same_reply_in_two_sessions_is_refused(self):
+        rows, other = self.rows(), self.rows("hosted_vllm-vllm-plain")
+        for name, session in (("openai-plain", rows), ("hosted_vllm-vllm-plain", other)):
+            for turn in range(3):
+                with self.subTest(session=name, turn=turn):
+                    copy = json.loads(json.dumps(other))
+                    copy[turn]["answer"] = rows[2]["answer"]
+                    copy[turn]["standard_logging_object"]["id"] = rows[2]["standard_logging_object"]["id"]
+                    report = self.refuse("reply_in_two_sessions", self.save(rows + copy), "--session", name)
+                    self.assertEqual(report["line"], 3 if session is rows else 4 + turn)
+        # The same values in another text are the same reply too.
+        def rewritten(row, **changes):
+            answer = json.loads(row["answer"])
+            answer["choices"][0].pop("logprobs", None)
+            answer["choices"][0]["message"]["reasoning_content"] = None
+            return json.dumps(dict(answer, service_tier="x", **changes), separators=(",", ":"), sort_keys=True)
+        for changes, code in (({}, 2), ({"created": 7}, 0), ({"id": "another"}, 0)):
+            copy = json.loads(json.dumps(rows))
+            for row in copy:
+                row["answer"] = rewritten(row, **changes)
+                row["standard_logging_object"]["trace_id"] = "b"
+            report, _ = self.cli(code, self.save(rows + copy), "--session", "openai-plain",
+                                 "--expected", 3, "--target", 2)
+            self.assertEqual(report.get("reason"), "reply_in_two_sessions" if code else None)
+            if not code:
+                self.out.unlink()
+        # Other sessions may have rows without an answer.
+        for value in (None, {"id": 1}):
+            broken = json.loads(json.dumps(other))
+            broken[1]["answer"] = broken[2]["answer"] = value
+            self.cli(0, self.save(rows + broken), "--session", "openai-plain", "--expected", 3, "--target", 2)
+            self.out.unlink()
+
+    def test_identity_of_a_reply_with_another_shape(self):
+        shapes = [[], None, 1, ["x"], [[]], [["x"]], [{}], [{"message": ["x"]}], [{"message": {"tool_calls": 1}}],
+                  [{"message": {"tool_calls": [["x"], [], 1, {"function": ["x"]}, {"function": {}}]}}]]
+        found = [log_convert.reply_identity({"id": "a", "created": 1, "choices": shape}) for shape in shapes]
+        self.assertEqual(len(set(found)), len(shapes))
+        # Such a reply can be in a session that is not converted.
+        rows, other = self.rows(), self.rows("openai-tool")
+        other[1]["answer"] = json.dumps({"choices": [["x"]]})
+        self.cli(0, self.save(rows + other), "--session", "openai-plain", "--expected", 3, "--target", 2)
+
+    def test_both_providers_keep_the_id_of_the_reply(self):
+        rows = [json.loads(line) for line in lines("litellm_calls.jsonl")]
+        for provider in log_convert.PROVIDERS:
+            mine = [r for r in rows if r["standard_logging_object"]["custom_llm_provider"] == provider]
+            self.assertEqual(len(mine), 18)
+            for row in mine:
+                self.assertEqual(row["standard_logging_object"]["id"], json.loads(row["answer"])["id"])
 
     def test_thinking_text_that_was_not_sent_back(self):
         rows = self.rows("hosted_vllm-vllm-plain")

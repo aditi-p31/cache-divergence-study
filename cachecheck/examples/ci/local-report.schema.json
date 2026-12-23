@@ -38,6 +38,7 @@
     "no_verdict_every_probe_failed",
     "no_verdict_first_check_failed",
     "no_verdict_no_cold_path",
+    "no_verdict_other_model",
     "no_verdict_reuse_not_reported",
     "no_verdict_setup_changed",
     "no_verdict_stopped_by_user",
@@ -232,7 +233,7 @@
     "object",
     "null"
    ],
-   "description": "The first check. null with --no-preflight",
+   "description": "The first check. null if there was none, as with --no-preflight and with the runtime ollama",
    "properties": {
     "outcome": {
      "enum": [
@@ -309,6 +310,7 @@
       "incomplete_reply",
       "no_cold_path",
       "no_reuse",
+      "other_model",
       "request_failed",
       "reuse_not_always_reported",
       "reuse_not_reported",
@@ -460,6 +462,13 @@
    "type": "object",
    "description": "What was seen, also in a run without a verdict: probes that repeated, how many of these differed, and the median prompt times. None of it proves that the cache was used"
   },
+  "loaded": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "description": "What Ollama said about the loaded model after the first reply: size, size_vram and context_length. null for a server that is not Ollama"
+  },
   "setup_change": {
    "type": [
     "object",
@@ -519,6 +528,7 @@
   "date_utc",
   "exit_code",
   "failed_probes",
+  "loaded",
   "method",
   "model",
   "model_was_path",
@@ -619,6 +629,9 @@
       "null"
      ],
      "minimum": 0
+    },
+    "rejected_cached_tokens": {
+     "description": "What the reply gave as the count of reused tokens, if it cannot be right. cached_tokens is null then. Left out otherwise"
     },
     "content": {
      "type": "string"

@@ -1,6 +1,6 @@
 """Tests for llm-cachecheck-local with servers other than Ollama's own API, and its first check.
 
-Every server here is a stand-in, written from the pages that LOCAL.md cites. No real server
+Every server here is a stand-in, written from the pages that reference/LOCAL.md cites. No real server
 or model is used, and nothing is said about how a real one behaves.
 Run this file directly to serve one: test_local_servers.py SHAPE KIND PORT.
 """
@@ -24,6 +24,7 @@ import cachecheck
 import local_runtime
 import local_servers
 import test_local_runtime
+import test_second_test
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = "made-up/model"
@@ -31,7 +32,7 @@ KEY_NAME, KEY = "STAND_IN_KEY", "PLANTED-local-key-0123456789"
 SHAPES = ("plain", "lemonade", "lmstudio", "tabbyapi", "localai", "ollama")
 KINDS = ("reuses", "differs", "differs-once", "no-signal", "no-reuse", "leaks", "too-many",
          "varies", "renames")
-# The last cell of the table of servers in LOCAL.md
+# The last cell of the table of servers in reference/LOCAL.md
 RUN = r"\| (?:not run|\[run\]\(#what-was-run\)) \|"
 # The cold command of a user, here a program that asks the stand-in to start again.
 RESTART = "import sys, urllib.request as u; u.urlopen(sys.argv[1] + '/stand-in/restart', b'').read()"
@@ -219,7 +220,7 @@ class OllamaHandler(test_local_runtime.Handler):
 
 
 def ollama(kind, port=0):
-    server = test_local_runtime.FakeOllama(kind, port)
+    server = test_second_test.FakeOllama(kind, port)
     server.RequestHandlerClass = OllamaHandler
     return server
 
@@ -335,7 +336,7 @@ class FirstCheckTest(Case):
             server = self.serve("lemonade")
             server.patch = change
             with self.subTest(words):
-                # A reply that is not complete is no ground for "no". See the closed list in LOCAL.md.
+                # A reply that is not complete is no ground for "no". See the closed list in the guide.
                 unclear = "completion" not in words
                 self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"),
                                  0 if unclear else 2)
@@ -509,7 +510,7 @@ class FirstCheckTest(Case):
         def think(reply):
             reply["choices"][0]["message"] = {"role": "assistant", "content": "",
                                               "reasoning_content": "hm"}
-            return reply
+            return dict(reply, id="chatcmpl-%d" % len(server.requests))
 
         server.patch = think
         self.assertEqual(self.tool(server, "--preflight", runtime="lemonade"), 0)
@@ -640,7 +641,7 @@ class FirstCheckTest(Case):
         self.assertEqual(self.report["preflight"]["problem"], "incomplete_reply")
 
     def test_a_ground_that_only_the_first_conversation_has(self):
-        """The limit that LOCAL.md names: "no" can be wrong, and the output says what to do."""
+        """The limit that the guide names: "no" can be wrong, and the output says what to do."""
         server = self.serve("lemonade")
         first = cachecheck.builtin_probes()[0]["messages"][0]["content"]
 
@@ -752,6 +753,7 @@ class ProblemTextTest(Case):
         """run_probe on six good replies, each changed by change(name, count, reply)."""
         class Fixed:
             cold_path = "command"
+            other_models = []
             seen = {}
 
             def send(self, messages, cold):
@@ -1020,7 +1022,7 @@ class RealRunTest(Case):
             self.assertEqual(self.tool(self.serve(shape), runtime=runtime), 0)
             self.assertNotIn(line, self.text)
             self.assertIsNone(self.report["observations"]["median_prompt_ms_warm"])
-        with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "LOCAL.md"), encoding="utf-8") as fh:
             self.assertIn("This line appears only with the runtime `ollama`",
                           " ".join(fh.read().split()))
 
@@ -1041,7 +1043,7 @@ class RealRunTest(Case):
         self.assertEqual(self.tool(server, *self.cold(server), n=5), 2)
         self.assertEqual((self.report["verdict"], self.report["summary"]["probes_valid"]),
                          ("no_verdict_too_few_valid_probes", 3))
-        with open(os.path.join(HERE, "CI.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "CI.md"), encoding="utf-8") as fh:
             self.assertIn("One probe that is not valid already brings a run of 5 to the 80% line",
                           " ".join(fh.read().split()))
 
@@ -1169,7 +1171,7 @@ class RuntimeTest(Case):
 
 class ChanceTest(Case):
     def test_all_orders_of_two_answers(self):
-        """The shares in LOCAL.md. The answers are given here, and the cache plays no part."""
+        """The shares in the guide. The answers are given here, and the cache plays no part."""
         class Coin(local_servers.OpenAICompatible):
             cold_path = "command"
 
@@ -1194,9 +1196,9 @@ class ChanceTest(Case):
                     bits = iter(format(number, "08b"))
                     exits[flag] += self.tool(server, "--no-preflight", flag, n=1) == 1
         self.assertEqual(exits, {"--confirm": 2, "--no-confirm": 32})
-        with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "LOCAL.md"), encoding="utf-8") as fh:
             guide = fh.read()
-        with open(os.path.join(HERE, "CI.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "CI.md"), encoding="utf-8") as fh:
             gate = fh.read()
         for n in (1, 5, 20, 50, 100):
             share = "%.1f%%" % (100 * (1 - (1 - exits["--confirm"] / 256.0) ** n))
@@ -1276,7 +1278,7 @@ class ColdCommandTest(Case):
     @unittest.skipUnless(os.name == "posix", "a script for a POSIX shell")
     def test_the_restart_script_of_the_guide(self):
         """It really ends and starts a process, here this file as a server."""
-        with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "LOCAL.md"), encoding="utf-8") as fh:
             script = re.search(r"```sh\n(# Stops the server.*?)```", fh.read(), re.S).group(1)
         with open(os.path.join(self.dir, "restart.sh"), "w", encoding="utf-8") as fh:
             fh.write(script)
@@ -1451,7 +1453,7 @@ class FilesTest(unittest.TestCase):
                     ast.parse(text, feature_version=(3, 8))
 
     def test_the_guide_names_every_option_and_preset(self):
-        with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "LOCAL.md"), encoding="utf-8") as fh:
             guide = fh.read()
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
@@ -1466,7 +1468,7 @@ class FilesTest(unittest.TestCase):
             self.assertIn("`%s`" % verdict, guide)
 
     def test_the_example_of_the_first_check(self):
-        with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "LOCAL.md"), encoding="utf-8") as fh:
             block = re.search(r"```\n(1\. Does.*?)```", fh.read(), re.S).group(1)
         server = ollama("no-signal")
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -1480,7 +1482,7 @@ class FilesTest(unittest.TestCase):
 
     def test_the_table_of_servers(self):
         """Each row has a page and says that the server was not run, or links to the real run."""
-        with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "LOCAL.md"), encoding="utf-8") as fh:
             guide = fh.read()
         rows = [line for line in guide.splitlines() if re.search(RUN + "$", line)]
         self.assertEqual(len(rows), 12)
@@ -1494,7 +1496,7 @@ class FilesTest(unittest.TestCase):
             self.assertEqual("[run](#what-was-run)" in row[0], name.startswith("Ollama"), name)
 
     def test_the_commands_of_the_table_are_accepted(self):
-        with open(os.path.join(HERE, "LOCAL.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "reference", "LOCAL.md"), encoding="utf-8") as fh:
             guide = fh.read()
         lines = re.findall(r"`llm-cachecheck-local ([^`]*)` " + RUN + "$", guide, re.M)
         self.assertEqual(len(lines), 12)

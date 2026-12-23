@@ -1,9 +1,9 @@
 # Files for a pipeline
 
-[CI.md](../../CI.md) explains them. None has run on GitHub or GitLab, and no provider was called.
+[CI.md](../../CI.md) is the short guide, and [reference/CI.md](../../reference/CI.md) explains each file. None has run on GitHub or GitLab, and no provider was called.
 `test_ci.py` runs the scripts against made-up servers. Of the workflows it runs only the inputs of the CacheCheck
 step, and of the GitLab job only the line with the command. The pytest example runs only if pytest is
-installed. The list is in [What the tests run](../../CI.md#what-the-tests-run).
+installed. The list is in [What the tests run](../../reference/CI.md#what-the-tests-run).
 
 | File | What it is |
 |---|---|

@@ -2,7 +2,7 @@
 
 Each script sends the same request to one provider, some with a cache hit and some with a miss.
 It keeps the JSON of every request and response, so that `llm-cachecheck-hosted
---from-responses` can check them. See [HOSTED.md](../../HOSTED.md).
+--from-responses` can check them. See [reference/HOSTED.md](../../reference/HOSTED.md).
 
 The scripts were run on 2026-12-22 against stand-in servers that were built from the providers'
 documentation. They have not been run against a real provider.
@@ -34,7 +34,7 @@ They make two misses and two hits. The default K of the command is the same. For
 `"12"` to `"123"`. The check takes K from the file names.
 If the check says that a difference has no second test, run the script again with the same text file
 and another folder. Then move the folder of the probe into the first one, under the name `confirm`. See
-"Check saved calls" in [HOSTED.md](../../HOSTED.md).
+"Check saved calls" in [reference/HOSTED.md](../../reference/HOSTED.md).
 They limit an answer to 256 tokens. For a model that thinks first, raise that number.
 
 An official SDK works as well. Save the fields you passed and the response as JSON under the same
@@ -45,6 +45,6 @@ service without an isolation field and for Bedrock with a model that is not Clau
 observations and exit 2. A saved request must hold its prompt.
 
 `chance.py` is not a save script. It measures how often the command reports a difference that is only
-chance, with one test and with the second test, against a stand-in inside its own process. See "Chance" in [HOSTED.md](../../HOSTED.md).
+chance, with one test and with the second test, against a stand-in inside its own process. See "Chance" in [reference/HOSTED.md](../../reference/HOSTED.md).
 
 To make the first real run of the command itself, see [FIRST_REAL_RUN.md](FIRST_REAL_RUN.md).

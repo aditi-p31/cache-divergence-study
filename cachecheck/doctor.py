@@ -30,7 +30,7 @@ _GUIDANCE = {
     "invalid_reply": "Use complete, untruncated raw chat replies with a single successful assistant choice.",
     "invalid_request": "Use the original greedy, nonstreaming serial chat request with an explicit token limit.",
     "invalid_engine_event": "Export one completed per-request event per attempt. Include measured counts and the original request digest.",
-    "invalid_capture": "Check the capture fields and one-based schedule in DOCTOR.md.",
+    "invalid_capture": "Check the capture fields and one-based schedule in reference/DOCTOR.md.",
     "missing_cache_count": "Capture raw counts before SDK defaults. For omitted zeros, use join with independent per-request engine records or rerun with verified reporting. Never substitute zero or server-wide totals.",
     "invalid_cache_count": "Check both API counters for nonnegative integers, prompt bounds and agreement. Keep conflicting evidence separate.",
     "missing_usage": "Record prompt and completion token counts in every raw reply.",
