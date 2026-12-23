@@ -515,6 +515,11 @@ class VerdictTest(Case):
                                  expected)
         self.assertEqual(hosted.judge(1, [differs], False, None, False)[:2], ("inconclusive", 2))
 
+    def test_the_short_name_openai(self):
+        for name in ("openai", "openai-chat"):
+            self.assertEqual(self.command("--provider", name, "--model", "m", "--dry-run"), 0)
+            self.assertIn("Plan for OpenAI Chat Completions", self.text)
+
     def test_empty_answer_stops_the_probe(self):
         with StandIn("openai-chat") as server:
             server.answer = " "

@@ -1585,7 +1585,9 @@ def parse(argv):
                "the providers' documentation as read on %s and tested against stand-in servers. "
                "Not yet run against a real provider. The guide: %s" % (
                    DOCS_READ, GUIDE.replace("reference/", "")))
-    ap.add_argument("--provider", required=True, choices=sorted(PROVIDERS))
+    ap.add_argument("--provider", required=True, choices=sorted(PROVIDERS),
+                    type=lambda name: "openai-chat" if name == "openai" else name,
+                    help="the API to ask. openai means openai-chat")
     ap.add_argument("--model", help="model name, the deployment name on Azure, or the model ID on "
                                     "Bedrock, where only Anthropic Claude models get a verdict")
     ap.add_argument("--profile-model", metavar="ID",
