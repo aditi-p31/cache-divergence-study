@@ -11,6 +11,8 @@
 - It stops at once if no server answers, and names the server flag to set if cached
   tokens are not reported.
 - Shorter guides. All details are in [`reference/`](reference/README.md).
+- The summary line on screen has new words. Scripts should read the exit code or the
+  JSON report, which work as before.
 - Replay receipts from 0.7.0 cannot be mixed with new ones. Finish a running replay with
   the version you started it with.
 
