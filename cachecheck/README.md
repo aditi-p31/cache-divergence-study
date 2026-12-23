@@ -49,6 +49,8 @@ probe 10/20: DIFFERENT (from character 578)
 | Your own prompts | add [`--probes my_conversations.jsonl`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations) |
 | Your app's real conversations | [record them](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) |
 
+**Do you use Claude Code, Codex, Cursor or another coding agent?** [Install the skill](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/AGENT_SKILL.md) and just ask: "Does the cache change my answers?"
+
 ## What you can find out
 
 - **Can I ship this upgrade?** [Compare two builds](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#compare-two-builds) and stop the release if a new difference appears.
