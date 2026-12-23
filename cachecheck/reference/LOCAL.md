@@ -103,10 +103,14 @@ the runs of 2026-12-22 that had it, on both servers with the same numbers: 148 t
 
 ## Install it
 
-This command is not in `llm-cachecheck` 0.7.0 on PyPI. Install it from a copy
-of this repository that has `cachecheck/local_runtime.py`.
+For Ollama it needs version 0.8.0 or newer:
 
-Get the repository, make a virtual environment and install into it:
+```sh
+python3 -m pip install -U llm-cachecheck
+```
+
+The second test of a difference and `--runtime openai-compatible` are newer than 0.8.0 and not on PyPI yet.
+For these, install from a copy of this repository:
 
 ```sh
 git clone https://github.com/aditi-p31/cache-divergence-study
@@ -116,14 +120,13 @@ python3 -m venv cachecheck-env
 python3 -m pip install ./cachecheck
 ```
 
-Or in one line, without a clone:
+Or in one line, without a clone. Put a commit in place of `REF`. We have not run this line:
 
 ```sh
 python3 -m pip install "https://github.com/aditi-p31/cache-divergence-study/archive/REF.zip#subdirectory=cachecheck"
 ```
 
-Put a commit, a branch or a tag in place of `REF`. It must hold the file `cachecheck/local_runtime.py`. The
-release of 0.7.0 does not. This one-line install was not run by us.
+Both installs print 0.8.0 for `--version`. `llm-cachecheck-local --help` lists `--runtime` only in the newer one.
 
 **On a network without internet access,** build the package once on a computer that has the repository, and
 carry the one file over. It needs no other package:
@@ -135,9 +138,6 @@ python3 -m pip install --no-index wheels/llm_cachecheck-*.whl       # on the oth
 
 An install with `--no-index` into a new virtual environment was done on 2026-12-22 on macOS, with
 Python 3.9.6 and 3.12.13. That file was built with `uv build`, not with `pip wheel`.
-
-If `--version` prints 0.7.0, you have a build from the repository. The PyPI
-release with that number does not have this command.
 
 ## Run it
 

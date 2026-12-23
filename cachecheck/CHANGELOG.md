@@ -2,11 +2,15 @@
 
 ## Not released yet
 
-- Check a model in Ollama with [`llm-cachecheck-local`](LOCAL.md). It tests a difference a second
-  time, and it can also check [other local servers](reference/LOCAL.md#other-local-servers).
 - Check a hosted model with [`llm-cachecheck-hosted`](HOSTED.md). It was tested only with stand-in
   servers so far.
-- [Ready-made CI steps](CI.md) for both commands. They have not run on GitHub or GitLab yet.
+- [Ready-made CI steps](CI.md) for hosted and local models. They have not run on GitHub or GitLab yet.
+- `llm-cachecheck-local` tests a difference a second time, and it can also check
+  [other local servers](reference/LOCAL.md#other-local-servers).
+
+## 0.8.0
+
+- Check a model in Ollama with [`llm-cachecheck-local`](LOCAL.md).
 - Test real conversations: [record your app](RECORD.md) or [convert a LiteLLM log](CONVERT.md).
 - `llm-cachecheck-demo` shows a changed answer in plain words. Scripts still get JSON,
   because it is used when the output is not a terminal. `--json` always gives it.
@@ -15,6 +19,10 @@
 - It stops at once if no server answers, and names the server flag to set if cached
   tokens are not reported.
 - Shorter guides. All details are in [`reference/`](reference/README.md).
+- The summary line on screen has new words. Scripts should read the exit code or the
+  JSON report, which work as before.
+- Replay receipts from 0.7.0 cannot be mixed with new ones. Finish a running replay with
+  the version you started it with.
 
 ## 0.7.0
 

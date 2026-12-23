@@ -67,10 +67,10 @@ def check(args):
     try:
         import llm_cachecheck as cc
         from llm_cachecheck import recorded_chat as reader
-        if cc.__version__ not in ("0.5.1", "0.6.0", "0.7.0"):
-            return 2, "install_llm_cachecheck_0_7_0"
+        if cc.__version__ not in ("0.5.1", "0.6.0", "0.7.0", "0.8.0"):
+            return 2, "install_llm_cachecheck_0_8_0"
     except (ImportError, AttributeError):
-        return 2, "install_llm_cachecheck_0_7_0"
+        return 2, "install_llm_cachecheck_0_8_0"
 
     rows = []
     for name, path in zip(("warm", "cold"), args):

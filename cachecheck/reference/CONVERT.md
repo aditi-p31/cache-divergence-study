@@ -21,16 +21,22 @@ and the server. See [RECORD.md](../RECORD.md).
 
 ## Install it
 
-This command is not in `llm-cachecheck` 0.7.0 on PyPI. Install it from a copy of
-this repository that has `cachecheck/log_convert.py`. In the repository root, run:
+It needs version 0.8.0 or newer:
 
 ```sh
-python3 -m pip install ./cachecheck
+python3 -m pip install -U llm-cachecheck
 ```
 
 ## Try it on the stored log
 
-Run this in the folder `cachecheck/`. The log has made-up content.
+The log is a file of this repository, with made-up content. Get a copy (about 2 MB):
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
+cd cache-divergence-study && git sparse-checkout set cachecheck && cd cachecheck
+```
+
+Then run in this folder:
 
 ```sh
 llm-cachecheck-convert examples/request_logs/litellm_calls.jsonl --session openai-tool --expected 3 --target 2 --out trace.jsonl

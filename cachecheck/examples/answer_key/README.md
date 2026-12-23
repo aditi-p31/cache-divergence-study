@@ -2,7 +2,7 @@
 
 A warehouse assistant looks up which bin holds each of ten parts. Both releases get **9/10 with a warm cache** and **10/10 on the cold control**. One previously correct lookup breaks and a different one recovers. The example finds both changes.
 
-This is an optional local workflow for [CacheCheck 0.7.0](https://pypi.org/project/llm-cachecheck/0.7.0/). The responses are invented. Running the example needs no GPU, credentials, network or live service. Use Python 3.8+ and a POSIX shell from this example directory.
+This is an optional local workflow for [CacheCheck 0.8.0](https://pypi.org/project/llm-cachecheck/0.8.0/). The responses are invented. Running the example needs no GPU, credentials, network or live service. Use Python 3.8+ and a POSIX shell from this example directory.
 
 **For a release with service records**, [check both builds and score the matching exports in one collector job](COLLECT.md#require-both-trace-checks-in-one-job). Require the trusted collector to exit 0 and emit one current JSON result with `exit_code` 0 and `both_traces_checked` equal to boolean `true`. Hold on anything else.
 
@@ -42,7 +42,7 @@ For your own inputs install the matching package in a clean, trusted environment
 umask 077
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install llm-cachecheck==0.7.0
+python -m pip install llm-cachecheck==0.8.0
 python -IB check.py example/settings.json example/plan.jsonl example/baseline.jsonl example/candidate.jsonl decision.xml
 ~~~
 
@@ -95,7 +95,7 @@ Use the same read-only plan throughout review. Keep line numbers and any corresp
 
 ### Replay existing grades
 
-This optional review uses the original binary grades accepted by `llm-cachecheck-chat compare`. From the folder containing `check.py`, use the active 0.7.0 environment and a **new** demo folder. These fixed digests apply only to the synthetic demo.
+This optional review uses the original binary grades accepted by `llm-cachecheck-chat compare`. From the folder containing `check.py`, use the active 0.8.0 environment and a **new** demo folder. These fixed digests apply only to the synthetic demo.
 
 ~~~sh
 (
