@@ -214,7 +214,7 @@ probe 13/20: DIFFERENT (from character 235)
 ...
 probe 15/20: DIFFERENT (from character 376)
 ...
-3 of 20 valid probes gave a different turn-2 answer on the cache path.
+3 of 20 answers changed with the cache on.
 ```
 
 All 20 probes were valid. On every probe the server reported that the cache
@@ -713,7 +713,8 @@ If `cachecheck` helps your work, please cite the paper:
   journal = {IEEE Access},
   year    = {2026},
   doi     = {10.1109/ACCESS.2026.3749922},
-  note    = {Early Access},
+  volume  = {14},
+  pages   = {171967--171984},
   url     = {https://doi.org/10.1109/ACCESS.2026.3749922}
 }
 ```

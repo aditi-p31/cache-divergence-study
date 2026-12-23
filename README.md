@@ -16,15 +16,15 @@ llm-cachecheck --base-url http://127.0.0.1:8080            # your llama.cpp serv
 
 It asks each question with and without the cache and tells you how many answers changed. On vLLM 0.33.0 it was 14 of 20.
 
-**[Get started](cachecheck/README.md)** · **[Try it in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck)** · works with vLLM, SGLang, llama.cpp, Ollama and LiteLLM
+**[Get started](cachecheck/README.md)** · **[Try it in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck)** · works with vLLM, SGLang and llama.cpp. New in this repository, not on PyPI yet: Ollama and LiteLLM logs
 
 ## What the study found
 
 - The cache changed the course of **37.4%** of agent conversations with 16-bit weights (F16) and **82.5%** with 4-bit weights (Q4_K_M).
 - With the cache off, repeated runs gave exactly the same tokens.
-- It still happens on newer releases: 58 of 80 conversations on llama.cpp v0.9.0 and 48 of 80 on vLLM 0.33.0. ([November 2026 check](CURRENCY_CHECK_2026-11.md))
+- It still happens on newer releases: 58 of 80 conversations on llama.cpp v0.9.0 (4-bit) and 48 of 80 on vLLM 0.33.0 (16-bit). ([November 2026 check](CURRENCY_CHECK_2026-11.md))
 
-Measured with Qwen2.5-7B on llama.cpp, as a mean over ten server histories. The November check used one.
+All with Qwen2.5-7B. The percentages are from llama.cpp, averaged over ten random orders of the conversations. The November check used one order.
 
 **[Read the paper](https://doi.org/10.1109/ACCESS.2026.3749922)** ([free preprint](https://arxiv.org/abs/2609.04748)) · **[Read the short version](posts/prompt-cache-changes-answers/README.md)** · **[Reproduce every number](REPRODUCING.md)**
 
@@ -40,29 +40,13 @@ If this helps your work, please cite the paper:
   journal = {IEEE Access},
   year    = {2026},
   doi     = {10.1109/ACCESS.2026.3749922},
-  note    = {Early Access},
+  volume  = {14},
+  pages   = {171967--171984},
   url     = {https://doi.org/10.1109/ACCESS.2026.3749922}
 }
 ```
 
-To cite the harness and data themselves, use the software DOI
-[10.5281/zenodo.23633820](https://doi.org/10.5281/zenodo.23633820), which covers all versions.
-The release cited in the paper (tag `resubmission-2026-10`, commit `bc0551d`) is
-[10.5281/zenodo.23633821](https://doi.org/10.5281/zenodo.23633821).
-
-```bibtex
-@software{patodiya2026cachedivergence,
-  title   = {cache-divergence-study: measurement harness and dataset for
-             prompt-cache divergence in LLM serving},
-  author  = {Patodiya, Aditi},
-  year    = {2026},
-  doi     = {10.5281/zenodo.23633820},
-  url     = {https://doi.org/10.5281/zenodo.23633820}
-}
-```
-
-GitHub's "Cite this repository" button (from `CITATION.cff`) emits the same
-citation in BibTeX and APA.
+To cite the code and data, use [10.5281/zenodo.23633820](https://doi.org/10.5281/zenodo.23633820) ([BibTeX](REPRODUCING.md#cite-the-code-and-data)).
 
 ## License
 

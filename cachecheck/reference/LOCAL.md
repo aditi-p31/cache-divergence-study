@@ -135,7 +135,7 @@ probe 18/20: same
 probe 19/20: same
 probe 20/20: same
 
-1 of 19 valid probes gave a different turn-2 answer on the warm path.
+1 of 19 answers differed with the cache in use.
   median prompt time: warm 23.6 ms, cold 168.7 ms (timing does not prove reuse)
 1 of 20 probes were not valid:
   cache hit too short: 1

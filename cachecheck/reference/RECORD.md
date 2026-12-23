@@ -70,10 +70,10 @@ Then press Ctrl-C in the second terminal. The recorder prints one line of JSON a
 the import command:
 
 ```
-Next: llm-cachecheck-replay import recording/trace-1.jsonl --expected 3 --target 2
+Next: llm-cachecheck-replay import recording/trace-1.jsonl --expected 3 --target 2 --out recording/trace-1-plan.json
 ```
 
-Run it. It reports `valid_trace`. Add `--out recording-plan.json` to save the plan. In
+Run it. It reports `plan_written` and saves the plan next to the trace. In
 REPLAY.md it is called `plan.json`. An existing file is not overwritten. The reason is
 then `file_or_transport_error`.
 

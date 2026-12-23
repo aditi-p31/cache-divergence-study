@@ -235,7 +235,9 @@ def _command(args):
         words = ["llm-cachecheck-replay"]
     else:       # started by its path, from an environment that is not active
         words = [sys.executable, "-m", "llm_cachecheck.replay"]
-    words += ["import", os.path.abspath(args.out), "--expected", str(args.expected), "--target", str(args.target)]
+    path = os.path.abspath(args.out)
+    words += ["import", path, "--expected", str(args.expected), "--target", str(args.target),
+              "--out", os.path.splitext(path)[0] + "-plan.json"]
     if args.history:
         words += ["--history", args.history]
     return " ".join(map(shlex.quote, words))

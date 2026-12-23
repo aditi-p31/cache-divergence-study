@@ -61,6 +61,7 @@ import math
 import os
 import re
 import sys
+import textwrap
 import time
 import urllib.error
 import urllib.parse
@@ -721,6 +722,29 @@ def status_line(r):
     return "DIFFERENT (from character %d)" % r["first_difference_char"]
 
 
+def passage(text, at, before=60, after=110):
+    """The words around the first difference, on one line."""
+    start, end = max(0, at - before), min(len(text), at + after)
+    while start and not text[start - 1].isspace() and at - start < 2 * before:
+        start -= 1
+    while end < len(text) and not text[end].isspace() and end - at < 2 * after:
+        end += 1
+    return ("... " if start else "") + " ".join(text[start:end].split()) + (" ..." if end < len(text) else "")
+
+
+def show_change(request, row):
+    """Print one changed answer next to the one without the cache."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    at = row["first_difference_char"]
+    for name, text in (("Request", request),
+                       ("Cache off", passage(row["recompute_path"][0]["content"], at)),
+                       ("Cache on", passage(row["cache_path"][0]["content"], at))):
+        # An answer can hold control characters, or letters this terminal cannot print.
+        text = "".join(c if c.isprintable() else "?" for c in text)
+        text = text.encode(encoding, "replace").decode(encoding)
+        print(textwrap.fill(text, 88, initial_indent="  %-11s" % name, subsequent_indent=" " * 13))
+
+
 def engine_build(value):
     """Only short releases, llama.cpp builds and commit IDs, never free text."""
     if isinstance(value, str) and re.fullmatch(
@@ -1064,12 +1088,15 @@ def run_cli(argv, parser):
 
     nonce = binascii.hexlify(os.urandom(4)).decode()
     probes = all_probes[:args.n]
-    results, failures = [], 0
+    results, failures, no_server = [], 0, False
     for i, probe in enumerate(probes, 1):
         try:
             r = run_probe(probe, i, args, nonce)
         except RequestError as exc:
             failures += 1
+            no_server = i == 1 and isinstance(getattr(exc.__context__, "reason", None), ConnectionRefusedError)
+            if no_server:
+                break
             print("probe %2d/%d: request failed: %s" % (i, len(probes), exc))
             continue
         results.append(r)
@@ -1102,9 +1129,17 @@ def run_cli(argv, parser):
     with open(args.out, "w") as fh:
         json.dump(report, fh, indent=1)
 
+    if no_server:
+        print("No server answers at this address. Start it, or check %s." % (
+            "--base-url and --nocache-url" if args.nocache_url else "--base-url"))
+        return 2
     print()
-    print("%d of %d valid probes gave a different turn-2 answer on the cache "
-          "path." % (len(diverged), len(valid)))
+    example = next((r for r in diverged if r["first_difference_char"] is not None), None)
+    if example and not args.probes:
+        print("Same conversation, same settings, two answers (probe %d):\n" % example["probe"])
+        show_change(probes[example["probe"] - 1]["followup"], example)
+        print()
+    print("%d of %d answers changed with the cache on." % (len(diverged), len(valid)))
     if len(valid) < len(probes):
         print("%d of %d probes were not valid:" % (len(probes) - len(valid),
                                                     len(probes)))
@@ -1123,8 +1158,9 @@ def run_cli(argv, parser):
                 print("The recompute path reused cached tokens although "
                       "each request had a fresh cache_salt, so this server "
                       "seems to ignore cache_salt. Use --mode two-servers.")
-            print("Make sure the server has prefix caching on, reports "
-                  "cached tokens, and gets no other traffic.")
+            print("Make sure the server has prefix caching on and gets no other traffic. "
+                  "It must report cached tokens: start vLLM with --enable-prompt-tokens-details, "
+                  "SGLang with --enable-cache-report.")
         else:
             print("Make sure both servers serve the same model with the same "
                   "settings, report cached tokens, and get no other traffic.")

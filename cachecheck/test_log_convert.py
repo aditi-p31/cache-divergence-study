@@ -97,8 +97,9 @@ class LogConvert(unittest.TestCase):
                 out = StringIO()
                 with redirect_stdout(out):
                     self.assertEqual(replay.main(words[3:]), 0)
-                self.assertEqual(json.loads(out.getvalue())["status"], "valid_trace")
+                self.assertEqual(json.loads(out.getvalue())["status"], "plan_written")
                 self.out.unlink()
+                Path(words[words.index("--out") + 1]).unlink()
 
     def test_the_import_check_uses_the_parser_of_replay(self):
         """An option that replay.py adds later gets its default from that parser."""
@@ -124,7 +125,7 @@ class LogConvert(unittest.TestCase):
         self.assertEqual(words[:2], ["Next:", "python3"])
         done = subprocess.run([sys.executable, "-B"] + words[2:], cwd=str(self.root), stdout=subprocess.PIPE)
         self.assertEqual((done.returncode, json.loads(done.stdout.decode("utf-8"))["status"]),
-                         (0, "valid_trace"))
+                         (0, "plan_written"))
 
     def test_printed_command_works_for_a_name_that_starts_with_a_dash(self):
         done = subprocess.run(
@@ -135,7 +136,7 @@ class LogConvert(unittest.TestCase):
         words = shlex.split(done.stdout.decode("utf-8").splitlines()[1])
         done = subprocess.run([sys.executable, "-B"] + words[2:], cwd=str(self.root), stdout=subprocess.PIPE)
         self.assertEqual((done.returncode, json.loads(done.stdout.decode("utf-8"))["status"]),
-                         (0, "valid_trace"))
+                         (0, "plan_written"))
 
     def test_installed_command_that_is_not_on_the_path(self):
         for found, words in (("/x/llm-cachecheck-replay", ["llm-cachecheck-replay"]),

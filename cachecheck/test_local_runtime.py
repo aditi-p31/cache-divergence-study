@@ -173,7 +173,7 @@ class LocalRuntimeTest(unittest.TestCase):
         self.assertIn("NO VERDICT", text)
         self.assertIn("not a pass", text)
         self.assertIn("Ollama reports this from version 0.33.3", text)
-        self.assertNotIn("valid probes gave", text)
+        self.assertNotIn("answers differed with the cache", text)
         # One line in place of three reasons. The report keeps all of them.
         end = text[text.index("NO VERDICT"):]
         self.assertEqual(end.count("lacks the count of reused prompt tokens"), 1)

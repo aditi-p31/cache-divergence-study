@@ -433,7 +433,7 @@ def print_summary(report, runtime):
         print("  of these, warm and cold answers differed: %d"
               % seen["probes_repeatable_and_different"])
     else:
-        print("%d of %d valid probes gave a different turn-2 answer on the warm path."
+        print("%d of %d answers differed with the cache in use."
               % (summary["probes_diverged"], summary["probes_valid"]))
         if report["verdict"] == "no_verdict_setup_changed":
             print("NO VERDICT. The server version, loaded size, GPU share or context length "

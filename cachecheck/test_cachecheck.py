@@ -3,10 +3,12 @@
 Run: python -m unittest test_cachecheck   (from this folder)
 """
 
+import argparse
 import hashlib
 import io
 import json
 import os
+import socket
 import stat
 import tempfile
 import threading
@@ -172,7 +174,8 @@ class CacheCheckTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(report["summary"]["probes_valid"], 3)
         self.assertEqual(report["summary"]["probes_diverged"], 0)
-        self.assertIn("0 of 3 valid probes", out)
+        self.assertIn("0 of 3 answers changed with the cache on.", out)
+        self.assertNotIn("Cache off", out)
         self.assertEqual(report["server_props"]["build_info"], "b-fake")
 
     def test_divergence_detected(self):
@@ -184,7 +187,43 @@ class CacheCheckTests(unittest.TestCase):
         self.assertEqual(p["first_difference_char"],
                          len(p["recompute_path"][0]["content"]))
         self.assertIn("DIFFERENT (from character", out)
-        self.assertIn("3 of 3 valid probes gave a different", out)
+        self.assertIn("3 of 3 answers changed with the cache on.", out)
+        self.assertIn("two answers (probe 1)", out)
+        self.assertEqual((out.count("  Cache off  "), out.count("  Cache on   ")), (1, 1))
+
+    def test_answers_to_your_own_conversations_are_never_shown(self):
+        path = os.path.join(self.tmp.name, "own.jsonl")
+        with open(path, "w") as fh:
+            fh.write('{"turn1": "PRIVATE one", "turn2": "PRIVATE two"}\n')
+        code, _, out = self.run_tool(self.server(diverge=True), "--probes", path, n="1")
+        self.assertEqual(code, 1)
+        self.assertIn("1 of 1 answers changed with the cache on.", out)
+        for word in ("PRIVATE", "Cache off", "two answers"):
+            self.assertNotIn(word, out)
+
+    def test_a_shown_answer_fits_any_terminal(self):
+        def row(text):
+            return {"first_difference_char": 5, "recompute_path": [{"content": text}],
+                    "cache_path": [{"content": text[::-1]}]}
+
+        for encoding in ("ascii", "cp1252", "utf-8"):
+            raw = io.BytesIO()
+            with redirect_stdout(io.TextIOWrapper(raw, encoding=encoding, newline="")) as screen:
+                cachecheck.show_change("why", row("a\x1b[2J\u4f60\u597d" + "x" * 5000 + "\ud800 end"))
+                screen.flush()
+            text = raw.getvalue().decode(encoding)
+            self.assertNotIn("\x1b", text)
+            self.assertLess(len(text), 1500)
+            self.assertLess(max(map(len, text.splitlines())), 90)
+
+    def test_no_server_at_the_address_stops_at_once(self):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            url = "http://127.0.0.1:%d" % free.getsockname()[1]
+        code, report, out = self.run_tool(argparse.Namespace(url=url), n="20")
+        self.assertEqual(code, 2)
+        self.assertEqual((report["summary"]["probes_failed"], report["summary"]["probes_valid"]), (1, 0))
+        self.assertEqual(out.splitlines(), ["No server answers at this address. Start it, or check --base-url."])
 
     def test_result_block_is_printed_and_safe_to_share(self):
         server = self.server(diverge=True)

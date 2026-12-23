@@ -24,6 +24,9 @@ preferred-citation:
       orcid: "https://orcid.org/0009-0002-3162-4863"
   journal: "IEEE Access"
   year: 2026
+  volume: 14
+  start: 171967
+  end: 171984
   doi: 10.1109/ACCESS.2026.3749922
   url: "https://doi.org/10.1109/ACCESS.2026.3749922"
   identifiers:
@@ -36,4 +39,4 @@ preferred-citation:
     - type: doi
       value: "10.48550/arXiv.2609.04748"
       description: "arXiv DOI"
-  notes: "Early Access. Preprint: arXiv:2609.04748 [cs.SE]."
+  notes: "Preprint: arXiv:2609.04748 [cs.SE]."

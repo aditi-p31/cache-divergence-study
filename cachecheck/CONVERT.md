@@ -1,6 +1,6 @@
 # Test conversations from your LiteLLM app
 
-Log the calls your app makes through LiteLLM, then replay them with and without the prompt cache.
+Log the calls your app makes through LiteLLM. Then replay them on a model server on your own computer, once warm and once freshly started, and see if the answers change.
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
@@ -41,7 +41,7 @@ llm-cachecheck-convert calls.jsonl --session support-1 --expected 2 --target 2 -
 
 ## 3. Replay it
 
-The command prints the next step. The [replay guide](REPLAY.md) takes it from there.
+The command prints your next command. Run it. It saves a plan, which you can now [replay on your server](REPLAY.md#2-run-it-four-times).
 
 ## Good to know
 

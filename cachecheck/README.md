@@ -4,13 +4,13 @@
 
 Prompt caching makes LLM servers faster, and it is on by default in vLLM, SGLang and llama.cpp. You would expect the answers to stay the same. We asked the same questions with the cache on and off:
 
-| Server | Answers that changed |
-|---|---|
-| vLLM 0.33.0 | **14 of 20** |
-| SGLang 0.5.23 | **12 of 20** |
-| llama.cpp v0.9.0 | **11 of 20** |
+| Server | Model | Answers that changed |
+|---|---|---|
+| vLLM 0.33.0 | Qwen2.5-3B, 16-bit | **14 of 20** |
+| SGLang 0.5.23 | Qwen2.5-3B, 16-bit | **12 of 20** |
+| llama.cpp v0.9.0 | Qwen2.5-7B, 4-bit | **11 of 20** |
 
-Same model, same prompt, temperature 0. With the cache off, vLLM and SGLang repeated all 20 answers. ([Test setup](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it))
+In each row only the cache changed: same model, same prompt, temperature 0. With the cache off, vLLM and SGLang repeated all 20 answers. ([Test setup](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it))
 
 ## Try it in ten seconds
 
@@ -21,7 +21,7 @@ pip install llm-cachecheck
 llm-cachecheck-demo
 ```
 
-It replays 20 saved conversations with a real model. Caching changed 3 of the answers.
+It replays 20 saved conversations from a real model. Caching changed 3 of the answers.
 
 You can also [explore it in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck).
 
@@ -35,13 +35,14 @@ llm-cachecheck --base-url http://127.0.0.1:8080
 probe  9/20: same
 probe 10/20: DIFFERENT (from character 578)
 ...
-3 of 20 valid probes gave a different turn-2 answer on the cache path.
+3 of 20 answers changed with the cache on.
 ```
 
 | You run | Use |
 |---|---|
 | llama.cpp | the command above. Start the server with `-np 1 --cache-ram 0` |
-| vLLM or SGLang | add `--mode one-server --model MODEL` ([server flags](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it)) |
+| vLLM | add `--mode one-server --model MODEL`. Start the server with `--enable-prompt-tokens-details` |
+| SGLang | add `--mode one-server --model MODEL`. Start the server with `--enable-cache-report` |
 | Ollama | [`llm-cachecheck-local --model TAG`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) (new) |
 | Your own prompts | add [`--probes my_conversations.jsonl`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations) |
 | Your app's real conversations | [record them](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) (new) |
@@ -63,7 +64,7 @@ pip install ./cachecheck
 - **Would my agent answer differently after a restart?** [Replay a saved session](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPLAY.md).
 
 <a id="aggregate-reports-for-ci"></a>
-**In CI:** exit code 0 means no answer changed, 1 means at least one did, and 2 means the run could not tell. `--share-only` keeps prompts and answers out of the report. [CI guide](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#aggregate-reports-for-ci)
+**In CI:** exit code 0 means no difference was found, 1 means at least one answer changed, and 2 means the run could not tell. `--share-only` keeps prompts and answers out of the report. [CI guide](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#aggregate-reports-for-ci)
 
 ## Found a difference?
 
@@ -93,7 +94,8 @@ CacheCheck comes from a peer-reviewed study in IEEE Access:
   journal = {IEEE Access},
   year    = {2026},
   doi     = {10.1109/ACCESS.2026.3749922},
-  note    = {Early Access},
+  volume  = {14},
+  pages   = {171967--171984},
   url     = {https://doi.org/10.1109/ACCESS.2026.3749922}
 }
 ```

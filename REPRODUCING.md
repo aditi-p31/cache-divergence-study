@@ -350,3 +350,24 @@ The first two commands rewrite `analysis/revision_findings.json` and
 (apart from the input paths recorded in them). `make_phaseb_values.py` writes
 every number the manuscript quotes from the new runs as LaTeX macros, so no
 value in the text is typed by hand.
+
+## Cite the code and data
+
+To cite the harness and data themselves, use the software DOI
+[10.5281/zenodo.23633820](https://doi.org/10.5281/zenodo.23633820), which covers all versions.
+The release cited in the paper (tag `resubmission-2026-10`, commit `bc0551d`) is
+[10.5281/zenodo.23633821](https://doi.org/10.5281/zenodo.23633821).
+
+```bibtex
+@software{patodiya2026cachedivergence,
+  title   = {cache-divergence-study: measurement harness and dataset for
+             prompt-cache divergence in LLM serving},
+  author  = {Patodiya, Aditi},
+  year    = {2026},
+  doi     = {10.5281/zenodo.23633820},
+  url     = {https://doi.org/10.5281/zenodo.23633820}
+}
+```
+
+GitHub's "Cite this repository" button (from `CITATION.cff`) emits the same
+citation in BibTeX and APA.

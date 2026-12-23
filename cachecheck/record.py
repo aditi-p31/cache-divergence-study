@@ -833,7 +833,8 @@ def _command(args, report):
     else:       # started by its path, from an environment that is not active
         words = [sys.executable, "-m", "llm_cachecheck.replay"]
     path = os.path.abspath(os.path.join(args.out, report["file"]))
-    words += ["import", path, "--expected", str(report["calls"]), "--target", "2"]
+    words += ["import", path, "--expected", str(report["calls"]), "--target", "2",
+              "--out", os.path.splitext(path)[0] + "-plan.json"]
     if args.history:
         words += ["--history", args.history]
     return " ".join(map(shlex.quote, words))

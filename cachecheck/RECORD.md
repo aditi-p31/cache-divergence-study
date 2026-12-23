@@ -1,12 +1,12 @@
 # Test your app's real conversations
 
-Put the recorder between your app and its model server. It saves the conversation, so you can replay it with and without the prompt cache.
+Put the recorder between your app and its model server. It saves the conversation, so you can replay it on a warm server and on a freshly started one, and see if the answers change.
 
 ```
 your app  ->  llm-cachecheck-record  ->  your model server
 ```
 
-It works with any language and any OpenAI-compatible server. Your app needs a new base URL and nothing else to install.
+It records chat completion calls from an app in any language. Your app needs a new base URL and nothing else to install. For the replay you need a model server on your own computer that you can restart.
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
@@ -41,10 +41,10 @@ Use `temperature=0`, set a token limit and turn streaming off. Two turns are eno
 The recorder prints your next command:
 
 ```
-Next: llm-cachecheck-replay import recording/trace-1.jsonl --expected 3 --target 2
+Next: llm-cachecheck-replay import recording/trace-1.jsonl --expected 2 --target 2 --out recording/trace-1-plan.json
 ```
 
-Run it, then follow the [replay guide](REPLAY.md) to compare the answers.
+Run it. It saves a plan, which you can now [replay on your server](REPLAY.md#2-run-it-four-times).
 
 ## Good to know
 

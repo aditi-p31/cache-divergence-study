@@ -905,7 +905,8 @@ class Safety(Case):
         words = shlex.split(record._command(args, session))
         os.chdir(before)
         done = subprocess.run([sys.executable, "-B"] + words[1:], cwd=str(HERE), stdout=subprocess.PIPE)
-        self.assertEqual((done.returncode, json.loads(done.stdout.decode())["status"]), (0, "valid_trace"))
+        self.assertEqual((done.returncode, json.loads(done.stdout.decode())["status"]), (0, "plan_written"))
+        self.assertTrue((self.root / "-rec" / "trace-1-plan.json").is_file())
 
     def test_own_address_as_server_is_refused(self):
         def start(host, port, **kwargs):
@@ -1115,8 +1116,13 @@ class Command(Case):
             self.assertEqual(words[:4], ["Next:", "python3", str(HERE / "replay.py"), "import"])
             # It has to work in any folder.
             done = subprocess.run([sys.executable, "-B"] + words[2:], cwd=str(self.root), stdout=subprocess.PIPE)
-            self.assertEqual((done.returncode, json.loads(done.stdout.decode())["status"]), (0, "valid_trace"))
-            self.assertEqual(words[5:], ["--expected", "3", "--target", "2"])
+            self.assertEqual((done.returncode, json.loads(done.stdout.decode())["status"]), (0, "plan_written"))
+            plan = os.path.realpath(str(self.out / "trace-1-plan.json"))
+            self.assertEqual(words[5:10], ["--expected", "3", "--target", "2", "--out"])
+            self.assertEqual(os.path.realpath(words[10]), plan)
+            # The saved plan is what the next step of the guide reads.
+            done = subprocess.run([sys.executable, "-B", str(HERE / "replay.py"), "validate", plan], stdout=subprocess.PIPE)
+            self.assertEqual(done.returncode, 0)
 
     def test_ctrl_c_at_any_moment_of_the_wait(self):
         """Python runs the handler in the main thread, also while this thread holds a lock."""
