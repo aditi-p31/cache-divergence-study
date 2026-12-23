@@ -41,12 +41,13 @@ probe 10/20: DIFFERENT (from character 578)
 | You run | Use |
 |---|---|
 | llama.cpp | the command above. Start the server with `-np 1 --cache-ram 0` |
-| vLLM | add `--mode one-server --model MODEL`. Start the server with `--enable-prompt-tokens-details` |
+| vLLM | add `--mode one-server --model MODEL`. [Two commands, step by step](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/VLLM.md) |
 | SGLang | add `--mode one-server --model MODEL`. Start the server with `--enable-cache-report` |
 | Ollama | [`llm-cachecheck-local --model TAG`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) |
 | A base model, or a server with no chat address | add [`--completions`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#plain-completions) (version 0.10.0 or later) |
 | Another local server, such as MLX LM | [`llm-cachecheck-local --runtime openai-compatible`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md#other-local-servers). Tried so far only with `llama-server` |
 | A hosted API, such as Anthropic or OpenAI | [`llm-cachecheck-hosted`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md). Tried for real with OpenAI only |
+| Your app's temperature, if it is not 0 | add [`--temperature 0.7`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#sampled-answers) (version 0.11.0 or later) |
 | Your own prompts | add [`--probes my_conversations.jsonl`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations) |
 | Your app's real conversations | [record them](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) |
 

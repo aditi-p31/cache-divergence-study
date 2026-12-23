@@ -1115,6 +1115,7 @@ def parse(argv):
     # Fields that cachecheck.run_probe reads.
     args.mode, args.skip_hit_check = "llamacpp", False
     args.completions = args.no_salt = args.logprobs = False
+    args.temperature = 0
     args.serving_identity_changed = False
     return args, probes[:args.n]
 

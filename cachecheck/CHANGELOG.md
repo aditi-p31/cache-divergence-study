@@ -1,5 +1,11 @@
 # CacheCheck changes
 
+## Next release (0.11.0)
+
+- `--temperature` checks sampled answers, for apps that do not run at temperature 0.
+  [How it works](reference/README.md#sampled-answers).
+- A [one-page guide for vLLM](VLLM.md).
+
 ## 0.10.0
 
 - `--completions` checks base models and servers that have no chat address.

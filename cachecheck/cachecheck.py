@@ -491,8 +491,8 @@ def score_shift(a, b):
 
 
 def post_chat(url, messages, args, cache_prompt=None, cache_salt=None):
-    """One greedy completion, returned as a small dict."""
-    body = {"temperature": 0, "max_tokens": args.max_tokens, "seed": args.seed}
+    """One completion, greedy unless --temperature is set, as a small dict."""
+    body = {"temperature": args.temperature, "max_tokens": args.max_tokens, "seed": args.seed}
     if args.completions:
         body["prompt"] = plain_prompt(messages, not args.probes)
     else:
@@ -791,7 +791,8 @@ def score_words(s):
 def request_settings(args):
     """Name the request form in a report when it is not the usual chat."""
     return dict({"endpoint": "completions"} if args.completions else {},
-                **({"cache_salt": "not sent"} if args.no_salt else {}))
+                **({"cache_salt": "not sent"} if args.no_salt else {}),
+                **({"temperature": args.temperature} if args.temperature else {}))
 
 
 def result_block(args, props, summary, when):
@@ -810,8 +811,10 @@ def result_block(args, props, summary, when):
         "probes: %d planned, %d valid, %d differed" % (
             summary["probes_planned"], summary["probes_valid"],
             summary["probes_diverged"]),
-        "max tokens: %d, seed: %d, hit check: %s" % (
-            args.max_tokens, args.seed, summary["hit_check"]),
+        "max tokens: %d, seed: %d, %shit check: %s" % (
+            args.max_tokens, args.seed,
+            "temperature: %g, " % args.temperature if args.temperature else "",
+            summary["hit_check"]),
         "-------------------------------",
     ]
     return "\n".join(lines)
@@ -1071,7 +1074,7 @@ def main(argv=None):
 
 def run_cli(argv, parser):
     ap = parser(
-        description="Measure how often prompt caching changes greedy answers.",
+        description="Measure how often prompt caching changes the answers of a model.",
         epilog=("Installed commands: llm-cachecheck doctor for readiness, serial for ordered trials, "
                 "study for impacts across sites and replay for saved agent requests. "
                 "Try llm-cachecheck serial demo offline.") if __package__ else None)
@@ -1097,6 +1100,9 @@ def run_cli(argv, parser):
                     help="number of probes to run (default: all)")
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--temperature", type=float, default=0,
+                    help="sampling temperature, 0 to 2 (default 0). Above 0 the "
+                         "server must repeat an answer when the seed is the same")
     ap.add_argument("--timeout", type=float, default=300)
     ap.add_argument("--hit-tolerance", type=int, default=None,
                     help="tokens the cache hit may fall short by (default "
@@ -1141,6 +1147,9 @@ def run_cli(argv, parser):
         ap.error("--model needs a nonempty value")
     if args.max_tokens <= 0 or not math.isfinite(args.timeout) or args.timeout <= 0:
         ap.error("invalid generation settings")
+    if not 0 <= args.temperature <= 2:
+        ap.error("--temperature must be between 0 and 2")
+    args.temperature = args.temperature or 0
     if args.private_manifest is not None:
         if (not args.share_only or args.private_manifest in ("", "-") or
                 not any(a.split("=")[0] == "--private-manifest" for a in argv)):
@@ -1173,8 +1182,8 @@ def run_cli(argv, parser):
         ap.error("--logprobs cannot be used with --share-only")
     if args.no_salt and args.mode != "two-servers":
         ap.error("--no-salt needs --mode two-servers")
-    if args.private_manifest is not None and (args.completions or args.no_salt):
-        ap.error("--private-manifest does not record --completions or --no-salt yet")
+    if args.private_manifest is not None and (args.completions or args.no_salt or args.temperature):
+        ap.error("--private-manifest does not record --completions, --no-salt or --temperature yet")
     if args.mode == "one-server" and args.skip_hit_check:
         ap.error("--skip-hit-check cannot be used with --mode one-server: "
                  "without cached-token counts the tool cannot tell whether "
@@ -1278,6 +1287,10 @@ def run_cli(argv, parser):
         if "turn-1 answer too short to confirm the cache hit" in reasons:
             print("Ask for longer turn-1 answers (and keep --max-tokens high "
                   "enough) so the cache hit can be confirmed.")
+        if args.temperature and any(k.endswith("path did not repeat") or k == "turn 1 did not repeat"
+                                    for k in reasons):
+            print("The same request with the same seed gave two answers, so this server "
+                  "may not use the seed. Check it with --temperature 0.")
         if args.mode == "llamacpp":
             print("For a clean check, run llama-server with -np 1 and "
                   "--cache-ram 0, and send it no other traffic.")

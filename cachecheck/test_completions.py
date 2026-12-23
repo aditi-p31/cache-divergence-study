@@ -26,10 +26,12 @@ class PlainServer:
     diverge: a cached reply differs from a recomputed one
     counts:  report cached tokens
     scores:  report log probabilities, in the form "content" or "tokens"
+    forgets_seed: a sampled reply differs each time
     """
 
-    def __init__(self, fields=FIELDS, caching=True, diverge=False, counts=True, scores=None):
-        self.scores = scores
+    def __init__(self, fields=FIELDS, caching=True, diverge=False, counts=True, scores=None,
+                 forgets_seed=False):
+        self.scores, self.forgets_seed = scores, forgets_seed
         self.fields, self.caching, self.diverge, self.counts = fields, caching, diverge, counts
         self.known, self.calls = [], []
         outer = self
@@ -71,6 +73,8 @@ class PlainServer:
                 if owner == salt:
                     cached = max(cached, len(os.path.commonprefix([text, prompt[:-1]])) // block * block)
         reply = " answer number %d." % (len(prompt) % 7)
+        if self.forgets_seed and body["temperature"]:
+            reply += " Draw %d." % len(self.calls)
         if self.diverge and cached:
             reply += " Changed."
         self.known.append((salt, prompt + reply[:-1]))
@@ -215,6 +219,26 @@ class CompletionsTests(unittest.TestCase):
         self.assertEqual((code, report["endpoint"], report["cache_salt"]),
                          (1, "completions", "not sent"))
 
+    def test_sampled_answers(self):
+        for diverge, expected in ((False, 0), (True, 1)):
+            s = self.server(fields=FIELDS | {"cache_prompt"}, diverge=diverge)
+            code, report, out = self.run_tool("--base-url", s.url, "--n", "2", "--temperature", "0.7")
+            self.assertEqual((code, report["temperature"]), (expected, 0.7), out)
+            self.assertEqual({(b["temperature"], b["seed"]) for b in s.calls}, {(0.7, 42)})
+            self.assertIn("seed: 42, temperature: 0.7, hit check: on", out)
+            self.assertNotIn("may not use the seed", out)
+
+    def test_a_server_that_ignores_the_seed_gives_no_verdict(self):
+        s = self.server(fields=FIELDS | {"cache_prompt"}, forgets_seed=True)
+        code, report, out = self.run_tool("--base-url", s.url, "--n", "2", "--temperature", "1")
+        self.assertEqual((code, report["summary"]["probes_valid"]), (2, 0))
+        self.assertIn("may not use the seed", out)
+        code, report, out = self.run_tool("--base-url", s.url, "--n", "2", "--temperature", "0")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("temperature", report)
+        self.assertNotIn("temperature", out)
+        self.assertIs(type(s.calls[-1]["temperature"]), int)
+
     def test_a_chat_reply_is_not_a_plain_completion(self):
         for bad in ({"choices": []}, {"choices": [{"text": 3}]}, [],
                     {"choices": [{"text": "a", "message": {"content": "a"}}]},
@@ -226,7 +250,9 @@ class CompletionsTests(unittest.TestCase):
         base = ["--base-url", "http://127.0.0.1:9"]
         private = ["--share-only", "--private-manifest", "x", "--model-sha256", "0" * 64]
         for extra in (["--no-salt"], ["--no-salt", "--mode", "one-server"],
-                      ["--completions"] + private, ["--logprobs", "--share-only"]):
+                      ["--completions"] + private, ["--logprobs", "--share-only"],
+                      ["--temperature", "0.5"] + private, ["--temperature", "2.1"],
+                      ["--temperature", "nan"], ["--temperature", "-1"]):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
                 cachecheck.main(base + extra)
             self.assertEqual(stop.exception.code, 2)

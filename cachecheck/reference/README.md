@@ -203,6 +203,36 @@ llm-cachecheck --mode two-servers --completions --no-salt \
 `--completions` was tried with a real llama.cpp server. The salt-free mode was
 tested only against a stand-in server.
 
+## Sampled answers
+
+Most apps do not run at temperature 0. Add `--temperature` (version 0.11.0 or
+later) to check the setting you really use:
+
+```bash
+llm-cachecheck --base-url http://127.0.0.1:8080 --temperature 0.7
+```
+
+Every request carries the same seed (`--seed`, default 42), so the same request
+should give the same answer again. The tool tests that: each answer is made
+twice, and one that does not repeat does not count. What is left is the effect
+of the cache.
+
+A model can pass at temperature 0 and still change here. We ran the 20 built-in
+conversations with `--max-tokens 96` on llama.cpp b10434 on a laptop GPU:
+
+| Model, 4-bit | Temperature 0 | 0.7 | 1 |
+|---|---|---|---|
+| Qwen2.5 1.5B | 0 of 20 changed | **6 of 20** | 4 of 19 |
+| Qwen2.5-Coder 0.5B | 0 of 20 changed | 1 of 20 | 5 of 20 |
+
+These are single runs with short answers. In the run with 19, one conversation
+was too short to count.
+
+If no answer repeats, the run ends with exit code 2 and says that the server
+may not use the seed. Other sampling settings, such as `top_p`, stay as the
+server sets them. For vLLM, `--generation-config vllm` keeps the model's own
+defaults out.
+
 ## Same text, different scores
 
 An answer can stay the same while the numbers behind it move. Add `--logprobs`
