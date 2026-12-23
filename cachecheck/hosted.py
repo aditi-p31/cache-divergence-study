@@ -584,7 +584,17 @@ def digits(*parts):
     return int(hashlib.sha256("/".join(map(str, parts)).encode("ascii")).hexdigest()[:8], 16)
 
 
-def builtin_probes(min_tokens):
+# The second questions of --short-answers, in the order of the questions in builtin_probes. Many
+# models word a long answer differently in each call. A word or a number leaves no room for that.
+SHORT_FOLLOWUPS = (
+    "Add up their counts. Reply with the total only, as a number.",
+    "How many entries does aisle 1 have there? Reply with the number only.",
+    "Which of these five crates is in the highest line of the register? Reply with its code only.",
+    "What does the crate in line 7 hold? Reply with one word only.",
+    "On which shelf is that crate? Reply with the number only.")
+
+
+def builtin_probes(min_tokens, short=False):
     """Made-up warehouse registers. The same settings always give the same text."""
     things = ("valves", "hinges", "lamps", "ropes", "filters", "brackets", "cables", "seals")
     questions = (
@@ -611,6 +621,7 @@ def builtin_probes(min_tokens):
             lines.append(line)
             words += len(line.split())
         first, follow = questions[p % len(questions)]
+        follow = SHORT_FOLLOWUPS[p % len(questions)] if short else follow
         probes.append({"id": "register-%d" % (p + 1), "followup": follow, "messages": [
             {"role": "user", "content": "This is the made-up register of warehouse %d.\n\n%s\n\n%s"
                                         % (p + 1, "\n".join(lines), first)}]})
@@ -1288,6 +1299,7 @@ def live_settings(args, secrets):
             "miss_by": args.miss_by, "isolation_field": (
                 args.isolation if args.miss_by == "key" else None),
             "probe_set": "own file" if args.probes else "built-in",
+            "short_answers": args.short_answers,
             "probe_file_sha256": args.probe_sha,
             "prompt_tokens_aimed": None if args.probes else (args.prompt_tokens
                                                              or args.provider_info.min_tokens)}
@@ -1583,7 +1595,7 @@ def parse(argv):
                "same two answers again, 2 inconclusive, which is "
                "no finding and no pass. Below 80%% valid probes it is always 2. Built from "
                "the providers' documentation as read on %s and tested against stand-in servers. "
-               "Not yet run against a real provider. The guide: %s" % (
+               "Run for real so far with OpenAI Chat Completions only. The guide: %s" % (
                    DOCS_READ, GUIDE.replace("reference/", "")))
     ap.add_argument("--provider", required=True, choices=sorted(PROVIDERS),
                     type=lambda name: "openai-chat" if name == "openai" else name,
@@ -1614,6 +1626,9 @@ def parse(argv):
     ap.add_argument("--probes", metavar="FILE",
                     help="your own two-turn conversations, as JSON Lines, in the format of "
                          "llm-cachecheck --probes")
+    ap.add_argument("--short-answers", action="store_true",
+                    help="built-in probes that ask for one word or number. For models that word "
+                         "a long answer differently in each call")
     ap.add_argument("--n", type=int,
                     help="number of probes (default: 5 of the %d built-in ones, or all of your "
                          "own)" % BUILTIN_PROBES)
@@ -1700,9 +1715,9 @@ def parse(argv):
     if args.profile_model and args.provider != "bedrock":
         ap.error("--profile-model is only for --provider bedrock")
     if args.from_responses:
-        if args.dry_run or args.yes or args.probes or args.save:
-            ap.error("--from-responses sends nothing. Leave out --dry-run, --yes, --probes "
-                     "and --save")
+        if args.dry_run or args.yes or args.probes or args.save or args.short_answers:
+            ap.error("--from-responses sends nothing. Leave out --dry-run, --yes, --probes, "
+                     "--short-answers and --save")
         return args, None
 
     if not args.model or not args.model.strip():
@@ -1762,12 +1777,14 @@ def parse(argv):
     if args.probes:
         if args.prompt_tokens is not None:
             ap.error("--prompt-tokens is only for the built-in probes")
+        if args.short_answers:
+            ap.error("--short-answers is only for the built-in probes")
         try:
             probes, args.probe_sha = cc.load_probes(args.probes)
         except (OSError, cc.ProbeFileError) as exc:
             ap.error("--probes file: %s" % exc)
     else:
-        probes = builtin_probes(args.prompt_tokens or info.min_tokens)
+        probes = builtin_probes(args.prompt_tokens or info.min_tokens, args.short_answers)
     if args.n is None:
         args.n = len(probes) if args.probes else 5
     if not 1 <= args.n <= len(probes):
@@ -1842,7 +1859,8 @@ def print_plan(args, plan, say):
     say("  key: from the %s (%s)" % (
         key_variable(args), "set" if os.environ.get(args.key_env) else "NOT SET"))
     say("  probes: %d, %s" % (plan["probes"], "from your file" if args.probes else
-                              "built-in made-up text"))
+                              "built-in made-up text" + (", short answers" if args.short_answers
+                                                         else "")))
     say("  repeats: %s and %d hits for each probe" % (
         "1 miss" if args.miss_by is None else "%d misses" % args.repeats, args.repeats))
     say("  calls: %d (%d for each probe), at most %d with %sretries"
@@ -2053,7 +2071,10 @@ def make_report(args, planned, results, kept, again, stopped, plan, client, secr
     differ = sum(r["paths_differ"] for r in valid)
     confirmed = sum(counts(r, True) for r in valid) if args.confirm else None
     seen = agreement(results)
-    reason, step = (explain(planned, results, issues, seen, info.steadier, stopped, live,
+    steadier = info.steadier
+    if live and not args.probes and not args.short_answers:
+        steadier = "Add --short-answers, which asks for one word or number. " + steadier
+    reason, step = (explain(planned, results, issues, seen, steadier, stopped, live,
                             planned_known)
                     if outcome == "inconclusive" else (None, None))
     summary = {"probes_planned": planned, "probes_needed": probes_needed(planned),

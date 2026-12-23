@@ -45,7 +45,7 @@ probe 10/20: DIFFERENT (from character 578)
 | SGLang | add `--mode one-server --model MODEL`. Start the server with `--enable-cache-report` |
 | Ollama | [`llm-cachecheck-local --model TAG`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) |
 | Another local server, such as MLX LM | [`llm-cachecheck-local --runtime openai-compatible`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md#other-local-servers) (new). Tried so far only with `llama-server` |
-| A hosted API, such as Anthropic or OpenAI | [`llm-cachecheck-hosted`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md) (new). Tested only with stand-in servers so far |
+| A hosted API, such as Anthropic or OpenAI | [`llm-cachecheck-hosted`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md) (new). Tried for real with OpenAI only |
 | Your own prompts | add [`--probes my_conversations.jsonl`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations) |
 | Your app's real conversations | [record them](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) |
 

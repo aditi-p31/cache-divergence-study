@@ -2,8 +2,8 @@
 
 ## Not released yet
 
-- Check a hosted model with [`llm-cachecheck-hosted`](HOSTED.md). It was tested only with stand-in
-  servers so far.
+- Check a hosted model with [`llm-cachecheck-hosted`](HOSTED.md). It was run for real
+  with OpenAI only. `--short-answers` helps with models that word each answer differently.
 - [Ready-made CI steps](CI.md) for hosted and local models. They have not run on GitHub or GitLab yet.
 - `llm-cachecheck-local` tests a difference a second time, and it can also check
   [other local servers](reference/LOCAL.md#other-local-servers).

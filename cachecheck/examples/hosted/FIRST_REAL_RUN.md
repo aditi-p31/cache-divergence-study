@@ -1,8 +1,8 @@
-# The first real run
+# The first real run with Anthropic
 
-`llm-cachecheck-hosted` has been tested only against stand-in servers. This is the smallest run
-that shows whether it works with a real provider: one probe on one Anthropic model. It has not
-been made yet.
+`llm-cachecheck-hosted` was run for real [with OpenAI only](../../reference/HOSTED.md#real-runs). This is
+the smallest run that shows whether it works with Anthropic: one probe on one model. It has not been
+made yet.
 
 Work in the folder `cachecheck/` and put your own key in `ANTHROPIC_API_KEY`. The key is not
 written to any file.
@@ -59,8 +59,9 @@ stopped run:
 python3 hosted.py --provider anthropic --from-responses first_real_run/calls --out first_real_run/offline.json
 ```
 
-After the run, add its date, model, result and limits to `reference/HOSTED.md`, below the
-sentence that says no real run was made, and correct that sentence there, in `HOSTED.md` and in `README.md`. One run with one provider says nothing about the others.
+After the run, add its date, model, result and limits to "Real runs" in `reference/HOSTED.md`, and
+correct the sentence about real runs there, in `HOSTED.md` and in `README.md`. One run with one
+provider says nothing about the others.
 
 For another provider, use its commands from [reference/HOSTED.md](../../reference/HOSTED.md) with `--n 1` and add
 `--save`.

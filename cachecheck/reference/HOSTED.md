@@ -26,9 +26,23 @@ be chance, above all when the answers are short, such as yes or no.
 - Exit 2 means no finding. It is not a pass.
 
 **This version was built from the providers' documentation and tested against stand-in servers.
-It has not been run against a real provider. This stays true until a real run is added below
-this line.** The commands of a first real run are in
-[examples/hosted/FIRST_REAL_RUN.md](../examples/hosted/FIRST_REAL_RUN.md).
+Only OpenAI Chat Completions was also run for real.** The commands of a first real run with
+Anthropic are in [examples/hosted/FIRST_REAL_RUN.md](../examples/hosted/FIRST_REAL_RUN.md).
+
+## Real runs
+
+Both on 2026-12-22, made on the maintainer's side, with OpenAI Chat Completions, `gpt-6-luna`,
+`--extra-body '{"reasoning_effort": "none"}'` and the 5 built-in probes. 30 calls each, less than one
+cent each.
+
+| Questions | Result |
+|---|---|
+| The usual ones, with answers of a few sentences | No verdict (exit 2). The model worded its answers differently in each call, with and without the cache |
+| `--short-answers` | No difference found (exit 0). All 5 probes were valid, and 0 of 5 answers changed on a hit |
+
+In both runs OpenAI's own numbers showed 0 cached tokens on every miss and about 1,900 to 2,100 on
+every hit. Two small runs with one model say nothing about other models, other providers or your own
+prompts. Short answers leave less room for a difference to show.
 
 ## Install it
 
@@ -918,7 +932,7 @@ https://docs.mistral.ai/inference/conversations/advanced/prompt-caching.
 
 `llm-cachecheck-hosted --help` explains each one: `--provider`, `--model`, `--from-responses`,
 `--dry-run`, `--yes`, `--key-env`, `--base-url`, `--region`, `--anthropic-version`, `--miss-by`,
-`--isolation-field`, `--profile-model`, `--probes`, `--n`, `--repeats`, `--confirm`, `--no-confirm`,
+`--isolation-field`, `--profile-model`, `--probes`, `--short-answers`, `--n`, `--repeats`, `--confirm`, `--no-confirm`,
 `--prompt-tokens`, `--max-tokens`, `--temperature`,
 `--extra-body`, `--max-calls`, `--max-output-tokens`, `--pause`, `--retries`, `--max-wait`,
 `--timeout`, `--save`, `--no-text`, `--keep-ids`, `--out`, `--markdown`, `--junit`, `--version`.

@@ -654,6 +654,21 @@ class RequestTest(Case):
         self.assertEqual(code, 2)
         self.assertIn("a system message after the first turn", self.text)
 
+    def test_short_answers(self):
+        usual, short = hosted.builtin_probes(1024), hosted.builtin_probes(1024, True)
+        self.assertEqual([p["messages"] for p in usual], [p["messages"] for p in short])
+        self.assertTrue(all("only" in p["followup"] for p in short))
+        for shape in ("openai-chat", "anthropic"):
+            with self.subTest(shape), StandIn(shape) as server:
+                self.assertEqual(self.live(server, "--short-answers"), 0)
+                self.assertIn("built-in made-up text, short answers", self.text)
+                self.assertTrue(self.report["settings"]["short_answers"])
+                server.answers = {i: "Answer %d." % i for i in range(1, 60)}
+                self.assertEqual(self.live(server), 2)
+                self.assertIn("Add --short-answers", self.report["next_step"])
+                self.assertEqual(self.live(server, "--short-answers"), 2)
+                self.assertNotIn("Add --short-answers", self.report["next_step"])
+
     def test_builtin_probes_are_fixed_and_long_enough(self):
         self.assertEqual(hosted.builtin_probes(4096), hosted.builtin_probes(4096))
         for minimum in (1024, 4096):

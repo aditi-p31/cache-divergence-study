@@ -2,7 +2,7 @@
 
 See if the answer of a hosted model changes when the provider reads your prompt from its cache.
 
-**This command has not been run against a real provider yet.** It was tested only with stand-in servers that follow the providers' documentation.
+**Tried for real with OpenAI Chat Completions only** ([two runs](reference/HOSTED.md#real-runs)). The other providers were tested only with stand-in servers that follow their documentation.
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse https://github.com/aditi-p31/cache-divergence-study
@@ -19,6 +19,13 @@ llm-cachecheck-hosted --provider anthropic --model MODEL --n 1 --yes
 ```
 
 Replace `MODEL` with a name from your provider. `--dry-run` prints the plan and sends nothing. The last line sends paid calls. [Commands for OpenAI, Azure, Bedrock, DeepSeek, Fireworks and Gemini](reference/HOSTED.md#first-run)
+
+OpenAI's `gpt-6-luna` gave a clear result with short answers. The 30 calls cost less than one cent:
+
+```sh
+export OPENAI_API_KEY=...
+llm-cachecheck-hosted --provider openai --model gpt-6-luna --short-answers --extra-body '{"reasoning_effort": "none"}' --yes
+```
 
 ## What you see
 
@@ -50,6 +57,7 @@ The same request goes out twice past the cache and twice to read it. The provide
 - **Your own conversations:** add `--probes FILE` ([format](reference/README.md#run-it-on-your-own-conversations)).
 - **The report can hold short pieces of answers.** Add `--no-text` to leave them out.
 - **Some providers get no verdict.** Gemini, for example, has no way to skip the cache. You then see counts and exit 2.
+- **No verdict because the answers vary?** Add `--short-answers`. It asks for one word or number.
 - **A difference can still be chance**, because many hosted models do not repeat their own answers. `--n 5 --repeats 3` makes that rarer, with 40 to 75 calls. It does not tell you which answer is better.
 
 [All providers, options, costs and limits](reference/HOSTED.md) | [Run it in CI](CI.md)
