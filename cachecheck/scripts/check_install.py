@@ -75,7 +75,9 @@ def check_trial_files(archive):
     members = {m.name.partition("/")[2]: m for m in archive if m.isfile()}
     for path in ("STABILITY.md", "CONTROLS.md", "REPLAY.md", "stability.py",
                  "controls.py", "serial_trial.py", "replay.py", "serial_collect.py",
-                 "DOCTOR.md", "STUDY.md", "doctor.py", "study.py", "test_serial_collect.py",
+                 "DOCTOR.md", "STUDY.md", "EVALUATION.md", "doctor.py", "study.py", "test_serial_collect.py",
+                 "reference/DOCTOR.md", "reference/STUDY.md", "reference/EVALUATION.md",
+                 "reference/STABILITY.md", "reference/CONTROLS.md",
                  "test_doctor.py", "test_study.py", "test_trace_import.py",
                  "examples/stability/plan.json", "examples/stability/observations.jsonl",
                  "examples/controls/plan.json", "examples/controls/observations.jsonl",

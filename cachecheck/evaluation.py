@@ -99,7 +99,7 @@ def read_csv_stream(stream):
 
 
 def analyze(rows, expected, min_hit_percent=90, plan_sha256=None):
-    """Aggregate an ABBA evaluation. See EVALUATION.md for the decision rule."""
+    """Aggregate an ABBA evaluation. See reference/EVALUATION.md for the decision rule."""
     _require(type(expected) is int and expected > 0, "invalid_expected")
     _require(type(min_hit_percent) is int and 1 <= min_hit_percent <= 100,
              "invalid_cutoff")
@@ -232,7 +232,7 @@ class _PolicyValue(argparse.Action):
 
 def main(argv=None):
     parser = _Parser(prog="llm-cachecheck-eval", description=__doc__, allow_abbrev=False)
-    parser.add_argument("file", help="paired CSV in the EVALUATION.md format")
+    parser.add_argument("file", help="paired CSV, its fields are in reference/EVALUATION.md")
     parser.add_argument("--expected", type=int, required=True, action=_PolicyValue,
                         help="planned question count")
     parser.add_argument("--min-hit-percent", type=int, action=_PolicyValue,

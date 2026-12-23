@@ -500,7 +500,7 @@ collected report and manifest pairs. Use the matching comparator
 `--allow-engine-change` for an intentional engine upgrade. Keep only
 the aggregate JSON in shared logs. A new divergence warrants review.
 To measure its effect on correctness, [check repeated task scores](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md).
-For a gate on those results, see [comparing scored builds](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md#compare-scored-builds-in-ci).
+For a gate on those results, see [comparing scored builds](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/EVALUATION.md#compare-scored-builds-in-ci).
 
 ## Compare paired task scores
 
@@ -558,9 +558,9 @@ how to protect both exports against mix-ups.
 | A known example | `llm-cachecheck-demo` | Whether the archived comparison reproduces |
 | Your staging endpoint | [`llm-cachecheck --share-only`](#aggregate-reports-for-ci) | How often verified cache and cold answers differ |
 | Two builds or restarts | [`llm-cachecheck-compare`](#compare-two-builds) | Which direction the probe counts moved, including new differences |
-| A local numeric task | [`llm-cachecheck-collect`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md#run-a-local-numeric-evaluation) | Four graded responses with cache counts for each question |
+| A local numeric task | [`llm-cachecheck-collect`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/EVALUATION.md#run-a-local-numeric-evaluation) | Four graded responses with cache counts for each question |
 | Your own evaluation | [`llm-cachecheck-eval`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md) | Score changes that repeat in both comparisons |
-| Two scored builds | [`llm-cachecheck-score-gate`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md#compare-scored-builds-in-ci) | Lost correct answers, new warm/cold splits and optional `--min-correct` checks on each candidate path |
+| Two scored builds | [`llm-cachecheck-score-gate`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/EVALUATION.md#compare-scored-builds-in-ci) | Lost correct answers, new warm/cold splits and optional `--min-correct` checks on each candidate path |
 | Previously paired scores | [`llm-cachecheck-scores`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/examples/scored-pairs.md) | Descriptive totals without an exposure check |
 
 For a checkout-only replay, run `python3 cachecheck/examples/replay.py`
@@ -611,7 +611,7 @@ llm-cachecheck-scores cachecheck/examples/gsm8k-500.csv --expected 500
 - [Replay recorded scores](../examples/scored-pairs.md). A separate archived run found 227 text changes and 12 correctness changes in 500 items.
 - [Check a staging server](#aggregate-reports-for-ci) without saving the answers, then [compare builds](#compare-two-builds).
 - [Inspect and vLLM GPU pilot](../../cachecheck-inspect-gsm8k/) reproduced three grade changes on 100 GSM8K questions. Check the redacted results offline or rerun the frozen protocol.
-- [Compare two scored builds](../EVALUATION.md#compare-scored-builds-in-ci) with a minimum correct count per path and an optional JUnit report.
+- [Compare two scored builds](EVALUATION.md#compare-scored-builds-in-ci) with a minimum correct count per path and an optional JUnit report.
 - [Measure a task score](../EVALUATION.md) with repeated hits and cold controls.
 
 For a checkout-only replay with the Python standard library, run

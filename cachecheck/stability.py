@@ -215,7 +215,7 @@ def _rows(path):
 
 
 def check(plan_path, observations_path, *, locations=False):
-    """Analyze UTF-8 JSON and JSON Lines files. See STABILITY.md for the formats."""
+    """Analyze UTF-8 JSON and JSON Lines files. See reference/STABILITY.md for the formats."""
     return analyze(_read_plan(plan_path), _rows(observations_path), locations=locations)
 
 
