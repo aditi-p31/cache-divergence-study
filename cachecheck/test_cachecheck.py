@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
 import cachecheck
+from examples import replay as demo
 
 # Realistic sizes: the hit check of the non-llamacpp modes allows a
 # shortfall of 32 tokens, so smaller numbers would let it pass vacuously.
@@ -574,6 +575,23 @@ class CacheCheckTests(unittest.TestCase):
                     found = "<<" + "FILL" in fh.read()
                 self.assertFalse(found, "unfilled <<" + "FILL marker in "
                                  + name)
+
+    def test_demo_talks_to_people_and_gives_json_to_scripts(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        for screen, args, words in ((Terminal(), [], True), (Terminal(), ["--json"], False),
+                                    (io.StringIO(), [], False)):
+            with redirect_stdout(screen):
+                demo.main(args)
+            text = screen.getvalue()
+            if words:
+                self.assertIn("Prompt caching changed 3 of 20 answers.", text)
+                self.assertIn("using the `YEAR(created_at)` function", text)
+                self.assertLess(max(map(len, text.splitlines())), 90)
+            else:
+                self.assertEqual(json.loads(text)["report"]["summary"]["probes_diverged"], 3)
 
     def test_slot_warning(self):
         _, _, out = self.run_tool(self.server(slots=4), n="1")

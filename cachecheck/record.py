@@ -69,7 +69,7 @@ _require = replay._require
 
 
 class _Broken(Exception):
-    """The call cannot go on. The reason is one of the fixed words in RECORD.md."""
+    """The call cannot go on. The reason is one of the fixed words in reference/RECORD.md."""
 
 
 class _Kept:
@@ -855,7 +855,7 @@ def main(argv=None):
     if commands:
         print("Set --target to the first request after the restart you want to test.")
     if result["exit_code"] and "sessions" in result:
-        print('For the reasons see "Which calls are used" in RECORD.md. '
+        print('For the reasons see "Which calls are used" in reference/RECORD.md. '
               'REPLAY.md says what the import check accepts. '
               'Both files are in the CacheCheck repository.')
     return result["exit_code"]

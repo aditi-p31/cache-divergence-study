@@ -1,5 +1,13 @@
 # CacheCheck changes
 
+## Not released yet
+
+- Check a model in Ollama with [`llm-cachecheck-local`](LOCAL.md).
+- Test real conversations: [record your app](RECORD.md) or [convert a LiteLLM log](CONVERT.md).
+- `llm-cachecheck-demo` shows a changed answer in plain words. Scripts still get JSON,
+  because it is used when the output is not a terminal. `--json` always gives it.
+- Shorter guides. All details are in [`reference/`](reference/README.md).
+
 ## 0.7.0
 
 - [Doctor](DOCTOR.md) checks a saved cold, repeat and disabled sequence. Match

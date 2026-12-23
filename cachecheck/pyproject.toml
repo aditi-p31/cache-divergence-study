@@ -89,6 +89,6 @@ include = ["cachecheck.py", "compare.py", "evaluation.py", "stability.py", "repl
            "STABILITY.md", "REPLAY.md", "CONTROLS.md", "controls.py", "serial_trial.py", "test_*.py",
            "DOCTOR.md", "STUDY.md", "serial_collect.py", "doctor.py", "study.py",
            "LOCAL.md", "local_runtime.py", "CONVERT.md", "log_convert.py",
-           "RECORD.md", "record.py",
+           "RECORD.md", "record.py", "reference/",
            "README.md", "EVALUATION.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "examples/",
            "scripts/check_install.py"]
