@@ -198,6 +198,8 @@ llm-cachecheck --mode two-servers --completions --no-salt \
 - If the server does not report cached tokens, add `--skip-hit-check`. The
   cache hit is then assumed, and the report says so.
 
+[Steps for vllm-rlt](../VLLM_RLT.md), an engine for looped models.
+
 `--completions` was tried with a real llama.cpp server. The salt-free mode was
 tested only against a stand-in server.
 
