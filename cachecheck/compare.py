@@ -259,7 +259,7 @@ def show_changes(result):
 
 
 def compare_reports(argv):
-    parser = argparse.ArgumentParser(prog="llm-cachecheck-compare", allow_abbrev=False, description=
+    parser = argparse.ArgumentParser(prog="llm-cachecheck compare", allow_abbrev=False, description=
                                      "Compare two full reports of llm-cachecheck or llm-cachecheck-local.")
     parser.add_argument("before", help="report from before the upgrade, or your list of known differences")
     parser.add_argument("after", help="report from after it")
@@ -277,12 +277,37 @@ def compare_reports(argv):
     return result["exit_code"]
 
 
+USAGE = """See what changed between two runs. Give it two files:
+
+  llm-cachecheck compare before.json after.json          two reports of llm-cachecheck check
+  llm-cachecheck compare cache-on.eval cache-off.eval    two logs of Inspect AI
+
+Add --json for a script. Exit code: 0 nothing new, 1 something changed, 2 no result.
+For Inspect logs this is about the grades. A change in the wording is shown too.
+
+For Inspect logs there is more: --again, --scorer and --skip-hit-check. See
+  llm-cachecheck compare a.eval b.eval --help
+
+For two runs saved with --share-only, give four files: the first report and its
+manifest, then the second report and its manifest."""
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv in (["--help"], ["-h"]):
+        print(USAGE)
+        return 0
+    if __package__:
+        from . import inspect_compare
+    else:
+        import inspect_compare
+    if any(inspect_compare.is_log(a) for a in argv if not a.startswith("-")) or any(
+            a.endswith(".eval") for a in argv):
+        return inspect_compare.main(argv)
     if len([a for a in argv if not a.startswith("-")]) == 2 and not {a for a in argv if a.startswith("-")} - {"--json"}:
         return compare_reports(argv)
-    parser = Parser(prog="llm-cachecheck-compare", description=__doc__, allow_abbrev=False,
-                    epilog="With two full reports, give just the two files: llm-cachecheck-compare before.json "
+    parser = Parser(prog="llm-cachecheck compare", description=__doc__, allow_abbrev=False,
+                    epilog="With two full reports, give just the two files: llm-cachecheck compare before.json "
                            "after.json. The four files are for --share-only runs.")
     for name in ("baseline_report", "baseline_manifest", "candidate_report", "candidate_manifest"):
         parser.add_argument(name)

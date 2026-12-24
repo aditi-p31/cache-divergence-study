@@ -17,7 +17,7 @@ python3 stability.py demo
 python3 stability.py check examples/stability/plan.json examples/stability/observations.jsonl --locations
 ```
 
-After installing this checkout, use `llm-cachecheck-stability` in place of
+After installing this checkout, use `llm-cachecheck stability` in place of
 `python3 stability.py`. The installed `demo` works without the example files.
 It exits 0 when it reproduces the synthetic change. The second command
 **intentionally exits 1** and prints the actual check result.
@@ -89,7 +89,7 @@ Rows may arrive in any order. This example includes a failed grade.
 ## Read the report
 
 ```sh
-llm-cachecheck-stability check plan.json observations.jsonl
+llm-cachecheck stability check plan.json observations.jsonl
 ```
 
 The command emits one JSON object with a schema version, tool version,

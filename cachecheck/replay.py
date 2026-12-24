@@ -11,11 +11,15 @@ import os
 from pathlib import Path
 import re
 import secrets
+import sys
+import tempfile
 
 if __package__:
+    from . import inspect_compare
     from . import (__version__, RequestError, cached_tokens, check_completion,
                    check_completion_counts, consistent_timings)
 else:
+    import inspect_compare
     from cachecheck import (__version__, RequestError, cached_tokens, check_completion,
                             check_completion_counts, consistent_timings)
 
@@ -477,18 +481,63 @@ def _trace_plan(path, expected, target, history):
     return dict(schema_version=1, target=target, requests=requests, baseline=choices)
 
 
+def _inspect_plan(args):
+    """The same plan from an Inspect AI log. Inspect keeps the count, so nobody has to know it."""
+    if __package__:
+        from . import inspect_session
+    else:
+        import inspect_session
+    with tempfile.TemporaryDirectory() as folder:
+        trace = os.path.join(folder, "trace.jsonl")
+        with open(trace, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
+            found = inspect_session.write_trace(args.trace, out, args.sample_id, args.epoch)
+        _require(args.expected in (None, found), "unexpected_number_of_requests")
+        if found < 2:
+            raise inspect_compare.Problem("This sample has one request. A replay needs two or more.")
+        _trace_plan(trace, found, 2, "transformed")     # say first if this sample cannot be used at all
+        if args.target is None or not 2 <= args.target <= found:
+            raise inspect_compare.Problem("This sample has %d requests. Add --target with the first request after the "
+                                         "restart, from 2 to %d." % (found, found))
+        try:
+            return _trace_plan(trace, found, args.target, args.history or "append-only"), args.history or "append-only"
+        except InvalidReplay as error:
+            # Inspect writes tool arguments again in its own style. The requests are still the ones that were sent.
+            if args.history or str(error) not in ("history_answer_changed", "history_prefix_changed",
+                                                  "unmatched_assistant_turn"):
+                raise
+            return _trace_plan(trace, found, args.target, "transformed"), "transformed"
+
+
+def _inspect_next_step(reason):
+    if __package__:
+        from .inspect_session import NEXT
+    else:
+        from inspect_session import NEXT
+    return NEXT.get(reason)
+
+
 def _import_trace(args):
-    history = args.history or "append-only"
-    plan = _trace_plan(args.trace, args.expected, args.target, history)
+    if inspect_compare.is_log(args.trace) or args.trace.endswith(".eval"):
+        plan, history = _inspect_plan(args)
+    else:
+        _require(args.expected is not None and args.target is not None
+                 and args.sample_id is None and args.epoch is None, "invalid_arguments")
+        history = args.history or "append-only"
+        plan = _trace_plan(args.trace, args.expected, args.target, history)
     encoded = _encode(plan) + b"\n"
     _require(len(encoded) <= PLAN_BYTES, "plan_too_large")
     if args.out is not None:
         _require(args.out != "-", "private_output_required")
         with open(args.out, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
             out.write(encoded)
-    return dict(status="valid_trace" if args.out is None else "plan_written", exit_code=0,
-                requests=len(plan["requests"]), target=plan["target"], has_baseline=True,
-                history_status="append_only" if history == "append-only" else "unverified")
+    result = dict(status="valid_trace" if args.out is None else "plan_written", exit_code=0,
+                  requests=len(plan["requests"]), target=plan["target"], has_baseline=True,
+                  history_status="append_only" if history == "append-only" else "unverified")
+    if args.expected is None:
+        result["next_step"] = ("Stop your server. Then: llm-cachecheck replay run-all PLAN --out-dir RESULT --base-url "
+                               "http://127.0.0.1:PORT/v1 --start \"COMMAND\"" if args.out is not None else
+                               "Add --out plan.json to save the plan.")
+    return result
 
 
 def _start(plan, arm):
@@ -668,7 +717,8 @@ def _run_all(args):
         elif result["exit_code"]:
             say("%s: the answer to request %d changed after the restart" % (title, result["first_difference"]))
         else:
-            say("%s: all %d answers after the restart matched" % (title, result["compared_requests"]))
+            count = result["compared_requests"]
+            say("%s: %s after the restart matched" % (title, "all %d answers" % count if count > 1 else "the answer"))
         if result.get("reason") == "server_problem":
             break
     codes = [r["exit_code"] for r in results]
@@ -716,17 +766,19 @@ class _Once(argparse.Action):
 
 
 def _cli(argv):
-    parser = _Parser(prog="llm-cachecheck-replay", description=__doc__, allow_abbrev=False)
+    parser = _Parser(prog="llm-cachecheck replay", description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("demo", help="exercise a synthetic comparison offline")
-    trace = commands.add_parser("import", help="check an ordered trace offline and optionally save a plan",
+    trace = commands.add_parser("import", help="make a plan from an Inspect AI log or a file of saved requests",
                                 allow_abbrev=False)
-    trace.add_argument("trace", help="private JSONL file, one session in request order")
-    trace.add_argument("--expected", type=int, action=_Once, required=True,
-                       help="original number of requests, including the prefix")
-    trace.add_argument("--target", type=int, action=_Once, required=True,
-                       help="first request after restart, numbered from 1")
+    trace.add_argument("trace", help="Inspect log, or a private JSONL file with one session in request order")
+    trace.add_argument("--target", type=int, action=_Once,
+                       help="first request after the restart, numbered from 1")
+    trace.add_argument("--sample-id", action=_Once, help="Inspect log only: the sample, if there is more than one")
+    trace.add_argument("--epoch", type=int, action=_Once, help="Inspect log only: the epoch (default 1)")
+    trace.add_argument("--expected", type=int, action=_Once,
+                       help="number of requests in the session. Needed for a JSONL file")
     trace.add_argument("--history", choices=("append-only", "transformed"), action=_Once,
                        help="require append-only history (default) or leave continuity unverified")
     trace.add_argument("--out", action=_Once, help="new private plan file, omit to check only")
@@ -788,19 +840,95 @@ def _cli(argv):
                 target_cached_tokens=rows[plan["target"] - _start(plan, args.arm)]["cached_tokens"])
 
 
+START = """Would your agent answer differently after a server restart? Three steps:
+
+  1. Make a plan from a saved session. --target is the first request after the restart:
+       llm-cachecheck replay import run.eval --target 3 --out plan.json     an Inspect AI log
+       llm-cachecheck record --help                                         or record your own app
+  2. Check the plan. Nothing is sent:
+       llm-cachecheck replay validate plan.json
+  3. Stop your server. This starts it four times and compares the answers:
+       llm-cachecheck replay run-all plan.json --out-dir result \\
+           --base-url http://127.0.0.1:8080/v1 --start "llama-server -m model.gguf --port 8080"
+
+No session at hand?  llm-cachecheck replay demo
+All options of a step:  llm-cachecheck replay import --help
+Exit code: 0 the answers matched, 1 an answer changed, 2 no result. Add --json for a script.
+Guide: https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPLAY.md"""
+
+PLAIN = {
+    "expected_regular_file": "A file is missing. Check its name and folder.",
+    "file_or_transport_error": "A file could not be read or written, or a request failed. A new file must not exist yet.",
+    "invalid_arguments": "Something is missing or does not fit in this command.",
+    "invalid_data": "This file does not have the expected form.",
+}
+
+
+def _words(result):
+    """The same result as the JSON, as sentences."""
+    status, lines = result["status"], []
+    if status == "demo":
+        found = result["report"]
+        lines = ["An invented session with %d requests, sent once to a server that kept running and once to one that"
+                 % found["requests"], "restarted before request %d. No server was used." % found["target"], "",
+                 "The answer to request %d changed after the restart." % found["first_difference"], "",
+                 "Try it with your own session:  llm-cachecheck replay"]
+    elif status in ("valid_trace", "plan_written", "valid_plan"):
+        lines = ["%s %d requests, restart before request %d." % (
+            "Plan saved." if status == "plan_written" else "This works as a plan.", result["requests"], result["target"])]
+        if result.get("history_status") == "unverified":
+            lines.append("The saved answers and the later requests do not match exactly. The requests are still the ones "
+                         "that were sent.")
+        if status == "valid_plan":
+            lines.append("Next: stop your server, then start step 3 of  llm-cachecheck replay")
+    elif status == "recorded":
+        lines = ["Saved the %s run: %d requests." % (result["arm"], result["requests"])]
+    elif status in ("agreement", "difference") and "conversations" in result:
+        lines = ["%d of %d sessions changed after the restart." % (result["changed"], result["conversations"])]
+    elif status in ("agreement", "difference"):
+        lines = ["The answer to request %d changed after the restart." % result["first_difference"]
+                 if result["exit_code"] else "Every answer after the restart matched."]
+    else:
+        reason = result.get("reason")
+        if reason and reason != "choose_from_log":
+            words = PLAIN.get(reason) or REASONS.get(reason) or reason.replace("_", " ")
+            if "%s" in words:
+                words = words % result.get("first_control_difference")
+            where = " (request %d)" % result["position"] if "position" in result else ""
+            lines = ["NO RESULT. %s%s" % (words[:1].upper() + words[1:], where)]
+        else:
+            lines = [] if "next_step" in result else ["NO RESULT."]
+    if "next_step" in result:
+        lines.append(result["next_step"])
+    return "\n".join(lines)
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    as_json = "--json" in argv or not sys.stdout.isatty()
+    argv = [a for a in argv if a != "--json"]
+    if argv in (["--help"], ["-h"]):
+        print(START)
+        return 0
     try:
         result = _cli(argv)
     except InvalidReplay as error:
         result = dict(status="inconclusive", exit_code=2, reason=str(error))
         if error.position is not None:
             result["position"] = error.position
+        next_step = _inspect_next_step(str(error))
+        if next_step:
+            result["next_step"] = next_step
+    except inspect_compare.Problem as error:
+        result = dict(status="inconclusive", exit_code=2, reason="choose_from_log", next_step=str(error))
     except (ValueError, TypeError, RecursionError, OverflowError, RequestError):
         result = dict(status="inconclusive", exit_code=2, reason="invalid_data")
     except (OSError, http.client.HTTPException):
         result = dict(status="inconclusive", exit_code=2, reason="file_or_transport_error")
+    if result.get("reason") == "invalid_arguments" and argv and argv[0].endswith((".json", ".eval")):
+        result["next_step"] = "Say what to do with this file: import a log, or validate a plan."
     result.update(schema_version=1, tool_version=__version__)
-    print(json.dumps(result, sort_keys=True))
+    print(json.dumps(result, sort_keys=True) if as_json else _words(result))
     return result["exit_code"]
 
 

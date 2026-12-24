@@ -2,13 +2,13 @@
 
 New here? Start with the [short guide](../RECORD.md).
 
-`llm-cachecheck-replay import` needs a trace with one row per model call. See
-[REPLAY.md](../REPLAY.md). `llm-cachecheck-record` makes that trace while your
+`llm-cachecheck replay import` needs a trace with one row per model call. See
+[REPLAY.md](../REPLAY.md). `llm-cachecheck record` makes that trace while your
 application runs. It is a small pass-through between the application and its
 OpenAI-compatible server:
 
 ```
-application  ->  llm-cachecheck-record  ->  model server
+application  ->  llm-cachecheck record  ->  model server
 ```
 
 It works at the level of HTTP, so the language and the framework do not matter. You
@@ -25,7 +25,7 @@ python3 -m pip install -U llm-cachecheck
 It needs Python 3.8 or newer and no other package. Without an install, use
 `python3 record.py` and `python3 replay.py` in the folder `cachecheck/`. The printed
 import command then has the full path of `replay.py`, so it works from any folder. If
-`llm-cachecheck-replay` is not on your `PATH`, for example in an environment that is not
+`llm-cachecheck replay` is not on your `PATH`, for example in an environment that is not
 active, the printed command starts with the path of that environment's Python.
 
 ## Try it without a model
@@ -47,7 +47,7 @@ python3 examples/recorder/stand_in.py 8080
 In the second, start the recorder:
 
 ```sh
-llm-cachecheck-record --upstream http://127.0.0.1:8080/v1 --out recording
+llm-cachecheck record --upstream http://127.0.0.1:8080/v1 --out recording
 ```
 
 In the third, run a conversation of three turns. This uses only the standard
@@ -76,7 +76,7 @@ Then press Ctrl-C in the second terminal. The recorder prints one line of JSON a
 the import command:
 
 ```
-Next: llm-cachecheck-replay import recording/trace-1.jsonl --expected 3 --target 2 --out recording/trace-1-plan.json
+Next: llm-cachecheck replay import recording/trace-1.jsonl --expected 3 --target 2 --out recording/trace-1-plan.json
 ```
 
 Run it. It reports `plan_written` and saves the plan next to the trace. In
@@ -139,7 +139,7 @@ If a file with the name of a trace is already in the folder, it is kept. That se
 trace then, and the reason is `output_exists`.
 
 A trace appears only after a normal stop, and only if the check of
-`llm-cachecheck-replay import` accepted it. The first line of `calls.jsonl` says
+`llm-cachecheck replay import` accepted it. The first line of `calls.jsonl` says
 `"state":"incomplete"` until all traces are there. That line becomes `"complete"` as the
 very last step. The import check refuses `calls.jsonl` itself.
 
@@ -193,7 +193,7 @@ its session. The server may have seen that request, and it can have changed the 
 | `recorder_error` | A fault in the recorder |
 
 If there is no answer from the server, the recorder answers with status 502, with 504
-after a timeout, or with 400 for `cut_by_application`. The body then names `llm-cachecheck-record` and the reason.
+after a timeout, or with 400 for `cut_by_application`. The body then names `llm-cachecheck record` and the reason.
 
 Reasons for a whole session: `session_has_unusable_call`, `not_one_conversation`,
 `fewer_than_two_calls`, `too_many_calls` (more than 128), `calls_overlap` (a call

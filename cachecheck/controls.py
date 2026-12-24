@@ -239,7 +239,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv=None):
-    parser = _Parser(prog="llm-cachecheck-controls", description=__doc__, allow_abbrev=False)
+    parser = _Parser(prog="llm-cachecheck controls", description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("demo", help="Run an offline synthetic self-test", allow_abbrev=False)

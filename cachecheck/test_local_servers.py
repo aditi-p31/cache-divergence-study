@@ -1499,10 +1499,10 @@ class FilesTest(unittest.TestCase):
     def test_the_commands_of_the_table_are_accepted(self):
         with open(os.path.join(HERE, "reference", "LOCAL.md"), encoding="utf-8") as fh:
             guide = fh.read()
-        lines = re.findall(r"`llm-cachecheck-local ([^`]*)` " + RUN + "$", guide, re.M)
+        lines = re.findall(r"`llm-cachecheck local ([^`]*)` " + RUN + "$", guide, re.M)
         self.assertEqual(len(lines), 12)
         blocks = " ".join(re.findall(r"```sh\n(.*?)```", guide, re.S)).replace("\\\n", " ")
-        lines += re.findall(r"^llm-cachecheck-local ([^#\n]*)", blocks, re.M)
+        lines += re.findall(r"^llm-cachecheck local ([^#\n]*)", blocks, re.M)
         self.assertEqual(len(lines), 16)
         with mock.patch.dict(os.environ, {"NAME": KEY}):
             for line in lines:

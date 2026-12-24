@@ -73,7 +73,8 @@ def check_trial_files(archive):
     """The offline guides, plans, collectors and tests must ship together."""
     source = Path(__file__).resolve().parents[1]
     members = {m.name.partition("/")[2]: m for m in archive if m.isfile()}
-    for path in ("STABILITY.md", "CONTROLS.md", "REPLAY.md", "REPEAT.md", "repeat.py", "fresh_server.py",
+    for path in ("INSPECT.md", "check.py", "inspect_compare.py", "inspect_session.py", "test_check.py",
+                 "test_inspect_logs.py", "STABILITY.md", "CONTROLS.md", "REPLAY.md", "REPEAT.md", "repeat.py", "fresh_server.py",
                  "test_repeat.py", "stability.py",
                  "controls.py", "serial_trial.py", "replay.py", "serial_collect.py",
                  "DOCTOR.md", "STUDY.md", "EVALUATION.md", "doctor.py", "study.py", "test_serial_collect.py",
@@ -212,8 +213,8 @@ def check_install(artifact, example):
                        "import importlib.metadata as m; "
                        "print(' '.join(e.name[15:] for e in m.distribution('llm-cachecheck').entry_points "
                        "if e.group == 'console_scripts' and e.name.startswith('llm-cachecheck-')))")
-        for command in commands.split():
-            if not any(line.split()[:1] == [command] for line in menu.splitlines()):
+        for command in ["check", *commands.split()]:
+            if not any(line.split()[:2] == ["llm-cachecheck", command] for line in menu.splitlines()):
                 raise SystemExit(f"Missing {command} in command menu")
             if not run("llm-cachecheck", command, "--help"):
                 raise SystemExit(f"No help for {command}")

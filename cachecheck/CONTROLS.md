@@ -8,7 +8,7 @@ This works in any folder, without a model:
 
 ```sh
 pip install llm-cachecheck
-llm-cachecheck-controls demo
+llm-cachecheck controls demo
 ```
 
 The report is JSON on one line. It is about one pair of questions:
@@ -28,14 +28,14 @@ You send the requests yourself here. If you do not have pairs yet, start with th
 2. Print the order of the requests:
 
    ```sh
-   llm-cachecheck-controls schedule plan.json
+   llm-cachecheck controls schedule plan.json
    ```
 
 3. Send the requests in that order and write one line per reply, like in the [example results](examples/controls/observations.jsonl).
 4. Check them:
 
    ```sh
-   llm-cachecheck-controls check plan.json observations.jsonl
+   llm-cachecheck controls check plan.json observations.jsonl
    ```
 
 | Exit code | Meaning |

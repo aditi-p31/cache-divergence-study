@@ -8,7 +8,7 @@ This works in any folder, without a model:
 
 ```sh
 pip install llm-cachecheck
-llm-cachecheck-stability demo
+llm-cachecheck stability demo
 ```
 
 The report is JSON on one line. It is about two questions and four runs:
@@ -43,7 +43,7 @@ Put one line per answer in `observations.jsonl`:
 {"id": "p2", "pass": 2, "label": "accept"}
 ```
 
-Then run `llm-cachecheck-stability check plan.json observations.jsonl`.
+Then run `llm-cachecheck stability check plan.json observations.jsonl`.
 
 | Exit code | Meaning |
 |---|---|

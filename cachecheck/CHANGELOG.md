@@ -1,5 +1,21 @@
 # CacheCheck changes
 
+## 0.13.0 (next release)
+
+- **One word to start:** `llm-cachecheck check` finds the llama.cpp, vLLM, SGLang or Ollama
+  server on your computer, picks the right test and runs it. For another server give its
+  address or port. `--dry-run` shows the full command first.
+- **[Inspect AI](INSPECT.md):** `llm-cachecheck compare cache-on.eval cache-off.eval` shows which
+  samples changed grade. It gives no result if the cache was not really off in one of the runs.
+- `llm-cachecheck replay import` reads an Inspect AI log, so one sample can be
+  [replayed after a restart](reference/INSPECT.md#replay-one-sample-after-a-restart).
+- In a terminal, `replay` now answers in plain sentences. Pipes and `--json` still get the same JSON.
+- Long checks say how much time is left, and a mistake in a `check` command gets one line.
+- The guides write every command as `llm-cachecheck NAME`. The names with a hyphen still work.
+- `llm-cachecheck` alone shows four commands to start with. `llm-cachecheck help` shows the rest.
+- Every earlier command and option works as before. Without arguments, a command now
+  explains itself.
+
 ## 0.12.0
 
 - Run `llm-cachecheck help` to see the installed commands grouped by task.

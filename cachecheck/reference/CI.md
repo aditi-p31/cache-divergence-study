@@ -2,7 +2,7 @@
 
 New here? Start with the [short guide](../CI.md).
 
-This page puts `llm-cachecheck-hosted` and `llm-cachecheck-local` into a CI system. The ways to run them:
+This page puts `llm-cachecheck hosted` and `llm-cachecheck local` into a CI system. The ways to run them:
 
 | You have | Use | Needs |
 |---|---|---|
@@ -258,7 +258,7 @@ tool finds, such as `test_cache.py`. Without a setting they check the saved call
 1. Once, with your key, save the calls of a run. Use prompts that may be stored in the repository:
 
    ```sh
-   llm-cachecheck-hosted --provider anthropic --model MODEL --probes my_probes.jsonl --repeats 3 \
+   llm-cachecheck hosted --provider anthropic --model MODEL --probes my_probes.jsonl --repeats 3 \
      --save tests/cachecheck-calls --yes
    ```
 

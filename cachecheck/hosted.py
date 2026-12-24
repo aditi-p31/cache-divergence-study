@@ -1574,6 +1574,18 @@ def markdown(report):
 
 # ---- Command ----
 
+START = """Test a paid API with your own key. Two steps:
+
+  1. See the number of calls and tokens. Nothing is sent:
+       llm-cachecheck hosted --provider openai --model MODEL --n 1 --dry-run
+  2. Send them:
+       llm-cachecheck hosted --provider openai --model MODEL --n 1 --yes
+
+Providers: openai, """ + ", ".join(sorted(p for p in PROVIDERS if p != "openai-chat")) + """
+All options: llm-cachecheck hosted --help
+Guide: https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md"""
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         # Someone may type the key as an argument. Show only the names of options.
@@ -1588,7 +1600,7 @@ class Parser(argparse.ArgumentParser):
 
 def parse(argv):
     ap = Parser(
-        prog="llm-cachecheck-hosted", formatter_class=ci_report.Help,
+        prog="llm-cachecheck hosted", formatter_class=ci_report.Help,
         description="Compare the answers of a hosted model on prompt-cache hits and misses, with "
                     "your own key. Prints the plan and sends nothing without --yes.",
         epilog="Exit status: 0 no difference, 1 a valid probe differs and a second test gave the "
@@ -2290,6 +2302,7 @@ def run(argv):
             return 2
         if args.dry_run:
             say("Dry run. Nothing was sent. This is not a verdict.")
+            say("To send these calls, set %s and run it again with --yes in place of --dry-run." % key_variable(args))
             return 0
         if not args.yes:
             say("Nothing was sent. Add --yes to send these calls.")

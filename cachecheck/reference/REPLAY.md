@@ -28,7 +28,7 @@ python3 replay.py validate examples/session_replay/plan.json
 python3 replay.py validate examples/session_replay/tool-plan.json
 ```
 
-After installing this checkout, substitute `llm-cachecheck-replay` for
+After installing this checkout, substitute `llm-cachecheck replay` for
 `python3 replay.py`. The installed demo needs no example files. It exits 0
 when it reproduces a synthetic difference. The nested `report` has
 `exit_code` 1 and `first_difference` 2. Only `run` sends requests.
@@ -184,7 +184,7 @@ The supported request subset is intentionally explicit.
 
 ## Run on a controlled local server
 
-`llm-cachecheck-replay run-all` does steps 3 and 4 for you. It starts your server
+`llm-cachecheck replay run-all` does steps 3 and 4 for you. It starts your server
 with the command you give, waits until it is ready, stops it after each run, and
 compares. It stops only the server that it started, and it refuses to begin if
 another server already uses the port. The exit code is 1 if an answer changed in
@@ -194,7 +194,7 @@ folder of `--out-dir` must be new. It gets one receipt and one server log per ru
 To do it yourself:
 
 1. Save your plan as `plan.json` in a new private directory. From there run
-   `llm-cachecheck-replay validate plan.json`. Retain a trusted copy of the
+   `llm-cachecheck replay validate plan.json`. Retain a trusted copy of the
    plan and record the CacheCheck version.
 2. Pin the model, tokenizer, template, server build, hardware, precision,
    context length and decoding settings. Use one isolated worker with prefix
@@ -213,15 +213,15 @@ uses the same endpoint after a fresh start. Use a new output name each time.
 
 | Order | Command for one fresh server |
 |---|---|
-| 1 | `llm-cachecheck-replay run plan.json --arm warm --base-url "$URL" --out w1.json` |
-| 2 | `llm-cachecheck-replay run plan.json --arm cold --base-url "$URL" --out c1.json` |
-| 3 | `llm-cachecheck-replay run plan.json --arm cold --base-url "$URL" --out c2.json` |
-| 4 | `llm-cachecheck-replay run plan.json --arm warm --base-url "$URL" --out w2.json` |
+| 1 | `llm-cachecheck replay run plan.json --arm warm --base-url "$URL" --out w1.json` |
+| 2 | `llm-cachecheck replay run plan.json --arm cold --base-url "$URL" --out c1.json` |
+| 3 | `llm-cachecheck replay run plan.json --arm cold --base-url "$URL" --out c2.json` |
+| 4 | `llm-cachecheck replay run plan.json --arm warm --base-url "$URL" --out w2.json` |
 
 Compare the receipts offline after all four runs.
 
 ```sh
-llm-cachecheck-replay compare plan.json w1.json c1.json c2.json w2.json
+llm-cachecheck replay compare plan.json w1.json c1.json c2.json w2.json
 ```
 
 Use equal numbers of warm and cold runs, from 2 to 16 each. Alternate the

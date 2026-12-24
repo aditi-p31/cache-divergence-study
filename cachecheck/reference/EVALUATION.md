@@ -2,10 +2,10 @@
 
 Every option, field and limit. New here? Start with the [short guide](../EVALUATION.md).
 
-Use `llm-cachecheck-eval` with a binary task scorer and four recorded responses per question. The command reads a local CSV, makes no network requests and prints one aggregate JSON object. Python 3.8+ suffices. From this directory, `python3 evaluation.py` accepts the same arguments.
+Use `llm-cachecheck eval` with a binary task scorer and four recorded responses per question. The command reads a local CSV, makes no network requests and prints one aggregate JSON object. Python 3.8+ suffices. From this directory, `python3 evaluation.py` accepts the same arguments.
 
 ```sh
-llm-cachecheck-eval paired.csv --expected 100 --min-hit-percent 90
+llm-cachecheck eval paired.csv --expected 100 --min-hit-percent 90
 ```
 
 Set the planned question count and cutoff **before** collecting responses. The default cutoff is 90% of planned questions with stable results and verified exposure. For a fully primed test, use 100. The [llama.cpp example](../examples/llamacpp_eval.py) uses 100 and additionally requires nearly complete warm reuse. Older seven-column score exports lack repeats and cache counts. Summarize those with [scored_pairs.py](../examples/scored_pairs.py).
@@ -16,7 +16,7 @@ return `invalid_input` and exit 2 before the command reads the CSV.
 
 ## Compare saved chat completions
 
-If you already grade plain chat responses, try the [offline recorded chat example](../examples/recorded_chat/README.md) after installing this checkout. Run `llm-cachecheck-chat demo` for four synthetic outcomes. For saved completions, check counter availability with `telemetry` before making a paired comparison. The scorer and the two cache states are controlled by your application.
+If you already grade plain chat responses, try the [offline recorded chat example](../examples/recorded_chat/README.md) after installing this checkout. Run `llm-cachecheck chat demo` for four synthetic outcomes. For saved completions, check counter availability with `telemetry` before making a paired comparison. The scorer and the two cache states are controlled by your application.
 
 ## Collect comparable observations
 
@@ -97,7 +97,7 @@ python3 evaluation.py private/paired.csv --expected 2 --min-hit-percent 100
 
 The first command that invokes Python makes 12 requests, writes a private CSV
 and prints aggregate JSON. The second reads that CSV offline. With the
-package installed, use `llm-cachecheck-collect` and `llm-cachecheck-eval`
+package installed, use `llm-cachecheck collect` and `llm-cachecheck eval`
 in place of the two Python scripts. Use fresh paths for new evaluations.
 
 Replace the two illustrative rows with your own UTF-8 JSON Lines file, one
@@ -153,12 +153,12 @@ to audit the original replies.
 ## Compare scored builds in CI
 
 A release can lose one correct response and regain another while the total
-stays flat. The `llm-cachecheck-score-gate` command in 0.5.0 compares
+stays flat. The `llm-cachecheck score-gate` command in 0.5.0 compares
 two private CSVs and emits aggregate JSON. It uses no server, model,
 credentials or third-party Python packages. For ungraded probes, use
-`llm-cachecheck-compare`.
+`llm-cachecheck compare`.
 
-Try `llm-cachecheck-demo --score-gate` after installation. The example
+Try `llm-cachecheck demo --score-gate` after installation. The example
 contains one correct warm response out of two on each build. The new warm
 loss and a recovery on different questions still trigger review. The demo
 exits 0 if it reproduces this failure. The real command propagates the
@@ -172,7 +172,7 @@ For production, use an independently saved digest of your ordered questions
 and set the planned count before collecting.
 
 ```sh
-llm-cachecheck-score-gate private/baseline.csv private/candidate.csv \
+llm-cachecheck score-gate private/baseline.csv private/candidate.csv \
   --expected 2 --plan-sha256 fda81eab3b7a742dd402fe8f4accf615e50f1aaf401cf57aa1f9984a8b817671 \
   --min-correct 2 --junit release-check.xml
 ```
@@ -231,7 +231,7 @@ release rule. Use the original single-run evaluator for such studies.
 Both builds use the same ordered questions. Never drop rows to make the
 comparison pass. For example, the [Inspect GPU pilot](../../cachecheck-inspect-gsm8k/)
 was a single evaluation with 99 stable exposed items. Its first request
-was cold on both paths. Use `llm-cachecheck-eval` with the original
+was cold on both paths. Use `llm-cachecheck eval` with the original
 preselected threshold for that design.
 
 A split means only one path passed. Switching from warm-only to cold-only

@@ -32,7 +32,7 @@ litellm.completion(
 For a conversation of two calls:
 
 ```sh
-llm-cachecheck-convert calls.jsonl --session support-1 --expected 2 --target 2 --out support-1.jsonl
+llm-cachecheck convert calls.jsonl --session support-1 --expected 2 --target 2 --out support-1.jsonl
 ```
 
 `--expected` is the number of calls you made. `--target` is the call you want to test.

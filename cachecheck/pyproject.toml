@@ -11,7 +11,7 @@ requires-python = ">=3.8"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Aditi Patodiya" }]
-keywords = ["llm", "inference", "prefix caching", "kv cache", "prompt cache", "reproducibility", "nondeterminism", "llama.cpp", "vllm", "sglang", "ollama", "litellm", "openai", "anthropic", "bedrock"]
+keywords = ["llm", "inference", "prefix caching", "kv cache", "prompt cache", "reproducibility", "nondeterminism", "llama.cpp", "vllm", "sglang", "ollama", "litellm", "inspect ai", "openai", "anthropic", "bedrock"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -63,7 +63,10 @@ bypass-selection = true
 
 [tool.hatch.build.targets.wheel.force-include]
 "cachecheck.py" = "llm_cachecheck/__init__.py"
+"check.py" = "llm_cachecheck/check.py"
 "compare.py" = "llm_cachecheck/compare.py"
+"inspect_compare.py" = "llm_cachecheck/inspect_compare.py"
+"inspect_session.py" = "llm_cachecheck/inspect_session.py"
 "evaluation.py" = "llm_cachecheck/evaluation.py"
 "stability.py" = "llm_cachecheck/stability.py"
 "replay.py" = "llm_cachecheck/replay.py"
@@ -92,7 +95,7 @@ bypass-selection = true
 "examples/recorded_chat/demo.py" = "llm_cachecheck/chat_demo.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["cachecheck.py", "compare.py", "evaluation.py", "stability.py", "replay.py",
+include = ["cachecheck.py", "check.py", "compare.py", "inspect_compare.py", "inspect_session.py", "INSPECT.md", "evaluation.py", "stability.py", "replay.py",
            "STABILITY.md", "REPLAY.md", "REPEAT.md", "UPGRADE.md", "VLLM.md", "VLLM_RLT.md", "repeat.py", "fresh_server.py", "CONTROLS.md", "controls.py", "serial_trial.py", "test_*.py",
            "DOCTOR.md", "STUDY.md", "serial_collect.py", "doctor.py", "study.py",
            "LOCAL.md", "local_runtime.py", "local_servers.py", "CONVERT.md", "log_convert.py",

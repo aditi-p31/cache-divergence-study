@@ -10,7 +10,7 @@ Then pick a model and check it:
 
 ```sh
 ollama list
-llm-cachecheck-local --model TAG --n 3
+llm-cachecheck local --model TAG --n 3
 ```
 
 Replace `TAG` with a name from `ollama list`. `--n 3` is a quick first try. Leave it out to run all 20 conversations. You need Ollama 0.33.3 or newer.

@@ -34,12 +34,15 @@ class AgentSkill(unittest.TestCase):
         files = {module: name for name, module in re.findall(r'^"([^"]+)" = "llm_cachecheck/(\w+)\.py"$', project, re.M)}
         self.scripts = {command: files[module or "__init__"] for command, module in
                         re.findall(r'^(llm-cachecheck[\w-]*) = "llm_cachecheck\.?(\w*):main"$', project, re.M)}
+        self.scripts["llm-cachecheck-check"] = "check.py"
         self.help = {}
 
     def help_of(self, command):
         if command not in self.help:
             self.assertIn(command, self.scripts)
-            done = subprocess.run([sys.executable, "-B", os.path.join(HERE, self.scripts[command]), "--help"],
+            # Some commands show steps first. Their options stand in the help of each step.
+            step = {"llm-cachecheck-replay": ["run-all"], "llm-cachecheck-compare": ["a.eval"]}.get(command, [])
+            done = subprocess.run([sys.executable, "-B", os.path.join(HERE, self.scripts[command])] + step + ["--help"],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.help[command] = done.stdout + " --help"
@@ -49,14 +52,18 @@ class AgentSkill(unittest.TestCase):
         found = commands(self.text)
         self.assertGreater(len(found), 8)
         for words in found:
+            command = words[0]
+            if command == "llm-cachecheck" and len(words) > 1 and not words[1].startswith("--"):
+                command += "-" + words[1]       # llm-cachecheck NAME is the same as llm-cachecheck-NAME
+                self.assertIn(command, self.scripts)
             for word in words[1:]:
-                if word.startswith("--"):
-                    self.assertRegex(self.help_of(words[0]), re.escape(word) + r"(?![\w-])", " ".join(words))
+                if word.startswith("--") and word not in ("--help", "--version"):
+                    self.assertRegex(self.help_of(command), re.escape(word) + r"(?![\w-])", " ".join(words))
 
     def test_options_named_alone_exist(self):
         """The start options of the servers are not options of CacheCheck. They stand in the guides."""
         known = "".join(self.help_of(c) for c in ("llm-cachecheck", "llm-cachecheck-local", "llm-cachecheck-hosted"))
-        known += read(HERE, "README.md") + read(HERE, "VLLM.md")
+        known += read(HERE, "README.md") + read(HERE, "VLLM.md") + read(HERE, "reference", "README.md")
         for option in re.findall(r"`[^`\n]*?(--[a-z-]+)[^`\n]*`", self.text):
             self.assertRegex(known, re.escape(option) + r"(?![\w-])")
 

@@ -8,7 +8,7 @@ This runs offline, on three invented replies:
 
 ```sh
 pip install llm-cachecheck
-llm-cachecheck-doctor demo
+llm-cachecheck doctor demo
 ```
 
 Look for `"cached_tokens": [0, 16, 0]` and `preflight_passed`. That is the pattern of a healthy server: nothing from the cache at first, something on the repeat, nothing with the cache off.
@@ -27,7 +27,7 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 4. Check the three replies:
 
 ```sh
-llm-cachecheck-doctor preflight request.json first.json repeat.json off.json
+llm-cachecheck doctor preflight request.json first.json repeat.json off.json
 ```
 
 `preflight_passed` means you can go on. Now restart the servers before the real test.

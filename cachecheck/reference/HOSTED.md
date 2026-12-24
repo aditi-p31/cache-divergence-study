@@ -1,8 +1,8 @@
-# llm-cachecheck-hosted reference
+# llm-cachecheck hosted reference
 
 New here? Start with the [short guide](../HOSTED.md).
 
-A hosted model can read the start of your prompt from a prompt cache. `llm-cachecheck-hosted`
+A hosted model can read the start of your prompt from a prompt cache. `llm-cachecheck hosted`
 finds out, on your own prompts, whether the answer on a cache hit differs from the answer on a
 miss. It sends the same request several times with your key. It gives a verdict only where the
 provider's own usage numbers show which call read the cache.
@@ -74,7 +74,7 @@ An install with `--no-index` into a new virtual environment was done on 2026-12-
 Python 3.9.6 and 3.12.13. That file was built with `uv build`, not with `pip wheel`.
 
 It needs Python 3.8 or newer and no other package. Without an install, use
-`python3 hosted.py` in the folder `cachecheck/` in place of `llm-cachecheck-hosted`.
+`python3 hosted.py` in the folder `cachecheck/` in place of `llm-cachecheck hosted`.
 
 ## Try it without a key and without cost
 
@@ -89,7 +89,7 @@ In the second, use a made-up key:
 
 ```sh
 export STAND_IN_KEY=not-a-real-key
-llm-cachecheck-hosted --provider anthropic --model made-up --base-url http://127.0.0.1:8099 \
+llm-cachecheck hosted --provider anthropic --model made-up --base-url http://127.0.0.1:8099 \
   --key-env STAND_IN_KEY --n 1 --pause 0 --yes
 ```
 
@@ -154,7 +154,7 @@ model behind the profile, state it. Then a Claude model gets a verdict, and the 
 stated the model and that nothing checked it:
 
 ```sh
-llm-cachecheck-hosted --provider bedrock --region us-east-1 --model PROFILE_ARN \
+llm-cachecheck hosted --provider bedrock --region us-east-1 --model PROFILE_ARN \
   --profile-model anthropic.claude-haiku-5-5 --n 1 --dry-run
 ```
 
@@ -175,8 +175,8 @@ change. Put the name of your model in place of `MODEL`.
 
 ```sh
 export ANTHROPIC_API_KEY=...
-llm-cachecheck-hosted --provider anthropic --model MODEL --n 1 --dry-run
-llm-cachecheck-hosted --provider anthropic --model MODEL --n 1 --yes
+llm-cachecheck hosted --provider anthropic --model MODEL --n 1 --dry-run
+llm-cachecheck hosted --provider anthropic --model MODEL --n 1 --yes
 ```
 
 **OpenAI** (GPT-5.6 and later). Largest spend: 21 calls, 139,938 input tokens, 21,504 output
@@ -184,8 +184,8 @@ tokens. Use `openai-chat` for Chat Completions.
 
 ```sh
 export OPENAI_API_KEY=...
-llm-cachecheck-hosted --provider openai-responses --model MODEL --n 1 --dry-run
-llm-cachecheck-hosted --provider openai-responses --model MODEL --n 1 --yes
+llm-cachecheck hosted --provider openai-responses --model MODEL --n 1 --dry-run
+llm-cachecheck hosted --provider openai-responses --model MODEL --n 1 --yes
 ```
 
 **Azure OpenAI.** `MODEL` is the name of your deployment. Largest spend: 21 calls, 139,938 input
@@ -194,8 +194,8 @@ tokens, 21,504 output tokens.
 ```sh
 export AZURE_OPENAI_API_KEY=...
 export AZURE_ROOT=https://YOUR-RESOURCE-NAME.openai.azure.com/openai/v1
-llm-cachecheck-hosted --provider azure --base-url "$AZURE_ROOT" --model MODEL --n 1 --dry-run
-llm-cachecheck-hosted --provider azure --base-url "$AZURE_ROOT" --model MODEL --n 1 --yes
+llm-cachecheck hosted --provider azure --base-url "$AZURE_ROOT" --model MODEL --n 1 --dry-run
+llm-cachecheck hosted --provider azure --base-url "$AZURE_ROOT" --model MODEL --n 1 --yes
 ```
 
 **Amazon Bedrock**, with a Bedrock API key. `MODEL` is the ID of an Anthropic Claude model. Any
@@ -204,16 +204,16 @@ tokens, 21,504 output tokens.
 
 ```sh
 export AWS_BEARER_TOKEN_BEDROCK=...
-llm-cachecheck-hosted --provider bedrock --region us-east-1 --model MODEL --n 1 --dry-run
-llm-cachecheck-hosted --provider bedrock --region us-east-1 --model MODEL --n 1 --yes
+llm-cachecheck hosted --provider bedrock --region us-east-1 --model MODEL --n 1 --dry-run
+llm-cachecheck hosted --provider bedrock --region us-east-1 --model MODEL --n 1 --yes
 ```
 
 **DeepSeek.** Largest spend: 19 calls, 112,672 input tokens, 4,864 output tokens.
 
 ```sh
 export DEEPSEEK_API_KEY=...
-llm-cachecheck-hosted --provider deepseek --model MODEL --n 1 --dry-run
-llm-cachecheck-hosted --provider deepseek --model MODEL --n 1 --yes
+llm-cachecheck hosted --provider deepseek --model MODEL --n 1 --dry-run
+llm-cachecheck hosted --provider deepseek --model MODEL --n 1 --yes
 ```
 
 **Google Gemini.** Observations only, so it exits 2. Largest spend: 14 calls, 318,403 input
@@ -221,8 +221,8 @@ tokens, 14,336 output tokens.
 
 ```sh
 export GEMINI_API_KEY=...
-llm-cachecheck-hosted --provider gemini --model MODEL --n 1 --dry-run
-llm-cachecheck-hosted --provider gemini --model MODEL --n 1 --yes
+llm-cachecheck hosted --provider gemini --model MODEL --n 1 --dry-run
+llm-cachecheck hosted --provider gemini --model MODEL --n 1 --yes
 ```
 
 **Fireworks**, as an example of a compatible service. Largest spend: 19 calls, 112,672 input
@@ -231,9 +231,9 @@ tokens, 4,864 output tokens.
 ```sh
 export FIREWORKS_API_KEY=...
 export FIREWORKS_ROOT=https://api.fireworks.ai/inference/v1
-llm-cachecheck-hosted --provider compatible --base-url "$FIREWORKS_ROOT" --key-env FIREWORKS_API_KEY \
+llm-cachecheck hosted --provider compatible --base-url "$FIREWORKS_ROOT" --key-env FIREWORKS_API_KEY \
   --isolation-field prompt_cache_isolation_key --model MODEL --n 1 --dry-run
-llm-cachecheck-hosted --provider compatible --base-url "$FIREWORKS_ROOT" --key-env FIREWORKS_API_KEY \
+llm-cachecheck hosted --provider compatible --base-url "$FIREWORKS_ROOT" --key-env FIREWORKS_API_KEY \
   --isolation-field prompt_cache_isolation_key --model MODEL --n 1 --yes
 ```
 
@@ -244,7 +244,7 @@ To look for a difference that shows only in some prompts, use more prompts.
 ## Your own prompts
 
 ```sh
-llm-cachecheck-hosted --provider anthropic --model MODEL --probes my_probes.jsonl --dry-run
+llm-cachecheck hosted --provider anthropic --model MODEL --probes my_probes.jsonl --dry-run
 ```
 
 The file has one conversation per line, in the format of `llm-cachecheck --probes`:
@@ -675,7 +675,7 @@ were valid by then and a difference in one of them was confirmed.
 ## Check saved calls, without a key
 
 ```sh
-llm-cachecheck-hosted --provider anthropic --from-responses FOLDER
+llm-cachecheck hosted --provider anthropic --from-responses FOLDER
 ```
 
 **A report never replaces a file of another kind.** Without `--out`, the earlier `cachecheck_hosted_report.json` and `.md` are
@@ -718,7 +718,7 @@ Anthropic from [examples/hosted/](../examples/hosted/README.md):
 python3 save_anthropic.py MODEL first-question.txt calls
 python3 save_anthropic.py MODEL first-question.txt again
 mv again/first-question calls/first-question/confirm
-llm-cachecheck-hosted --provider anthropic --from-responses calls
+llm-cachecheck hosted --provider anthropic --from-responses calls
 ```
 
 `--no-confirm` lets one test decide. A folder that `--save` wrote keeps the choice of its run.
@@ -771,7 +771,7 @@ as test cases for a CI system.
 The recommended gate is `--n 5 --repeats 3`, with exit 1 as the only failure:
 
 ```sh
-llm-cachecheck-hosted --provider anthropic --model MODEL --n 5 --repeats 3 --max-calls 80 \
+llm-cachecheck hosted --provider anthropic --model MODEL --n 5 --repeats 3 --max-calls 80 \
   --no-text --out cachecheck.json --junit cachecheck-junit.xml --yes
 ```
 
@@ -924,7 +924,7 @@ https://docs.mistral.ai/inference/conversations/advanced/prompt-caching.
 
 ## All options
 
-`llm-cachecheck-hosted --help` explains each one: `--provider`, `--model`, `--from-responses`,
+`llm-cachecheck hosted --help` explains each one: `--provider`, `--model`, `--from-responses`,
 `--dry-run`, `--yes`, `--key-env`, `--base-url`, `--region`, `--anthropic-version`, `--miss-by`,
 `--isolation-field`, `--profile-model`, `--probes`, `--short-answers`, `--n`, `--repeats`, `--confirm`, `--no-confirm`,
 `--prompt-tokens`, `--max-tokens`, `--temperature`,

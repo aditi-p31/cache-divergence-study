@@ -25,7 +25,7 @@ _ROLES = ("first", "repeat", "off")
 _LIMITS = ["reported_counts_only", "confirm_launch_settings_and_isolation_separately"]
 
 _GUIDANCE = {
-    "invalid_arguments": "Run llm-cachecheck-doctor --help. Choose --preflight or --expected N for join.",
+    "invalid_arguments": "Run llm-cachecheck doctor --help. Choose --preflight or --expected N for join.",
     "invalid_input": "Check local UTF-8 JSON, file sizes and field types. Keep private inputs unchanged.",
     "invalid_reply": "Use complete, untruncated raw chat replies with a single successful assistant choice.",
     "invalid_request": "Use the original greedy, nonstreaming serial chat request with an explicit token limit.",
@@ -256,7 +256,7 @@ def _demo():
 
 
 def _cli(argv):
-    parser = replay._Parser(prog="llm-cachecheck-doctor", description=__doc__, allow_abbrev=False)
+    parser = replay._Parser(prog="llm-cachecheck doctor", description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True, parser_class=replay._Parser)
     commands.add_parser("demo", help="Try a synthetic three-request join offline", allow_abbrev=False)
@@ -273,8 +273,8 @@ def _cli(argv):
     if not argv:
         return _report("guidance", python_version=".".join(map(str, sys.version_info[:3])),
                        private_output_supported=os.name == "posix",
-                       next_step="Run llm-cachecheck-doctor demo offline. For your server, save three raw replies to one fixed request on isolated fresh processes, twice with caching enabled then once disabled.",
-                       check="llm-cachecheck-doctor preflight request.json first.json repeat.json off.json")
+                       next_step="Run llm-cachecheck doctor demo offline. For your server, save three raw replies to one fixed request on isolated fresh processes, twice with caching enabled then once disabled.",
+                       check="llm-cachecheck doctor preflight request.json first.json repeat.json off.json")
     _require(argv.count("--preflight") <= 1, "invalid_arguments")
     args = parser.parse_args(argv)
     if args.command == "demo":

@@ -777,7 +777,7 @@ def _upstream(value):
 
 
 def _cli(argv):
-    parser = replay._Parser(prog="llm-cachecheck-record", description=__doc__, allow_abbrev=False,
+    parser = replay._Parser(prog="llm-cachecheck record", description=__doc__, allow_abbrev=False,
                             formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--upstream", action=replay._Once, required=True, metavar="URL",

@@ -231,7 +231,7 @@ class _PolicyValue(argparse.Action):
 
 
 def main(argv=None):
-    parser = _Parser(prog="llm-cachecheck-eval", description=__doc__, allow_abbrev=False)
+    parser = _Parser(prog="llm-cachecheck eval", description=__doc__, allow_abbrev=False)
     parser.add_argument("file", help="paired CSV, its fields are in reference/EVALUATION.md")
     parser.add_argument("--expected", type=int, required=True, action=_PolicyValue,
                         help="planned question count")

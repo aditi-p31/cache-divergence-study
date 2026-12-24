@@ -306,7 +306,7 @@ def main(argv=None, *, _legacy=False):
         from . import serial_collect
     else:
         import serial_collect
-    parser = st._Parser(prog="llm-cachecheck-serial", description=__doc__, allow_abbrev=False)
+    parser = st._Parser(prog="llm-cachecheck serial", description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=controls.__version__)
     commands = parser.add_subparsers(required=True, dest="command")
     commands.add_parser("demo", help="Recheck local model measurements offline")

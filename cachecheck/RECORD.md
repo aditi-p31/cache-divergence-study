@@ -3,7 +3,7 @@
 Put the recorder between your app and its model server. It saves the conversation, so you can replay it on a warm server and on a freshly started one, and see if the answers change.
 
 ```
-your app  ->  llm-cachecheck-record  ->  your model server
+your app  ->  llm-cachecheck record  ->  your model server
 ```
 
 It records chat completion calls from an app in any language. Your app needs a new base URL and nothing else to install. For the replay you need a model server on your own computer that you can restart.
@@ -17,7 +17,7 @@ pip install -U llm-cachecheck
 Give it the base URL that your app uses now:
 
 ```sh
-llm-cachecheck-record --upstream http://127.0.0.1:8080/v1 --out recording
+llm-cachecheck record --upstream http://127.0.0.1:8080/v1 --out recording
 ```
 
 ## 2. Run one conversation
@@ -39,7 +39,7 @@ Use `temperature=0`, set a token limit and turn streaming off. Two turns are eno
 The recorder prints your next command:
 
 ```
-Next: llm-cachecheck-replay import recording/trace-1.jsonl --expected 2 --target 2 --out recording/trace-1-plan.json
+Next: llm-cachecheck replay import recording/trace-1.jsonl --expected 2 --target 2 --out recording/trace-1-plan.json
 ```
 
 Run it. It saves a plan, which you can now [replay on your server](REPLAY.md#2-run-it).

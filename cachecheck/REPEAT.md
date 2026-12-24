@@ -18,7 +18,7 @@ pip install -U llm-cachecheck
 **2. Run it.** Give the command that starts your server, and the flag that turns its cache off:
 
 ```bash
-llm-cachecheck-repeat prompts.jsonl --model MODEL --passes 5 \
+llm-cachecheck repeat prompts.jsonl --model MODEL --passes 5 \
     --base-url http://127.0.0.1:8000 \
     --start "vllm serve MODEL --port 8000 --generation-config vllm" \
     --cache-off="--no-enable-prefix-caching"

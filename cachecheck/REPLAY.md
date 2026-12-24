@@ -4,7 +4,7 @@ Replay a saved conversation twice on your own server: once with its cache, and o
 
 ```sh
 pip install llm-cachecheck
-llm-cachecheck-replay demo
+llm-cachecheck replay demo
 ```
 
 The demo needs no server. For your own conversation you need a plan file and a model server on your computer.
@@ -20,7 +20,7 @@ The demo needs no server. For your own conversation you need a plan file and a m
 Then check it. Nothing is sent yet:
 
 ```sh
-llm-cachecheck-replay validate plan.json
+llm-cachecheck replay validate plan.json
 ```
 
 <a id="2-run-it-four-times"></a>
@@ -29,7 +29,7 @@ llm-cachecheck-replay validate plan.json
 Stop your server. Then give the command that starts it, with prompt caching on:
 
 ```sh
-llm-cachecheck-replay run-all plan.json --out-dir result \
+llm-cachecheck replay run-all plan.json --out-dir result \
     --base-url http://127.0.0.1:8080/v1 \
     --start "llama-server -m model.gguf --alias NAME --port 8080"
 ```

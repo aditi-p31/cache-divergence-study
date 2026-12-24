@@ -2,16 +2,16 @@
 
 Every option, field and limit. New here? Start with the [short guide](../STUDY.md).
 
-Use `llm-cachecheck-study` to examine one or two [serial trials](../examples/serial_trial/README.md)
+Use `llm-cachecheck study` to examine one or two [serial trials](../examples/serial_trial/README.md)
 offline. Each trial has a frozen plan and two logs, one with prefix caching
 enabled and one with it disabled. Only aggregate results go to standard output.
 The command makes no model requests. It does not change the existing
-`llm-cachecheck-serial check` decision.
+`llm-cachecheck serial check` decision.
 
 ## Try the recorded example
 
 ```sh
-llm-cachecheck-study demo
+llm-cachecheck study demo
 ```
 
 From the `cachecheck/` source directory use `python3 study.py demo`.
@@ -57,7 +57,7 @@ The key is a UTF-8 JSON object up to 8 MiB. The price example uses this key.
 ## Inspect a single run
 
 ```sh
-llm-cachecheck-study check frozen.json enabled.jsonl disabled.jsonl \
+llm-cachecheck study check frozen.json enabled.jsonl disabled.jsonl \
   --plan-sha256 "$PLAN_SHA256" --answers answers.json --answers-sha256 "$ANSWERS_SHA256" \
   --top-k 2 --min-reuse-percent 70
 ```
@@ -114,7 +114,7 @@ reveal inputs. A pair of aggregate reports cannot establish whether the
 same probes changed.
 
 ```sh
-llm-cachecheck-study compare site-a/frozen.json site-a/on.jsonl site-a/off.jsonl \
+llm-cachecheck study compare site-a/frozen.json site-a/on.jsonl site-a/off.jsonl \
   site-b/frozen.json site-b/on.jsonl site-b/off.jsonl \
   --plan-sha256 "$A_SHA256" --other-plan-sha256 "$B_SHA256" --top-k 2
 ```

@@ -2,8 +2,8 @@
 
 New here? Start with the [short guide](../CONVERT.md).
 
-`llm-cachecheck-replay import` needs a trace with one row per model call. See
-[REPLAY.md](../REPLAY.md). `llm-cachecheck-convert` makes that trace from a log
+`llm-cachecheck replay import` needs a trace with one row per model call. See
+[REPLAY.md](../REPLAY.md). `llm-cachecheck convert` makes that trace from a log
 that LiteLLM wrote through a small callback. It works offline and sends nothing.
 
 A replay means something only if it sends the request your application really
@@ -39,9 +39,9 @@ cd cache-divergence-study && git sparse-checkout set cachecheck && cd cachecheck
 Then run in this folder:
 
 ```sh
-llm-cachecheck-convert examples/request_logs/litellm_calls.jsonl --session openai-tool --expected 3 --target 2 --out trace.jsonl
-llm-cachecheck-replay import trace.jsonl --expected 3 --target 2
-llm-cachecheck-replay import trace.jsonl --expected 3 --target 2 --out converted-plan.json
+llm-cachecheck convert examples/request_logs/litellm_calls.jsonl --session openai-tool --expected 3 --target 2 --out trace.jsonl
+llm-cachecheck replay import trace.jsonl --expected 3 --target 2
+llm-cachecheck replay import trace.jsonl --expected 3 --target 2 --out converted-plan.json
 ```
 
 The first command writes `trace.jsonl` and prints the second command. The second
@@ -50,7 +50,7 @@ The third does not overwrite an existing file. The reason is then
 `file_or_transport_error`.
 
 Without an install, use `python3 log_convert.py` and `python3 replay.py`. The printed
-command then has the full path of `replay.py`. If `llm-cachecheck-replay` is not on your
+command then has the full path of `replay.py`. If `llm-cachecheck replay` is not on your
 `PATH`, it starts with the path of the environment's Python.
 
 ## Log your own calls
@@ -74,7 +74,7 @@ for question in ("Which season follows winter?", "And the next one?"):
 Then convert it. Two calls were made, and the restart comes before the second:
 
 ```sh
-llm-cachecheck-convert calls.jsonl --session support-1 --expected 2 --target 2 --out support-1.jsonl
+llm-cachecheck convert calls.jsonl --session support-1 --expected 2 --target 2 --out support-1.jsonl
 ```
 
 A session needs at least two calls. Check that `calls.jsonl` grows by one row per

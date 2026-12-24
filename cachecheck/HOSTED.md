@@ -12,8 +12,8 @@ Then set your key and check one conversation:
 
 ```sh
 export ANTHROPIC_API_KEY=...
-llm-cachecheck-hosted --provider anthropic --model MODEL --n 1 --dry-run
-llm-cachecheck-hosted --provider anthropic --model MODEL --n 1 --yes
+llm-cachecheck hosted --provider anthropic --model MODEL --n 1 --dry-run
+llm-cachecheck hosted --provider anthropic --model MODEL --n 1 --yes
 ```
 
 Replace `MODEL` with a name from your provider. `--dry-run` prints the plan and sends nothing. The last line sends paid calls. [Commands for OpenAI, Azure, Bedrock, DeepSeek, Fireworks and Gemini](reference/HOSTED.md#first-run)
@@ -22,7 +22,7 @@ OpenAI's `gpt-6-luna` gave a clear result with short answers. The 30 calls cost 
 
 ```sh
 export OPENAI_API_KEY=...
-llm-cachecheck-hosted --provider openai --model gpt-6-luna --short-answers --extra-body '{"reasoning_effort": "none"}' --yes
+llm-cachecheck hosted --provider openai --model gpt-6-luna --short-answers --extra-body '{"reasoning_effort": "none"}' --yes
 ```
 
 ## What you see

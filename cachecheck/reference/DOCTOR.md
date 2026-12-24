@@ -2,13 +2,13 @@
 
 Every option, field and limit. New here? Start with the [short guide](../DOCTOR.md).
 
-Use `llm-cachecheck-doctor` with saved, nonstreaming chat responses. All checks
+Use `llm-cachecheck doctor` with saved, nonstreaming chat responses. All checks
 run offline. The command never opens a network connection, starts a server
 or changes a captured response. Keep the original files private.
 
 ```sh
-llm-cachecheck-doctor
-llm-cachecheck-doctor demo
+llm-cachecheck doctor
+llm-cachecheck doctor demo
 ```
 
 The first command prints the installed version, Python version and a next step.
@@ -26,7 +26,7 @@ once. Save the three original JSON replies **before** any SDK supplies defaults.
 Verify the requests, process identities, routing and effective settings separately.
 
 ```sh
-llm-cachecheck-doctor preflight request.json first.json repeat.json off.json
+llm-cachecheck doctor preflight request.json first.json repeat.json off.json
 ```
 
 A pass requires measured zero, positive reuse and measured zero, respectively.
@@ -91,8 +91,8 @@ the original planned count using `--expected` so paired omissions are caught.
 Do not infer it from a partial export.
 
 ```sh
-llm-cachecheck-doctor join captures.jsonl events.jsonl --preflight
-llm-cachecheck-doctor join trial.jsonl engine.jsonl --expected 60
+llm-cachecheck doctor join captures.jsonl events.jsonl --preflight
+llm-cachecheck doctor join trial.jsonl engine.jsonl --expected 60
 ```
 
 For a real collector, the following Python fragment illustrates the mapping.
@@ -139,7 +139,7 @@ replaced.
 
 ```sh
 umask 077
-llm-cachecheck-doctor join trial.jsonl engine.jsonl --expected 60 --out derived.jsonl
+llm-cachecheck doctor join trial.jsonl engine.jsonl --expected 60 --out derived.jsonl
 ```
 
 Each output row contains the capture fields plus `count_source`. For

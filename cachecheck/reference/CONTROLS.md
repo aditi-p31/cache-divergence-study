@@ -18,9 +18,9 @@ passes without per-request counters, use the [stability report](STABILITY.md).
 From the `cachecheck` source directory after installing this checkout, run
 
 ```sh
-llm-cachecheck-controls demo
-llm-cachecheck-controls schedule examples/controls/plan.json
-llm-cachecheck-controls check examples/controls/plan.json examples/controls/observations.jsonl
+llm-cachecheck controls demo
+llm-cachecheck controls schedule examples/controls/plan.json
+llm-cachecheck controls check examples/controls/plan.json examples/controls/observations.jsonl
 ```
 
 You can substitute `python3 controls.py` for the installed command. All three
@@ -118,7 +118,7 @@ floating-point counts are rejected.
 
 ## Interpret the report
 
-Run `llm-cachecheck-controls check PLAN.json OBSERVATIONS.jsonl` or use
+Run `llm-cachecheck controls check PLAN.json OBSERVATIONS.jsonl` or use
 `controls.analyze(plan, rows)` with decoded objects. The Python API raises
 `ValueError` for malformed input. The CLI prints one JSON result.
 

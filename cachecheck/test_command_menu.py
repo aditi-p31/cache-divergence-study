@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import cachecheck as cc
+import check
 from examples import scored_pairs
 
 
@@ -16,23 +17,26 @@ class Menu(unittest.TestCase):
         entries = re.findall(r'^llm-cachecheck-([\w-]+) = "llm_cachecheck\.(\w+):main"$',
                              project, re.M)
         self.assertTrue(entries)
-        self.assertEqual(dict(entries), cc._COMMANDS)
-        self.assertEqual(len(entries), sum(len(group) for _, group in cc._COMMAND_GROUPS))
+        # check is the only command without a second name.
+        self.assertEqual(dict(entries, check="check"), cc._COMMANDS)
+        self.assertEqual(len(entries) + 1, sum(len(group) for _, group in cc._COMMAND_GROUPS))
 
     def test_help_offline_and_readable(self):
         with patch.object(cc, "__package__", "llm_cachecheck"), \
              patch.object(cc, "http_json", side_effect=AssertionError), \
              contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cc.main(["help"]), 0)
-            menu = out.getvalue()
             for command in cc._COMMANDS:
-                self.assertRegex(menu, "(?m)^  " + re.escape(command) + " +")
-            out.seek(0)
-            out.truncate()
-            with self.assertRaises(SystemExit) as exc:
-                cc.main(["--help"])
-            self.assertEqual(exc.exception.code, 0)
-            self.assertIn(menu.strip(), out.getvalue())
+                self.assertRegex(out.getvalue(), "(?m)^  llm-cachecheck " + re.escape(command) + " +")
+
+    def test_help_for_one_command(self):
+        with patch.object(cc, "__package__", "llm_cachecheck"), patch("importlib.import_module") as load:
+            load.return_value.main.return_value = 0
+            self.assertEqual(cc.main(["help", "replay"]), 0)
+            load.return_value.main.assert_called_once_with(["--help"])
+        with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
+            check.main(["--all-options"])
+        self.assertIn("--skip-hit-check", out.getvalue())
 
     def test_subcommands_forward_arguments_and_status(self):
         with patch.object(cc, "__package__", "llm_cachecheck"):

@@ -85,7 +85,7 @@ def show(archive, summary, shown=9):
     cachecheck.show_change(cachecheck.PROBES[shown][1], archive["probes"][shown])
     print("\nEach answer came back unchanged when the request was repeated.")
     print("Prompt caching changed %d of %d answers." % (summary["probes_diverged"], summary["probes_valid"]))
-    print("\nNow try your own server:\n  llm-cachecheck --base-url http://127.0.0.1:8080")
+    print("\nNow try your own server:\n  llm-cachecheck check")
 
 
 def main(argv=None):

@@ -2,7 +2,7 @@
 
 New here? Start with the [short guide](../LOCAL.md).
 
-`llm-cachecheck-local` sends the CacheCheck conversations to a server on your own
+`llm-cachecheck local` sends the CacheCheck conversations to a server on your own
 computer. It compares the answer to the second turn on two paths:
 
 - **Warm.** The model stays loaded after the first turn.
@@ -12,8 +12,8 @@ computer. It compares the answer to the second turn on two paths:
 **First ask if a verdict is possible on your server.** This takes one short exchange:
 
 ```sh
-llm-cachecheck-local --model TAG --preflight                                     # Ollama
-llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:1234 \
+llm-cachecheck local --model TAG --preflight                                     # Ollama
+llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:1234 \
   --model MODEL --unload-call lmstudio --preflight                               # LM Studio
 ```
 
@@ -137,7 +137,7 @@ Python 3.9.6 and 3.12.13. That file was built with `uv build`, not with `pip whe
 
 ```sh
 ollama list
-llm-cachecheck-local --model TAG
+llm-cachecheck local --model TAG
 ```
 
 Use a tag exactly as `ollama list` shows it. The command never downloads a
@@ -340,18 +340,18 @@ and `--cold-command` on a real server other than Ollama.
 
 | Server | Does a reply report reused prompt tokens? | Documented call to unload or reload | What this command can give | Command to try first | Run by us |
 |---|---|---|---|---|---|
-| LM Studio [1] | The page does not say | `POST /api/v1/models/unload`. A request loads the model again if Just-In-Time loading is on | A verdict only if your version sends one of the fields below. The pages do not name one. If it sends none, observations only | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:1234 --model MODEL --unload-call lmstudio --preflight` | not run |
-| MLX LM server [2] | Yes by the source, also when it is 0: `usage.prompt_tokens_details.cached_tokens`. The guide of the server does not list it | The page does not say | A verdict, with a cold command | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:8080 --model MODEL --cold-command "sh restart.sh SERVER ARGS" --preflight` | not run |
-| LocalAI [3] | Only when it is above 0, by the source: `usage.prompt_tokens_details.cached_tokens` | `POST /backend/shutdown` | Observations only. A cold request never says 0, so it proves nothing | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:8080 --model MODEL --preflight` | not run |
-| Jan [4] | The page does not say | The page does not say | Observations only, as far as the page goes. The first check shows if it reports reuse | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:1337 --model MODEL --preflight` | not run |
-| KoboldCpp [5] | No. By the source, a chat reply has three counts and this is none of them | `POST /api/admin/reload_config`, if started with `--admin`. By the source, a folder given with `--admindir` must exist. Without that option the program uses its own folder | Observations only | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:5001 --model MODEL --preflight` | not run |
-| TabbyAPI [6] | Yes by the source: `usage.prompt_tokens_details.cached_tokens` and `timings.cache_n`. It is also 0 if the engine gives no number | `POST /v1/model/unload` and `POST /v1/model/load` | A verdict. Preset | `llm-cachecheck-local --runtime tabbyapi --model MODEL --key-env NAME --preflight` | not run |
-| llamafile [7] | Yes: `timings.cache_n` in the example reply | The page does not say | A verdict, with a cold command | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:8080 --model MODEL --cold-command "sh restart.sh SERVER ARGS" --preflight` | not run |
-| Docker Model Runner [8] | The page does not say | The command `docker model unload MODEL` | A verdict only if your version sends one of the fields below. If not, observations only | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:12434/engines --model MODEL --cold-command "docker model unload MODEL" --preflight` | not run |
-| text-generation-webui [9] | No. By the source, a reply has three counts and this is none of them | `POST /v1/internal/model/load` | Observations only | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:5000 --model MODEL --preflight` | not run |
-| Lemonade [10] | Yes, when the engine reports it: `usage.prompt_tokens_details.cached_tokens`, `timings.cache_n` and `x_lemonade_context.cached_prompt_tokens` | `POST /v1/unload`. A chat request loads the model again | A verdict, if the engine reports it. Preset | `llm-cachecheck-local --runtime lemonade --model MODEL --preflight` | not run |
-| GPT4All [11] | No. By the source, a reply has three counts and this is none of them | The page does not say | Nothing. By the source (`server.cpp`, lines 174 to 176) the server refuses the field `seed`, which this command always sends. Every request then fails | `llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:4891 --model MODEL --preflight` | not run |
-| Ollama, its OpenAI-compatible API [12] | Yes by the source of 0.40.25: `usage.prompt_tokens_details.cached_tokens`. The page of this API does not say | `keep_alive` 0 on Ollama's own API | A verdict. Preset | `llm-cachecheck-local --runtime ollama-openai --model TAG --preflight` | [run](#what-was-run) |
+| LM Studio [1] | The page does not say | `POST /api/v1/models/unload`. A request loads the model again if Just-In-Time loading is on | A verdict only if your version sends one of the fields below. The pages do not name one. If it sends none, observations only | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:1234 --model MODEL --unload-call lmstudio --preflight` | not run |
+| MLX LM server [2] | Yes by the source, also when it is 0: `usage.prompt_tokens_details.cached_tokens`. The guide of the server does not list it | The page does not say | A verdict, with a cold command | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:8080 --model MODEL --cold-command "sh restart.sh SERVER ARGS" --preflight` | not run |
+| LocalAI [3] | Only when it is above 0, by the source: `usage.prompt_tokens_details.cached_tokens` | `POST /backend/shutdown` | Observations only. A cold request never says 0, so it proves nothing | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:8080 --model MODEL --preflight` | not run |
+| Jan [4] | The page does not say | The page does not say | Observations only, as far as the page goes. The first check shows if it reports reuse | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:1337 --model MODEL --preflight` | not run |
+| KoboldCpp [5] | No. By the source, a chat reply has three counts and this is none of them | `POST /api/admin/reload_config`, if started with `--admin`. By the source, a folder given with `--admindir` must exist. Without that option the program uses its own folder | Observations only | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:5001 --model MODEL --preflight` | not run |
+| TabbyAPI [6] | Yes by the source: `usage.prompt_tokens_details.cached_tokens` and `timings.cache_n`. It is also 0 if the engine gives no number | `POST /v1/model/unload` and `POST /v1/model/load` | A verdict. Preset | `llm-cachecheck local --runtime tabbyapi --model MODEL --key-env NAME --preflight` | not run |
+| llamafile [7] | Yes: `timings.cache_n` in the example reply | The page does not say | A verdict, with a cold command | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:8080 --model MODEL --cold-command "sh restart.sh SERVER ARGS" --preflight` | not run |
+| Docker Model Runner [8] | The page does not say | The command `docker model unload MODEL` | A verdict only if your version sends one of the fields below. If not, observations only | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:12434/engines --model MODEL --cold-command "docker model unload MODEL" --preflight` | not run |
+| text-generation-webui [9] | No. By the source, a reply has three counts and this is none of them | `POST /v1/internal/model/load` | Observations only | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:5000 --model MODEL --preflight` | not run |
+| Lemonade [10] | Yes, when the engine reports it: `usage.prompt_tokens_details.cached_tokens`, `timings.cache_n` and `x_lemonade_context.cached_prompt_tokens` | `POST /v1/unload`. A chat request loads the model again | A verdict, if the engine reports it. Preset | `llm-cachecheck local --runtime lemonade --model MODEL --preflight` | not run |
+| GPT4All [11] | No. By the source, a reply has three counts and this is none of them | The page does not say | Nothing. By the source (`server.cpp`, lines 174 to 176) the server refuses the field `seed`, which this command always sends. Every request then fails | `llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:4891 --model MODEL --preflight` | not run |
+| Ollama, its OpenAI-compatible API [12] | Yes by the source of 0.40.25: `usage.prompt_tokens_details.cached_tokens`. The page of this API does not say | `keep_alive` 0 on Ollama's own API | A verdict. Preset | `llm-cachecheck local --runtime ollama-openai --model TAG --preflight` | [run](#what-was-run) |
 
 Put your own values in place of `MODEL`, `TAG`, `NAME` and `SERVER ARGS`. Use the model name that your
 server lists at `/v1/models`. If the first check says yes or not clear, run the same command without
@@ -432,7 +432,7 @@ Start the server with it once, then give the same line to the command. For the M
 
 ```sh
 sh restart.sh mlx_lm.server --model MODEL --port 8080
-llm-cachecheck-local --runtime openai-compatible --base-url http://127.0.0.1:8080 --model MODEL \
+llm-cachecheck local --runtime openai-compatible --base-url http://127.0.0.1:8080 --model MODEL \
   --cold-command "sh restart.sh mlx_lm.server --model MODEL --port 8080" --preflight
 ```
 

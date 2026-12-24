@@ -1160,59 +1160,108 @@ class _ProbeValue(argparse.Action):
 
 # Keep the menu and dispatch in sync. No plugin lookup or imports from user input.
 _COMMAND_GROUPS = (
-    ("Check a server", (
-        ("demo", "demo", "try saved responses offline"),
-        ("doctor", "doctor", "check the cache counters"),
-        ("local", "local_runtime", "test a local runtime"),
-        ("hosted", "hosted", "plan a hosted test with --dry-run"),
-        ("repeat", "repeat", "compare repeated answers"),
+    ("Start here", (
+        ("demo", "demo", "see it work, no server needed"),
+        ("check", "check", "test your model server"),
+        ("compare", "compare", "see what changed between two runs"),
+        ("replay", "replay", "test your own agent session after a restart"),
     )),
-    ("Analyze saved data", (
-        ("convert", "log_convert", "convert recorded logs"),
-        ("scores", "scores", "summarize paired scores"),
-        ("stability", "stability", "check ranking or label stability"),
-        ("controls", "controls", "compare matched probes"),
-        ("study", "study", "measure decision changes across sites"),
+    ("Look closer at a server", (
+        ("repeat", "repeat", "ask many times, or many at once"),
+        ("hosted", "hosted", "test a paid API, with the number of calls shown first"),
+        ("local", "local_runtime", "choose the local server settings yourself"),
+        ("doctor", "doctor", "see if the cache numbers can be trusted"),
+        ("serial", "serial_trial", "run a fixed order of requests"),
     )),
-    ("Capture or replay requests", (
-        ("record", "record", "record requests through a local proxy"),
-        ("replay", "replay", "replay a session after a restart"),
-        ("serial", "serial_trial", "test ordered requests across passes"),
+    ("Use your own conversations", (
+        ("record", "record", "record what your app sends"),
+        ("convert", "log_convert", "turn LiteLLM logs into conversations"),
+        ("chat", "recorded_chat", "check recorded chats again"),
     )),
-    ("Compare releases", (
-        ("compare", "compare", "find new differences in two reports"),
-        ("chat", "recorded_chat", "check recorded chat results"),
-        ("collect", "collect", "collect paired evaluation data"),
-        ("eval", "evaluation", "evaluate paired answers"),
-        ("score-gate", "score_gate", "check for lost answers"),
+    ("Check scores and decisions", (
+        ("collect", "collect", "answer your questions with and without the cache"),
+        ("eval", "evaluation", "see if a grade changed"),
+        ("score-gate", "score_gate", "stop a release that lost a right answer"),
+        ("scores", "scores", "sum up a file of scores"),
+        ("stability", "stability", "see if a ranking or label holds"),
+        ("controls", "controls", "compare with matched examples"),
+        ("study", "study", "join results from several places"),
     )),
 )
 _COMMANDS = {name: module for _, group in _COMMAND_GROUPS for name, module, _ in group}
+_GUIDES = "https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck"
 
 
-def _menu():
-    lines = ["Try saved answers offline with llm-cachecheck demo.",
-             "For an ordered trial, use llm-cachecheck serial demo.",
-             "Run llm-cachecheck COMMAND --help for details."]
-    for title, group in _COMMAND_GROUPS:
+def _menu(groups=_COMMAND_GROUPS):
+    lines = []
+    for title, group in groups:
         lines.extend(("", title))
-        lines.extend("  %-12s %s" % (name, purpose) for name, _, purpose in group)
+        lines.extend("  llm-cachecheck %-12s %s" % (name, purpose) for name, _, purpose in group)
     return "\n".join(lines)
 
 
-def main(argv=None):
+def _start():
+    """The first screen: four commands and where to find the rest."""
+    return "\n".join((
+        "CacheCheck shows if prompt caching changes your model's answers.",
+        _menu(_COMMAND_GROUPS[:1]), "",
+        "Add --help to a command to see how it works.",
+        "Everything else: llm-cachecheck help",
+        "Guides: " + _GUIDES))
+
+
+def _help():
+    return "\n".join(("CacheCheck shows if prompt caching changes your model's answers.",
+                      _menu(), "", "Add --help to a command to see how it works.",
+                      "Guides: " + _GUIDES))
+
+
+def _is_address(word):
+    """A server address or port in the place of a command."""
+    return bool(re.match(r"https?://", word) or re.fullmatch(r"localhost|\d{2,5}|[\w.-]+:\d{2,5}(/.*)?", word))
+
+
+def _run_command(name, argv):
+    from importlib import import_module
+    module = import_module("." + _COMMANDS[name], __package__)
+    if argv or name in ("demo", "check", "doctor"):
+        code = module.main(argv)
+        if code == 2 and name != "check" and "--help" not in argv:
+            sys.stderr.write("How it works: llm-cachecheck %s --help\n" % name)
+        return code
+    # Without a file or an option there is nothing to do yet. Show how it works.
+    if isinstance(getattr(module, "START", None), str):
+        print(module.START)
+        return 2
+    try:
+        module.main(["--help"])
+    except SystemExit:
+        pass
+    return 2
+
+
+def main(argv=None, parser=argparse.ArgumentParser):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if __package__ and argv == ["help"]:
-        print(_menu())
-        return 0
+    if __package__ and argv in ([], ["--help"], ["-h"], ["help"]):
+        print(_help() if argv == ["help"] else _start())
+        # An empty command in a script must not look like a passed check.
+        return 0 if argv else 2
+    if __package__ and len(argv) == 2 and argv[0] == "help":
+        argv = [argv[1], "--help"]
     if argv and argv[0] in _COMMANDS:
         # Keep the standalone, single-file probe free of import-time dependencies.
         if not __package__:
             sys.stderr.write("Install llm-cachecheck to use these commands. The standalone probe accepts --help.\n")
             return 2
-        from importlib import import_module
-        module = _COMMANDS[argv[0]]
-        return import_module("." + module, __package__).main(argv[1:])
+        return _run_command(argv[0], argv[1:])
+    if __package__ and argv and not argv[0].startswith("-"):
+        if _is_address(argv[0]):
+            return _run_command("check", argv)
+        import difflib
+        near = difflib.get_close_matches(argv[0], _COMMANDS, 1)
+        sys.stderr.write("There is no command %s.%s All commands: llm-cachecheck help\n" % (
+            ascii(argv[0])[:60], " Did you mean %s?" % near[0] if near else ""))
+        return 2
     # Select safe diagnostics before parsing, including argparse abbreviations.
     if any(a.startswith("--sh") for a in argv):
         try:
@@ -1222,14 +1271,19 @@ def main(argv=None):
             sys.stderr.write("Cannot complete aggregate report. Check server "
                              "settings, input and output destination.\n")
             return 2
-    return run_cli(argv, argparse.ArgumentParser)
+    try:
+        return run_cli(argv, parser)
+    except KeyboardInterrupt:
+        sys.stderr.write("\nStopped. No report was saved.\n")
+        return 2
 
 
 def run_cli(argv, parser):
     ap = parser(
         description="Measure how often prompt caching changes the answers of a model.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=_menu() if __package__ else None)
+        epilog="The command llm-cachecheck check finds the server, its mode and the model by itself."
+        if __package__ else None)
     ap.add_argument("--base-url", required=True,
                     help="server root, e.g. http://127.0.0.1:8080")
     ap.add_argument("--mode", choices=["llamacpp", "one-server",
@@ -1340,7 +1394,7 @@ def run_cli(argv, parser):
     if args.logprobs and args.share_only:
         ap.error("--logprobs cannot be used with --share-only")
     if args.baseline and args.share_only:
-        ap.error("--baseline needs the full report. For --share-only use llm-cachecheck-compare")
+        ap.error("--baseline needs the full report. For --share-only use llm-cachecheck compare")
     if args.no_salt and args.mode != "two-servers":
         ap.error("--no-salt needs --mode two-servers")
     if args.private_manifest is not None and (args.completions or args.no_salt or args.temperature):
@@ -1393,8 +1447,13 @@ def run_cli(argv, parser):
 
     nonce = binascii.hexlify(os.urandom(4)).decode()
     probes = all_probes[:args.n]
-    results, failures = [], 0
+    results, failures, began = [], 0, time.monotonic()
     for i, probe in enumerate(probes, 1):
+        if i == 2 and len(probes) > 3:
+            minutes = (time.monotonic() - began) * (len(probes) - 1) / 60
+            if minutes >= 1:
+                print("About %.0f more minutes for all %d. For a quick look, stop it and add --n 3."
+                      % (minutes, len(probes)), flush=True)
         try:
             r = run_probe(probe, i, args, nonce)
         except RequestError as exc:

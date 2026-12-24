@@ -6,7 +6,7 @@ An answer can change its wording and still be right. This check looks at your gr
 
 ```sh
 pip install llm-cachecheck
-llm-cachecheck-demo --score-gate
+llm-cachecheck demo --score-gate
 ```
 
 The example compares an old and a new version of a server. With the cache, both get 1 of 2 answers right, so nothing looks wrong. But the new version lost an answer that the old one had right. Look for `"warm_losses": 1`. Warm means with the cache.
@@ -23,7 +23,7 @@ Put your questions in `questions.jsonl`, one per line, like in the [example](exa
 
 ```sh
 mkdir -p private
-llm-cachecheck-collect questions.jsonl --expected 2 --worked --evidence private/paired.csv
+llm-cachecheck collect questions.jsonl --expected 2 --worked --evidence private/paired.csv
 ```
 
 Each question is answered four times, twice with the cache and twice without. The report is printed at the end.
@@ -39,6 +39,6 @@ Do you use another server or another kind of question? [Write the four grades to
 
 ## Compare scored builds in CI
 
-Collect one file for the old version and one for the new. `llm-cachecheck-score-gate` then stops a release that lost a correct answer, even if the total stayed the same. It can also require a minimum score and write a JUnit report. [Here is the command](reference/EVALUATION.md#compare-scored-builds-in-ci).
+Collect one file for the old version and one for the new. `llm-cachecheck score-gate` then stops a release that lost a correct answer, even if the total stayed the same. It can also require a minimum score and write a JUnit report. [Here is the command](reference/EVALUATION.md#compare-scored-builds-in-ci).
 
 **More:** [all options, fields and exit codes](reference/EVALUATION.md)

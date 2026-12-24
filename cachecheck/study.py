@@ -288,7 +288,7 @@ def _demo():
 
 
 def main(argv=None):
-    parser = st._Parser(prog="llm-cachecheck-study", description=__doc__, allow_abbrev=False)
+    parser = st._Parser(prog="llm-cachecheck study", description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=controls.__version__)
     commands = parser.add_subparsers(required=True, dest="command")
     commands.add_parser("demo", help="Recheck two recorded trials on invented prompts")

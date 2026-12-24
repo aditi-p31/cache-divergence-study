@@ -271,7 +271,7 @@ def block(args, parts, across, prompts):
 
 def build_parser():
     ap = argparse.ArgumentParser(
-        prog="llm-cachecheck-repeat", allow_abbrev=False,
+        prog="llm-cachecheck repeat", allow_abbrev=False,
         description="Ask the same prompts several times and count the answers that change. With --start and "
                     "--cache-off, do it once with the prompt cache and once without it.",
         epilog="Exit codes: 0 every answer repeated, 1 an answer changed, 2 no verdict.")

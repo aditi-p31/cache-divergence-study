@@ -244,7 +244,7 @@ def _command(args):
 
 
 def _cli(argv):
-    parser = replay._Parser(prog="llm-cachecheck-convert", description=__doc__, allow_abbrev=False)
+    parser = replay._Parser(prog="llm-cachecheck convert", description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("log", help="private JSONL log written by the RequestLog callback")
     parser.add_argument("--session", action=replay._Once,

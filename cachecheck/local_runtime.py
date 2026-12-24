@@ -991,7 +991,7 @@ def print_summary(report, runtime, thinking, why, step, too_long, probes):
 
 def parse(argv):
     ap = argparse.ArgumentParser(
-        prog="llm-cachecheck-local", formatter_class=ci_report.Help,
+        prog="llm-cachecheck local", formatter_class=ci_report.Help,
         description="Compare warm and cold answers from a local model runtime. "
                     "Unloads and reloads the model many times.",
         epilog="Exit status: 0 no difference, 1 a difference that a second test confirmed (with "

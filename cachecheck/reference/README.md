@@ -474,7 +474,7 @@ CacheCheck 0.4.0 writes private manifest version 1. Version 0.5.0 writes
 version 2 so the comparator can check changes in model and server identity.
 Public summary files keep schema version 1.
 
-Use `llm-cachecheck-compare` from the collection environment.
+Use `llm-cachecheck compare` from the collection environment.
 Keep the same environment label for unchanged settings. A version 1
 manifest returns exit 2 with `legacy_manifest_requires_recapture`.
 The missing identities cannot be recovered from the aggregate. Retain
@@ -511,7 +511,7 @@ For example, save the second pair as `candidate.json` and
 diagnostic result of 1. It means a difference was observed. Stop on 2.
 
 ```sh
-llm-cachecheck-compare summary.json private/run.json candidate.json private/candidate.json
+llm-cachecheck compare summary.json private/run.json candidate.json private/candidate.json
 ```
 
 **For release jobs, verify which two runs you received.** Reversing these
@@ -530,7 +530,7 @@ of the downloaded files. Run on a private worker with shell tracing off.
 
 ```sh
 set -eu
-exec llm-cachecheck-compare summary.json private/run.json candidate.json private/candidate.json \
+exec llm-cachecheck compare summary.json private/run.json candidate.json private/candidate.json \
     --baseline-manifest-sha256 "$BASELINE_MANIFEST_SHA256" \
     --candidate-manifest-sha256 "$CANDIDATE_MANIFEST_SHA256"
 ```
@@ -601,7 +601,7 @@ the example failed to produce the expected comparison.
 
 For a real offline job, give the runner read access to the two previously
 collected report and manifest pairs. Use the matching comparator
-(`llm-cachecheck-compare` from the collection environment) and propagate its exit code. Append
+(`llm-cachecheck compare` from the collection environment) and propagate its exit code. Append
 `--allow-engine-change` for an intentional engine upgrade. Keep only
 the aggregate JSON in shared logs. A new divergence warrants review.
 To measure its effect on correctness, [check repeated task scores](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md).
@@ -626,8 +626,8 @@ the first command.
 ```sh
 python3 -m pip install llm-cachecheck==0.12.0
 llm-cachecheck --version
-llm-cachecheck-demo
-llm-cachecheck-demo --score-gate
+llm-cachecheck demo
+llm-cachecheck demo --score-gate
 ```
 
 The first demo replays 120 archived responses. Expect 20 verified probes,
@@ -644,12 +644,12 @@ Both demos run offline without model weights.
 
 ### Check saved responses from your own scorer
 
-CacheCheck includes `llm-cachecheck-chat`. Use the installation
-above and check the version with `llm-cachecheck-chat --version`.
+CacheCheck includes `llm-cachecheck chat`. Use the installation
+above and check the version with `llm-cachecheck chat --version`.
 
 ```sh
-llm-cachecheck-chat demo --keep example
-llm-cachecheck-chat telemetry example/baseline.jsonl --expected 12
+llm-cachecheck chat demo --keep example
+llm-cachecheck chat telemetry example/baseline.jsonl --expected 12
 ```
 
 The first command creates synthetic files in a new directory. The second
@@ -660,13 +660,13 @@ how to protect both exports against mix-ups.
 
 | What you want to check | Command after installation | What it tells you |
 |---|---|---|
-| A known example | `llm-cachecheck-demo` | Whether the archived comparison reproduces |
+| A known example | `llm-cachecheck demo` | Whether the archived comparison reproduces |
 | Your staging endpoint | [`llm-cachecheck --share-only`](#aggregate-reports-for-ci) | How often verified cache and cold answers differ |
-| Two builds or restarts | [`llm-cachecheck-compare`](#compare-two-builds) | Which direction the probe counts moved, including new differences |
-| A local numeric task | [`llm-cachecheck-collect`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/EVALUATION.md#run-a-local-numeric-evaluation) | Four graded responses with cache counts for each question |
-| Your own evaluation | [`llm-cachecheck-eval`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md) | Score changes that repeat in both comparisons |
-| Two scored builds | [`llm-cachecheck-score-gate`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/EVALUATION.md#compare-scored-builds-in-ci) | Lost correct answers, new warm/cold splits and optional `--min-correct` checks on each candidate path |
-| Previously paired scores | [`llm-cachecheck-scores`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/examples/scored-pairs.md) | Descriptive totals without an exposure check |
+| Two builds or restarts | [`llm-cachecheck compare`](#compare-two-builds) | Which direction the probe counts moved, including new differences |
+| A local numeric task | [`llm-cachecheck collect`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/EVALUATION.md#run-a-local-numeric-evaluation) | Four graded responses with cache counts for each question |
+| Your own evaluation | [`llm-cachecheck eval`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md) | Score changes that repeat in both comparisons |
+| Two scored builds | [`llm-cachecheck score-gate`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/EVALUATION.md#compare-scored-builds-in-ci) | Lost correct answers, new warm/cold splits and optional `--min-correct` checks on each candidate path |
+| Previously paired scores | [`llm-cachecheck scores`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/examples/scored-pairs.md) | Descriptive totals without an exposure check |
 
 For a checkout-only replay, run `python3 cachecheck/examples/replay.py`
 from the repository root. To try a release check without contacting a
@@ -694,8 +694,8 @@ Install [CacheCheck 0.12.0](https://pypi.org/project/llm-cachecheck/0.12.0/) in 
 
 ```sh
 python3 -m pip install llm-cachecheck==0.12.0
-llm-cachecheck-demo
-llm-cachecheck-demo --score-gate
+llm-cachecheck demo
+llm-cachecheck demo --score-gate
 ```
 
 The first demo replays 120 archived responses and reproduces 3 differences in
@@ -708,10 +708,10 @@ On Linux or macOS, try two more offline checks from the repository root.
 
 ```sh
 python3 cachecheck/examples/ci_gate.py
-llm-cachecheck-scores cachecheck/examples/gsm8k-500.csv --expected 500
+llm-cachecheck scores cachecheck/examples/gsm8k-500.csv --expected 500
 ```
 
-- [Check saved chat responses](../examples/recorded_chat/README.md) with `llm-cachecheck-chat demo`. The offline example checks regressions and incomplete cache measurements.
+- [Check saved chat responses](../examples/recorded_chat/README.md) with `llm-cachecheck chat demo`. The offline example checks regressions and incomplete cache measurements.
 - [Test a CI policy](#try-the-comparison-offline) on two synthetic builds. Both have one difference, but a new probe starts diverging.
 - [Replay recorded scores](../examples/scored-pairs.md). A separate archived run found 227 text changes and 12 correctness changes in 500 items.
 - [Check a staging server](#aggregate-reports-for-ci) without saving the answers, then [compare builds](#compare-two-builds).
@@ -761,19 +761,19 @@ run offline after installation. No GPU or API key is needed.
 
 | Question | Start here |
 |---|---|
-| Did a ranking or decision change on the first pass, later, or throughout? | [Check saved observations](../STABILITY.md) with `llm-cachecheck-stability` |
-| Can I run the same ordered workload with prefix caching enabled and disabled? | [Serial trial and telemetry preflight](../examples/serial_trial/README.md) with `llm-cachecheck-serial` |
-| Do previously unstable probes differ from matched controls after deliberate priming? | [Counterbalanced experiment](../CONTROLS.md) with `llm-cachecheck-controls` |
-| Would a fresh server answer a saved request differently after a restart? | [Replay fixed chat histories](../REPLAY.md) with `llm-cachecheck-replay` |
+| Did a ranking or decision change on the first pass, later, or throughout? | [Check saved observations](../STABILITY.md) with `llm-cachecheck stability` |
+| Can I run the same ordered workload with prefix caching enabled and disabled? | [Serial trial and telemetry preflight](../examples/serial_trial/README.md) with `llm-cachecheck serial` |
+| Do previously unstable probes differ from matched controls after deliberate priming? | [Counterbalanced experiment](../CONTROLS.md) with `llm-cachecheck controls` |
+| Would a fresh server answer a saved request differently after a restart? | [Replay fixed chat histories](../REPLAY.md) with `llm-cachecheck replay` |
 
 Run these commands in a new virtual environment.
 
 ```sh
 python3 -m pip install llm-cachecheck==0.12.0
-llm-cachecheck-stability demo
-llm-cachecheck-controls demo
-llm-cachecheck-replay demo
-llm-cachecheck-serial demo
+llm-cachecheck stability demo
+llm-cachecheck controls demo
+llm-cachecheck replay demo
+llm-cachecheck serial demo
 ```
 
 The first three demos use invented data. The serial demo rechecks
