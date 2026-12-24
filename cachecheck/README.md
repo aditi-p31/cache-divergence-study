@@ -12,71 +12,59 @@ Prompt caching makes LLM servers faster, and it is on by default in vLLM, SGLang
 
 In each row only the cache changed: same model, same prompt, temperature 0. With the cache off, vLLM and SGLang repeated all 20 answers. ([Test setup](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it))
 
-## Try it in ten seconds
-
-No server, no GPU, no API key:
+## Start here
 
 ```sh
 pip install llm-cachecheck
-llm-cachecheck-demo
+
+llm-cachecheck demo      # see it work: no server, no GPU, no key
+llm-cachecheck check     # test the model server on your computer
 ```
 
-It replays 20 saved conversations from a real model. Caching changed 3 of the answers.
+`check` finds your llama.cpp, vLLM, SGLang or Ollama server by itself, picks the right test and shows you an answer that changed:
+
+```text
+Found llama.cpp b10434 at http://127.0.0.1:8080.
+...
+Same conversation, same settings, two answers (probe 3):
+
+  Request    Now describe one situation where a hash table lookup becomes slow.
+  Cache off  ... leading to a high number of probes or lookups needed to find the correct value ...
+  Cache on   ... leading to a high number of probes or a large number of entries in the linked list ...
+```
+
+Another address? `llm-cachecheck check http://HOST:PORT`. No server yet? `check` tells you how to start one.
 
 You can also [explore it in your browser](https://huggingface.co/spaces/aditiPatodiya/cachecheck).
 
-## Choose a workflow
+## The four commands
 
-With CacheCheck 0.12.0 or newer, run `llm-cachecheck help`. Each command also
-keeps its original name. For example, `llm-cachecheck demo` and `llm-cachecheck-demo`
-replay the same saved answers. Use the hyphenated names with earlier releases.
-
-| I want to | Start here |
+| Command | What it answers |
 |---|---|
-| Check a server | Follow the setup below or use `llm-cachecheck local --help` |
-| Analyze saved results | `llm-cachecheck scores --help` explains the paired CSV input |
-| Replay a session | `llm-cachecheck replay --help` lists the restart checks |
-| Compare two releases | `llm-cachecheck compare --help` shows the report inputs |
+| `llm-cachecheck demo` | What does a changed answer look like? |
+| `llm-cachecheck check` | Does the cache change the answers of **my server**? |
+| `llm-cachecheck compare A B` | What changed between **two runs**? Give it two reports, for example [before and after an upgrade](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/UPGRADE.md), or two [Inspect AI](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/INSPECT.md) logs |
+| `llm-cachecheck replay` | Would **my agent** answer differently [after a restart](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPLAY.md)? |
 
-## Check your own server
-
-```sh
-llm-cachecheck --base-url http://127.0.0.1:8080
-```
-
-```
-probe  9/20: same
-probe 10/20: DIFFERENT (from character 578)
-...
-3 of 20 answers changed with the cache on.
-```
-
-| You run | Use |
-|---|---|
-| llama.cpp | the command above. Start the server with `-np 1 --cache-ram 0` |
-| vLLM | add `--mode one-server --model MODEL`. [Two commands, step by step](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/VLLM.md) |
-| SGLang | add `--mode one-server --model MODEL`. Start the server with `--enable-cache-report` |
-| Ollama | [`llm-cachecheck-local --model TAG`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) |
-| A base model, or a server with no chat address | add [`--completions`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#plain-completions) (version 0.10.0 or later) |
-| Another local server, such as MLX LM | [`llm-cachecheck-local --runtime openai-compatible`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md#other-local-servers). Tried so far only with `llama-server` |
-| A hosted API, such as Anthropic or OpenAI | [`llm-cachecheck-hosted`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md). Tried for real with OpenAI only |
-| Your app's temperature, if it is not 0 | add [`--temperature 0.7`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#sampled-answers) (version 0.11.0 or later) |
-| Your own prompts | add [`--probes my_conversations.jsonl`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations) |
-| Your app's real conversations | [record them](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) |
-
-**Do you use Claude Code, Codex, Cursor or another coding agent?** [Install the skill](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/AGENT_SKILL.md) and just ask: "Does the cache change my answers?"
-
-## What you can find out
-
-- **Can I ship this upgrade?** [Compare before and after](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/UPGRADE.md) and stop the release only for a new difference (version 0.11.0 or later).
-- **Did my eval score change, or only the wording?** [Check scored answers](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md).
-- **Did a ranking, route or label change?** [Compare decisions](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/STUDY.md).
-- **Can I trust the cache numbers my server reports?** [Run the doctor](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/DOCTOR.md).
-- **Do my answers repeat, and is the cache the reason?** [Ask them several times](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPEAT.md) (version 0.11.0 or later).
-- **Would my agent answer differently after a restart?** [Replay a saved session](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPLAY.md).
+That is all you need for most work. In CI, exit code 0 means no difference, 1 means something changed and 2 means no result. ([Ready-made steps](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CI.md))
 
 <a id="aggregate-reports-for-ci"></a>
-**In CI:** exit code 0 means no difference was found, 1 means at least one answer changed, and 2 means the run could not tell. `--share-only` keeps prompts and answers out of the report. [CI guide](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#aggregate-reports-for-ci) · [Ready-made steps for hosted models and Ollama](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CI.md)
+## When you need more
+
+| You want to | Guide |
+|---|---|
+| Use your own prompts | add [`--probes FILE`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it-on-your-own-conversations), [record your app](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/RECORD.md) or [convert LiteLLM logs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONVERT.md) |
+| See if your **scores** changed, not only the words | [Inspect AI runs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/INSPECT.md) or [your own questions](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md) |
+| Test a paid API, such as OpenAI or Anthropic | [see the number of calls first, then run](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md). Tried for real with OpenAI only |
+| Ask many times, or many at once | [repeat](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPEAT.md) |
+| Check a ranking, a route or a label | [decisions](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/STUDY.md) |
+| Find out if the cache numbers are right | [doctor](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/DOCTOR.md) |
+| Test at the temperature of your app, a base model, or token scores | [`--temperature`, `--completions`, `--logprobs`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md) |
+| Keep prompts and answers out of the report | [`--share-only`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#aggregate-reports-for-ci) |
+| Set up vLLM or Ollama step by step | [vLLM](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/VLLM.md) · [Ollama](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) · [other local servers](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md#other-local-servers), tried so far only with `llama-server` |
+| Let Claude Code, Codex or Cursor do it | [install the skill](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/AGENT_SKILL.md) and ask: "Does the cache change my answers?" |
+
+`llm-cachecheck help` lists every command. All commands and options of earlier versions still work.
 
 ## Found a difference?
 

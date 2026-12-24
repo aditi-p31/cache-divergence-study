@@ -9,13 +9,15 @@ pip install -U llm-cachecheck
 **1. Before the upgrade,** save a report:
 
 ```sh
-llm-cachecheck --mode one-server --base-url http://127.0.0.1:8000 --model MODEL --out before.json
+llm-cachecheck check --out before.json
 ```
+
+`check` finds the server on your computer. For another one, give its address: `llm-cachecheck check http://HOST:PORT`.
 
 **2. After it,** run the same check and name the earlier report:
 
 ```sh
-llm-cachecheck --mode one-server --base-url http://127.0.0.1:8000 --model MODEL --out after.json --baseline before.json
+llm-cachecheck check --out after.json --baseline before.json
 ```
 
 The end of the output shows what is new:
@@ -47,9 +49,9 @@ Keep one report as your list of known differences and give it to every run with 
 | You want to | Do this |
 |---|---|
 | Use your own conversations | add [`--probes my_conversations.jsonl`](reference/README.md#run-it-on-your-own-conversations) to both runs |
-| Compare two reports that you already have | `llm-cachecheck-compare before.json after.json` |
-| Check Ollama | save both reports with [`llm-cachecheck-local`](LOCAL.md), then compare them |
-| Test with several requests at once | [`llm-cachecheck-repeat --at-once 8`](REPEAT.md) |
+| Compare two reports that you already have | `llm-cachecheck compare before.json after.json` |
+| Check Ollama | save both reports with [`llm-cachecheck local`](LOCAL.md), then compare them |
+| Test with several requests at once | [`llm-cachecheck repeat --at-once 8`](REPEAT.md) |
 | Keep prompts and answers out of the files | [use `--share-only` with a private manifest](reference/README.md#compare-two-builds) |
 
 ## Good to know

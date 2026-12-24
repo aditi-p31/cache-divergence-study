@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## 0.13.0 (next release)
+## 0.13.0
 
 - **One word to start:** `llm-cachecheck check` finds the llama.cpp, vLLM, SGLang or Ollama
   server on your computer, picks the right test and runs it. For another server give its

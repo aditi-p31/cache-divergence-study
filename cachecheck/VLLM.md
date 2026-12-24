@@ -18,7 +18,7 @@ If memory is short, add `--max-model-len 4096`.
 **2. Run the check:**
 
 ```bash
-llm-cachecheck --mode one-server --base-url http://127.0.0.1:8000 --model MODEL
+llm-cachecheck check
 ```
 
 It holds 20 short conversations, 120 requests in all, one at a time. Each second

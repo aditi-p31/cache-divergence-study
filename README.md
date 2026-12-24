@@ -10,8 +10,8 @@ Prompt caching is on by default in vLLM, SGLang and llama.cpp. It saves time, an
 
 ```sh
 pip install llm-cachecheck
-llm-cachecheck-demo                                        # offline, takes seconds
-llm-cachecheck --base-url http://127.0.0.1:8080            # your llama.cpp server
+llm-cachecheck demo      # offline, takes seconds
+llm-cachecheck check     # finds and tests the model server on your computer
 ```
 
 It asks each question with and without the cache and tells you how many answers changed. On vLLM 0.33.0 it was 14 of 20.

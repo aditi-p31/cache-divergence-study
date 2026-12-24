@@ -5,7 +5,7 @@
 cachecheck:
   image: python:3.12-slim
   script:
-    - python3 -m pip install llm-cachecheck==0.12.0
+    - python3 -m pip install llm-cachecheck==0.13.0
     - llm-cachecheck-hosted --provider anthropic --model MODEL --n 5 --repeats 3 --max-calls 80 --no-text --out cachecheck.json --junit cachecheck-junit.xml --yes
   # Exit 1 fails the job. Exit 2 is no verdict: the job then has a warning and the pipeline goes on.
   allow_failure:

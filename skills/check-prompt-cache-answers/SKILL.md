@@ -18,25 +18,26 @@ CacheCheck asks a model the same question with the cache in use and without it, 
 llm-cachecheck --version
 ```
 
-Version 0.11.0 or newer is right. If the command is missing or older, ask the user, then install it:
+Version 0.13.0 or newer is right. If the command is missing or older, ask the user, then install it:
 
 ```sh
 python3 -m pip install -U llm-cachecheck
 ```
 
-`llm-cachecheck-demo` shows a finished example. It needs no model.
+`llm-cachecheck demo` shows a finished example. It needs no model.
 
 ## 2. Pick the command for the server
 
 | The user runs | Run |
 |---|---|
-| llama.cpp (`llama-server`) | `llm-cachecheck --base-url http://127.0.0.1:8080` |
-| vLLM or SGLang | `llm-cachecheck --base-url URL --mode one-server --model MODEL` |
-| Ollama | `llm-cachecheck-local --model TAG`. At another address add `--base-url URL` |
-| another local server | `llm-cachecheck-local --runtime openai-compatible --base-url URL --model MODEL --preflight` |
-| a hosted API | `llm-cachecheck-hosted --provider openai --model MODEL --dry-run` |
+| llama.cpp, vLLM or SGLang | `llm-cachecheck check`. At another address: `llm-cachecheck check URL` |
+| Ollama | `llm-cachecheck check --model TAG` |
+| another local server | `llm-cachecheck local --runtime openai-compatible --base-url URL --model MODEL --preflight` |
+| a hosted API | `llm-cachecheck hosted --provider openai --model MODEL --dry-run` |
 
-For a base model or a server without a chat address, add `--completions` to `llm-cachecheck`.
+`llm-cachecheck check --dry-run` only finds the server and prints the full command. It asks the model nothing. If there are several servers or models, it lists them. Ask the user which one.
+
+For a base model or a server without a chat address, use `llm-cachecheck --base-url URL --completions`.
 
 The server must report how many tokens came from its cache. Some need a start option for that:
 
@@ -94,7 +95,7 @@ For a chat product, the speed of the cache is often worth more than exact repeti
 ## Ask first
 
 - Before any call to a hosted API, and before you send prompts to a server that is not on this computer.
-- Before `llm-cachecheck-local` on a server that others use. It unloads and reloads the model many times. A full run with 20 questions can take minutes, or much longer with a large model.
+- Before a check of Ollama, or `llm-cachecheck local`, on a server that others use. It unloads and reloads the model many times. A full run with 20 questions can take minutes, or much longer with a large model.
 - Before you change how a server is started.
 
 Never print or save an API key. A report is written to the current folder, for example `cachecheck_local_report.json`. It holds the questions and answers. `--share-only` (first command) and `--no-text` (the other two) leave them out. Use them when a report will be shared.
@@ -103,10 +104,11 @@ Never print or save an API key. A report is written to the current folder, for e
 
 | Question | Read |
 |---|---|
-| Did the cache change new answers after an upgrade? | `llm-cachecheck-compare before.json after.json` |
-| Do the answers repeat, and is the cache the reason? | `llm-cachecheck-repeat --help` |
-| Did an eval score change, or only the wording? | `llm-cachecheck-scores --help` |
-| Are the cached token counts right? | `llm-cachecheck-doctor --help` |
-| Does an agent session replay the same after a restart? | `llm-cachecheck-replay run-all --help` |
+| Did the cache change new answers after an upgrade? | `llm-cachecheck compare before.json after.json` |
+| Do the answers repeat, and is the cache the reason? | `llm-cachecheck repeat --help` |
+| Did a score of an Inspect AI run change? | `llm-cachecheck compare cache-on.eval cache-off.eval` |
+| Did another eval score change, or only the wording? | `llm-cachecheck scores --help` |
+| Are the cached token counts right? | `llm-cachecheck doctor --help` |
+| Does an agent session replay the same after a restart? | `llm-cachecheck replay run-all --help` |
 
 Guides: https://github.com/aditi-p31/cache-divergence-study/tree/main/cachecheck
