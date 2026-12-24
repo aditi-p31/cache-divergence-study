@@ -58,12 +58,15 @@ code 2). With `--again`, a change must count in both pairs.
 A grade is any score value: a letter, a number or a list. *Better* and *worse*
 are shown only for numbers and for Inspect's letters C, P, I and N.
 
-## Proof that the cache was on and off
+## Check of the reused tokens
 
 CacheCheck reads the cached token counts that Inspect stores for each request to
 the tested model. Requests of a scorer are kept apart. One run must have reused
 tokens and the other must have none. The order of the two logs does not matter.
 If the counts are missing, there is no result.
+
+The counts show what was reused, not how the server was set. A cache that is on
+but was never used looks the same as a cache that is off.
 
 | Server | What it needs to report the counts |
 |---|---|
@@ -71,7 +74,7 @@ If the counts are missing, there is no result.
 | SGLang | `--enable-cache-report` |
 | llama.cpp | nothing |
 
-`--skip-hit-check` leaves this proof out and allows other settings to differ. Use
+`--skip-hit-check` leaves this check out and allows other settings to differ. Use
 it to compare two servers or two settings. The first log is then the first run.
 The screen names each setting that can be the reason for a change.
 

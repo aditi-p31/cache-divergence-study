@@ -55,7 +55,7 @@ llm-cachecheck compare cache-on cache-off --again cache-on-2 cache-off-2
 
 ## Good to know
 
-- **It checks that the cache was really off.** `-M enable_prefix_caching=false` looks right, but [Inspect leaves it out](https://github.com/UKGovernmentBEIS/inspect_ai/issues/6483) and the cache stays on. CacheCheck sees that in the token counts and gives no result.
+- **It checks the reported token counts.** One run must show reused tokens and the other none. `-M enable_prefix_caching=false` looks right, but [Inspect leaves it out](https://github.com/UKGovernmentBEIS/inspect_ai/issues/6483) and the cache stays on. CacheCheck then sees reused tokens in both runs and gives no result.
 - **It prints no question and no answer,** only sample names, grades and counts. Your logs stay on your computer.
 - **A changed grade is not always a worse one.** Look at the samples before you decide.
 
