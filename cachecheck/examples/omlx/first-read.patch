@@ -1,0 +1,21 @@
+--- a/omlx/scheduler.py
++++ b/omlx/scheduler.py
+@@ -9199,7 +9199,17 @@
+     ) -> int | None:
+         """Return the shared-tail stop this prefill crosses; the system prefix wins."""
+         if not boundary_enabled:
+-            return None
++            # A repeated prompt restores its full blocks and reads the rest in one
++            # part. Stop there on the first read too, so both do the same math.
++            block_size = self.config.paged_cache_block_size
++            if (
++                block_size <= 0
++                or self.block_aware_cache is None
++                or getattr(request, "skip_cache_store", False)
++            ):
++                return None
++            stop = (base_size + n_tokens - 1) // block_size * block_size
++            return stop if stop > base_size else None
+         prefill_end = base_size + n_tokens - 1
+         for end in (
+             getattr(request, "system_prefix_end", 0) or 0,
