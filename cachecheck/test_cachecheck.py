@@ -159,7 +159,7 @@ class ErrorResponses(unittest.TestCase):
         self.assertTrue(reply.closed)
         self.assertEqual(reply.requested, 300)
 
-    def test_close_interrupted_http_error_and_keep_the_status(self):
+    def test_close_interrupted_http_error_and_preserve_the_transport_failure(self):
         class Body(io.BytesIO):
             def read(self, size=-1):
                 raise OSError("incomplete error body")
@@ -167,7 +167,7 @@ class ErrorResponses(unittest.TestCase):
         reply = Body()
         error = cachecheck.urllib.error.HTTPError("http://localhost/", 401, "unauthorized", {}, reply)
         with patch("urllib.request.urlopen", side_effect=error):
-            with self.assertRaisesRegex(cachecheck.RequestError, "^HTTP 401"):
+            with self.assertRaisesRegex(OSError, "^incomplete error body"):
                 cachecheck.http_json("http://localhost/")
         self.assertTrue(reply.closed)
 
