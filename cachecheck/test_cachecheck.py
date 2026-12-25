@@ -143,6 +143,35 @@ class FakeServer:
         self.httpd.server_close()
 
 
+class ErrorResponses(unittest.TestCase):
+    def test_close_http_error_and_read_only_the_diagnostic_prefix(self):
+        class Body(io.BytesIO):
+            def read(self, size=-1):
+                self.requested = size
+                return super().read(size)
+
+        reply = Body(b"x" * 300 + b"private tail")
+        error = cachecheck.urllib.error.HTTPError("http://localhost/", 404, "missing", {}, reply)
+        with patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(cachecheck.RequestError) as problem:
+                cachecheck.http_json("http://localhost/")
+        self.assertEqual(str(problem.exception), "HTTP 404: " + "x" * 300)
+        self.assertTrue(reply.closed)
+        self.assertEqual(reply.requested, 300)
+
+    def test_close_interrupted_http_error_and_keep_the_status(self):
+        class Body(io.BytesIO):
+            def read(self, size=-1):
+                raise OSError("incomplete error body")
+
+        reply = Body()
+        error = cachecheck.urllib.error.HTTPError("http://localhost/", 401, "unauthorized", {}, reply)
+        with patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaisesRegex(cachecheck.RequestError, "^HTTP 401"):
+                cachecheck.http_json("http://localhost/")
+        self.assertTrue(reply.closed)
+
+
 class CacheCheckTests(unittest.TestCase):
     def setUp(self):
         self.servers = []

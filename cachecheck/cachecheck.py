@@ -56,6 +56,7 @@ runs take precedence over differences. Use --out - to print without saving.
 import argparse
 import binascii
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -348,7 +349,11 @@ def http_json(url, body=None, api_key=None, timeout=300):
             except (ValueError, RecursionError) as exc:
                 raise InvalidJSON("server returned invalid JSON") from exc
     except urllib.error.HTTPError as exc:
-        detail = exc.read()[:300].decode(errors="replace")
+        with exc:
+            try:
+                detail = exc.read(300).decode(errors="replace")
+            except (OSError, http.client.HTTPException):
+                detail = "incomplete error response"
         raise RequestError("HTTP %d: %s" % (exc.code, detail))
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise RequestError(str(exc))

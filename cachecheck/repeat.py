@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -152,6 +153,9 @@ def server_counts(url, timeout):
             if getattr(reply, "length", None):
                 return None
         return _metrics(raw.decode("utf-8")) if len(raw) <= 8 << 20 else None
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return None
     except (OSError, ValueError, http.client.HTTPException):
         return None
 

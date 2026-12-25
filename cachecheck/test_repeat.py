@@ -690,6 +690,14 @@ class CounterTest(unittest.TestCase):
         self.assertIn("cached tokens 0, 9, 0, 9   counter series 1, ?, 2, ?", out.getvalue())
         self.assertIn("same-engine reuse unconfirmed", out.getvalue())
 
+    def test_close_http_error_when_metrics_are_unavailable(self):
+        body = io.BytesIO(b"no metrics")
+        error = repeat.urllib.error.HTTPError("http://localhost/metrics", 404, "missing", {}, body)
+        with mock.patch.object(repeat.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = error
+            self.assertIsNone(repeat.server_counts("http://localhost", 1))
+        self.assertTrue(body.closed)
+
     def test_interrupted_scrape_is_unknown(self):
         with mock.patch.object(repeat.urllib.request, "build_opener") as opener:
             opener.return_value.open.side_effect = repeat.http.client.IncompleteRead(b"partial")
