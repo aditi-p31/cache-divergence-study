@@ -51,6 +51,7 @@ llm-cachecheck compare cache-on cache-off --again cache-on-2 cache-off-2
 | Compare two server versions, or runs with other settings | add `--skip-hit-check` |
 | Look at one scorer | add `--scorer NAME` |
 | Use the result in a script | add `--json` |
+| Verify an independent count or server ledger before replay | [strict sample import](reference/INSPECT_IMPORT.md) with `llm-cachecheck inspect import` |
 | Restart the server in the middle of an agent run | [replay one sample](reference/INSPECT.md#replay-one-sample-after-a-restart) |
 
 ## Good to know

@@ -46,8 +46,8 @@ and two of six pairs among later passes differ.
    alongside the report. Existing logs cannot establish whether a reused ID
    represents the same underlying request across passes.
 
-A plan is one UTF-8 JSON object. Each probe declares either a set of candidates
-for a complete ordering or the possible labels for a single decision.
+A plan is one UTF-8 JSON object. Each probe declares a set of candidates
+for a complete ordering, possible labels for a single decision, or exact saved text.
 
 ```json
 {
@@ -85,6 +85,29 @@ Rows may arrive in any order. This example includes a failed grade.
   observations, unknown IDs, extra fields, tied or partial rankings supplied
   as complete, and undeclared labels cause an input error. A blank line
   also fails validation.
+
+## Saved text
+
+Declare `{"id":"p1","text":true}` for exact comparison of free-form replies. Send a row
+like `{"id":"p1","pass":1,"text":"Open at 9."}` for each completed response.
+A plan may mix text, label and ranking probes. Each probe has exactly one kind.
+This option only applies to `stability check` and its Python functions.
+
+- Compare decoded strings verbatim. Escaped and literal spellings of the same Unicode
+  character compare equal. Case, spaces, line endings and Unicode normalization matter.
+  A wording change can preserve the meaning. Use a separately defined label or ranking
+  when you need agreement on a decision.
+- An empty or whitespace-only string counts as invalid. Null, non-string values and broken
+  Unicode are input errors. A nonempty partial reply can look valid. Export a known
+  failure as `{"id":"p1","pass":1,"invalid":true}` and omit only missing observations.
+- Each pass must use the same item IDs, extraction method and settings. To check variation
+  across restarts, use one pass per restart. Do not combine builds in a repeatability
+  measurement. Compare each build with itself first. A fixed build may still vary between
+  starts, and shared state can make two starts look stable.
+- Keep the raw observations local. The checker reads them in memory, prints aggregate
+  counts and can show one-based positions and equality groups. It never needs a remote
+  endpoint. A report alone cannot tell you whether a reply was correct or why it changed.
+  For an example see [three saved replies](../STABILITY.md#check-saved-text-directly).
 
 ## Read the report
 
@@ -145,6 +168,36 @@ follow-up, see the [matched, primed comparison](CONTROLS.md) or the
 [serial trial](../examples/serial_trial/README.md) for servers with a global
 cache switch and a fixed request order. Each uses its own collection plan.
 
+## How much could missing results matter?
+
+```sh
+llm-cachecheck stability check plan.json observations.jsonl --change-range
+```
+
+This adds `change_range`, using **all planned probes** as the denominator. A probe
+counts as changed if two or more of its passes disagree. This is a different
+question from the pairwise disagreement rate in `comparisons`.
+
+Suppose five sessions each have five planned verdicts. Three sessions finished,
+and one of those changed verdict. Two other sessions have four matching verdicts
+and a failed fifth call. One to three of the five sessions could show a change
+if those two calls had returned valid verdicts. The range is 20% to 60%.
+The complete observations still give one changed session out of three complete
+sessions. Neither statistic turns a failed call into a valid verdict.
+
+- `incomplete_with_observed_change` counts incomplete probes that already have
+  two different valid outcomes. Adding more passes cannot undo those differences.
+- `minimum_changed` adds that count to `changed_probes`. `maximum_changed` also
+  counts every `unresolved_probes` case, including probes with no valid answers.
+- `minimum_percent` and `maximum_percent` use `planned_probes`, rounded to six
+  decimal places. Use the integer counts when applying a threshold.
+
+These bounds assume each missing or invalid cell could take any outcome in its
+declared domain while the observed valid cells stay fixed. They do not predict
+a rerun or give a confidence interval. Gaps keep the status `inconclusive` and
+exit code 2 even when both bounds match. The existing coverage, comparisons,
+locations and patterns stay unchanged. A malformed row still stops the check.
+
 ## Python interface
 
 ```python
@@ -160,19 +213,21 @@ raise SystemExit(report["exit_code"])
 
 For an in-memory adapter use `stability.analyze(plan, rows, locations=False)`
 with a decoded plan and an iterable of decoded row dictionaries. Both functions
-return report dictionaries. Malformed inputs raise `InvalidInput`. The file
+return report dictionaries and accept `change_range=True`. Malformed inputs raise `InvalidInput`. The file
 reader can also raise `OSError`. Use `check` for the strict file and duplicate
 JSON key checks. A regular JSON decoder can discard duplicate keys before
 the in-memory adapter sees them.
 
 ## Limits
 
-- Choose 2–128 passes, 1–50,000 probes, and 2–1,024 unique choices per probe.
+- Choose 2–128 passes, 1–50,000 probes, and 2–1,024 unique choices per label or ranking probe.
   Each ID, label and candidate must contain 1–128 printable characters with
   no leading or trailing whitespace.
 - A plan can specify up to one million cells and ten million pair comparisons
   across all planned probes. The storage budget is five million entries.
   Count passes times candidate count per ranking probe and the larger of
-  passes and label count per categorical probe.
+  passes and label count per categorical probe. Each text probe counts one entry
+  per pass. The Python API limits UTF-8 text to 256 KiB per reply and 128 MiB
+  across the call. File limits include JSON syntax and line endings.
 - Use regular files up to 8 MiB for the plan and 128 MiB for observations.
   Each observation line, including its line ending, may use up to 256 KiB.

@@ -1172,9 +1172,11 @@ _COMMAND_GROUPS = (
         ("local", "local_runtime", "choose the local server settings yourself"),
         ("doctor", "doctor", "see if the cache numbers can be trusted"),
         ("serial", "serial_trial", "run a fixed order of requests"),
+        ("concurrency", "concurrency", "compare recorded serial and shared batches"),
     )),
     ("Use your own conversations", (
         ("record", "record", "record what your app sends"),
+        ("inspect", "inspect_export", "verify an Inspect AI sample against a request log"),
         ("convert", "log_convert", "turn LiteLLM logs into conversations"),
         ("chat", "recorded_chat", "check recorded chats again"),
     )),
@@ -1183,7 +1185,7 @@ _COMMAND_GROUPS = (
         ("eval", "evaluation", "see if a grade changed"),
         ("score-gate", "score_gate", "stop a release that lost a right answer"),
         ("scores", "scores", "sum up a file of scores"),
-        ("stability", "stability", "see if a ranking or label holds"),
+        ("stability", "stability", "see if a reply, ranking or label holds"),
         ("controls", "controls", "compare with matched examples"),
         ("study", "study", "join results from several places"),
     )),
@@ -1483,7 +1485,7 @@ def run_cli(argv, parser):
                "serving_identity_changed": args.serving_identity_changed,
                "inconclusive_reasons": reasons,
                "hit_check": "skipped" if args.skip_hit_check else "on",
-               "cache_use": ("confirmed" if not args.skip_hit_check else
+               "cache_use": ("confirmed" if valid and not args.skip_hit_check else
                              "none reported" if no_hit else "not confirmed")}
     if args.logprobs:
         summary["scores"] = score_summary(valid)
@@ -1503,7 +1505,9 @@ def run_cli(argv, parser):
         print("Same conversation, same settings, two answers (probe %d):\n" % example["probe"])
         show_change(probes[example["probe"] - 1]["followup"], example)
         print()
-    if no_hit:
+    if not valid:
+        print("Inconclusive: no valid comparisons.")
+    elif no_hit:
         print("%d of %d answers were different on the two paths." % (len(diverged), len(valid)))
         print("For %d of them the server reported no cache hit, so they say nothing "
               "about the cache." % len(no_hit))

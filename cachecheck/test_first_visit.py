@@ -440,12 +440,15 @@ class StoppedTest(Case):
         inner = server.answer if path else server.chat
 
         def seen(*args):
+            # Handle the request before interrupting the client. Delaying the state
+            # change too would let a late handler reload a model after cleanup.
+            reply = inner(*args)
             if path is None and args[0]["messages"] or path is not None and args[1] == path:
                 count[0] += 1
                 if count[0] == number:
                     started[0].send_signal(signal.SIGINT)
                     time.sleep(0.3)
-            return inner(*args)
+            return reply
 
         setattr(server, "answer" if path else "chat", seen)
         if os.path.exists(self.out):

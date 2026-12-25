@@ -1,4 +1,4 @@
-"""Compare archived rankings or categorical decisions across repeated passes, offline."""
+"""Compare archived text replies, rankings or categorical decisions across repeated passes, offline."""
 
 import argparse
 from collections import Counter
@@ -32,7 +32,7 @@ def _token(value):
             and value.isprintable() and value == value.strip())
 
 
-def _plan(plan):
+def _plan(plan, *, allow_text=False):
     _require(type(plan) is dict and plan.keys() == {"passes", "probes"}, "invalid_plan")
     n, probes = plan["passes"], plan["probes"]
     _require(type(n) is int and 2 <= n <= 128, "invalid_pass_count")
@@ -42,11 +42,17 @@ def _plan(plan):
     domains = {}
     slots = 0
     for probe in probes:
-        _require(type(probe) is dict and probe.keys() in ({"id", "candidates"}, {"id", "labels"}),
-                 "invalid_probe")
+        _require(type(probe) is dict, "invalid_probe")
+        text = allow_text and probe.keys() == {"id", "text"} and probe["text"] is True
+        _require(text or probe.keys() in ({"id", "candidates"}, {"id", "labels"}), "invalid_probe")
         key = probe["id"]
         _require(_token(key), "invalid_id")
         _require(key not in domains, "duplicate_probe")
+        if text:
+            domains[key] = ("text", None)
+            slots += n
+            _require(slots <= 5000000, "plan_too_large")
+            continue
         ranking = "candidates" in probe
         choices = probe["candidates" if ranking else "labels"]
         _require(type(choices) is list and 2 <= len(choices) <= 1024 and all(map(_token, choices)),
@@ -69,6 +75,15 @@ def _outcome(row, kind, domain):
         return _INVALID
     _require(row.keys() == {"id", "pass", kind}, "invalid_observation")
     value = row[kind]
+    if kind == "text":
+        _require(type(value) is str, "invalid_text")
+        _require(len(value) <= _LINE_LIMIT, "observations_too_large")
+        try:
+            raw = value.encode("utf-8")
+        except UnicodeError:
+            raise InvalidInput("invalid_text") from None
+        _require(len(raw) <= _LINE_LIMIT, "observations_too_large")
+        return raw if value.strip() else _INVALID
     if kind == "label":
         _require(_token(value) and value in domain, "unknown_label")
         return domain[value]
@@ -93,11 +108,14 @@ def _rate(changes, total):
                 percent=round(100 * changes / total, 6) if total else None)
 
 
-def analyze(plan, observations, *, locations=False):
+def analyze(plan, observations, *, locations=False, change_range=False):
     """Compare complete probes. Any missing or explicitly invalid cell blocks a verdict."""
     _require(type(locations) is bool, "invalid_locations")
+    _require(type(change_range) is bool, "invalid_change_range")
     _require(not isinstance(observations, (str, bytes, bytearray, Mapping)), "invalid_observations")
-    n, domains = _plan(plan)
+    # Text comparison is opt-in here only. Other protocols use closed candidate sets.
+    n, domains = _plan(plan, allow_text=True)
+    text_bytes = 0
     series = {key: [None] * n for key in domains}
     by_pass = [{"pass": i + 1, "valid": 0, "invalid": 0, "missing": len(domains)}
                for i in range(n)]
@@ -112,6 +130,10 @@ def analyze(plan, observations, *, locations=False):
         _require(type(index) is int and 1 <= index <= n, "invalid_pass")
         _require(series[key][index - 1] is None, "duplicate_observation")
         value = _outcome(row, *domains[key])
+        if type(value) is bytes:
+            # Bound retained text even for a generator passed to the Python API.
+            text_bytes += len(value)
+            _require(text_bytes <= _OBSERVATION_LIMIT, "observations_too_large")
         series[key][index - 1] = value
         by_pass[index - 1]["invalid" if value is _INVALID else "valid"] += 1
         by_pass[index - 1]["missing"] -= 1
@@ -120,8 +142,13 @@ def analyze(plan, observations, *, locations=False):
     pairs = list(combinations(range(n), 2))
     differences = [0] * len(pairs)
     details = []
+    witnessed = 0
     for position, values in enumerate(series.values(), 1):
         if None in values or _INVALID in values:
+            if change_range:
+                known = (v for v in values if v is not None and v is not _INVALID)
+                first = next(known, None)
+                witnessed += any(v != first for v in known)
             if locations:
                 details.append(dict(position=position, pattern="incomplete",
                                     missing=[i for i, v in enumerate(values, 1) if v is None],
@@ -168,6 +195,18 @@ def analyze(plan, observations, *, locations=False):
     result = dict(schema_version=1, tool_version=__version__, status=status, exit_code=code,
                   reasons=reasons, passes=n, coverage=coverage, patterns=patterns, changed_probes=changed,
                   comparisons=comparisons, warnings=["cache_cause_unverified", "pairs_share_probes"])
+    if change_range:
+        # For the hypothetical completions only. Each domain contains at least
+        # two choices, so any unresolved probe can either stay fixed or vary.
+        planned = len(domains)
+        minimum = changed + witnessed
+        maximum = changed + (planned - complete)
+        result["change_range"] = dict(
+            planned_probes=planned, incomplete_with_observed_change=witnessed,
+            unresolved_probes=maximum - minimum,
+            minimum_changed=minimum, maximum_changed=maximum,
+            minimum_percent=round(100 * minimum / planned, 6),
+            maximum_percent=round(100 * maximum / planned, 6))
     if locations:
         result["locations"] = details
     return result
@@ -214,9 +253,10 @@ def _rows(path):
             yield _decode(raw)
 
 
-def check(plan_path, observations_path, *, locations=False):
+def check(plan_path, observations_path, *, locations=False, change_range=False):
     """Analyze UTF-8 JSON and JSON Lines files. See reference/STABILITY.md for the formats."""
-    return analyze(_read_plan(plan_path), _rows(observations_path), locations=locations)
+    return analyze(_read_plan(plan_path), _rows(observations_path), locations=locations,
+                   change_range=change_range)
 
 
 def _demo():
@@ -246,6 +286,8 @@ def main(argv=None):
     run = commands.add_parser("check", help="Analyze captured passes", allow_abbrev=False)
     run.add_argument("plan", help="JSON plan declaring passes, probe IDs and allowed outcomes")
     run.add_argument("observations", help="JSON Lines observations, one per probe and pass")
+    run.add_argument("--change-range", action="store_true",
+                     help="Bound how many planned probes could change if every gap had a valid outcome")
     run.add_argument("--locations", action="store_true",
                      help="Include one-based plan positions and pass patterns for local debugging")
     try:
@@ -253,7 +295,8 @@ def main(argv=None):
         if args.command == "demo":
             print(json.dumps(_demo(), sort_keys=True, allow_nan=False))
             return 0
-        result = check(args.plan, args.observations, locations=args.locations)
+        result = check(args.plan, args.observations, locations=args.locations,
+                       change_range=args.change_range)
     except InvalidInput as exc:
         result = dict(schema_version=1, tool_version=__version__, status="invalid_input",
                       exit_code=2, reasons=[str(exc)])

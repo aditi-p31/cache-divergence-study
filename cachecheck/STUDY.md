@@ -42,3 +42,7 @@ llm-cachecheck study check frozen.json enabled.jsonl disabled.jsonl --top-k 2
 Decide what matters to your app before you look at the result.
 
 **More:** [all options, answer keys and comparing two sites](reference/STUDY.md)
+
+## When both sites should reuse the same number of tokens
+
+Add [`--require-matched-cache-counts`](reference/STUDY.md#require-the-same-measured-reuse-on-every-request) to `llm-cachecheck study compare` to check every probe and pass. This also checks prompt lengths and reported fingerprints. A missing or unequal required count makes the result inconclusive. Use this stricter check when replicating a setup with the same cache policy.

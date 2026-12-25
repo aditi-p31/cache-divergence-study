@@ -60,3 +60,9 @@ Give several plans to replay several conversations. If your server cannot be sta
 - **Keep the plan private.** It holds your prompts. The result files hold no text, only checksums and token counts. The server logs are your server's own output.
 
 <a id="import-a-recorded-session-offline"></a>[All rules, reasons and limits](reference/REPLAY.md)
+
+## Long sessions
+
+Add [`--compact`](reference/REPLAY.md#replay-a-long-append-only-history) to `replay import` if a long, growing history repeats earlier messages. This requires the original answers to appear unchanged in later requests. If the agent rewrote its history, keep the ordinary plan.
+
+If you can reproduce a difference, [trim the session](reference/REPLAY.md#reproduce-the-first-difference-with-fewer-requests) after the first changed answer. Then rerun the shorter plan on fresh servers and use `verify-trim` to check that it still shows the same change.

@@ -52,6 +52,33 @@ The optional key is checked against every probe before a plan is written.
 llm-cachecheck serial validate frozen.json --plan-sha256 "$PLAN_SHA256"
 ```
 
+### Check the private job before reserving a server
+
+From the trial directory, check the version 2 plan against the actual job
+offline. The optional `--job` flag is available in this checkout. For this option, install the checkout with `python -m pip install ./cachecheck` from the repository root.
+
+```sh
+llm-cachecheck serial validate frozen.json --job job.json --plan-sha256 "$PLAN_SHA256"
+```
+
+Require exit 0 and `job_verified: true`. This checks the requests, settings,
+probe roles, choices, order and passes against the plan. The answer file
+is separate. Use `study` with both answer options to check it.
+
+Version 2 preparation, collection and validation with `--job` require a
+distinct ordered message history for every probe. A shared prefix is fine.
+Changing only the seed, token limit, decoding defaults or object key order
+cannot turn the same chat into a control. The check also ignores empty
+assistant defaults such as `"refusal": null` and the spelling of generated
+tool call IDs. It keeps the call order, argument strings and links between
+calls and results. The actual request and its digest retain all fields and
+their order. If you get `duplicate_request`, select a
+different control. If you get `plan_changed`, recover the original job or
+prepare a new trial and collect both conditions again. Without `--job`, the
+plan contains only request digests and cannot reveal equivalent histories.
+
+### Collect both conditions
+
 First [verify the counters](../../DOCTOR.md). Then start a **fresh, isolated**
 server with prefix caching enabled and verify its settings. Set the local
 port below to the actual port. The command sends the job in order, one request

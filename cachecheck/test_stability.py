@@ -126,6 +126,59 @@ class Statistics(unittest.TestCase):
             self.assertEqual(result["comparisons"]["all"], dict(disagreements=0, total=0, percent=None))
 
 
+class ChangeRange(unittest.TestCase):
+    def test_failed_verdict_and_failed_call_are_different(self):
+        for gap in ("!", "-"):
+            args = categorical("aaaaa", "bbbbb", "aaaab", "aaaa" + gap, "bbbb" + gap)
+            ordinary = st.analyze(*args, locations=True)
+            report = st.analyze(*args, locations=True, change_range=True)
+            self.assertEqual(report.pop("change_range"), dict(
+                planned_probes=5, minimum_changed=1, maximum_changed=3, minimum_percent=20,
+                maximum_percent=60, incomplete_with_observed_change=0, unresolved_probes=2))
+            self.assertEqual(report, ordinary)
+            self.assertEqual((report["exit_code"], report["changed_probes"]), (2, 1))
+            self.assertEqual(report["coverage"]["complete_probes"], 3)
+
+    def test_an_observed_difference_cannot_be_undone_by_a_missing_verdict(self):
+        result = st.analyze(*categorical("ab!", "a-a", "---", "bbb", "abc"), change_range=True)
+        self.assertEqual(result["change_range"], dict(
+            planned_probes=5, minimum_changed=2, maximum_changed=4, minimum_percent=40,
+            maximum_percent=80, incomplete_with_observed_change=1, unresolved_probes=2))
+
+    def test_missing_ranking_blocks_a_verdict_even_if_change_is_certain(self):
+        plan = dict(PLAN, passes=3)
+        rows = [ROW, {**ROW, "pass": 3, "ranking": ["right", "left"]}]
+        report = st.analyze(plan, reversed(rows), change_range=True)
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["change_range"], dict(
+            planned_probes=1, minimum_changed=1, maximum_changed=1, minimum_percent=100,
+            maximum_percent=100, incomplete_with_observed_change=1, unresolved_probes=0))
+        self.assertEqual(report["changed_probes"], 0)
+        self.assertIsNone(report["comparisons"]["all"]["percent"])
+
+    def test_complete_results_and_fractional_percent(self):
+        for sample, status, pct in [("aaa", "stable", 0), ("aab", "changed", 33.333333)]:
+            result = st.analyze(*categorical(sample, "aaa", "bbb"), change_range=True)
+            self.assertEqual(result["status"], status)
+            for key in ("minimum_percent", "maximum_percent"):
+                self.assertEqual(result["change_range"][key], pct)
+
+    def test_all_short_patterns_against_explicit_completions(self):
+        for n in (2, 3, 4):
+            for word in itertools.product("ab!-", repeat=n):
+                possible = [c if c in "ab" else "abc" for c in word]
+                events = [int(len(set(row)) > 1) for row in itertools.product(*possible)]
+                data = st.analyze(*categorical(word), change_range=True)["change_range"]
+                self.assertEqual((data["minimum_changed"], data["maximum_changed"]),
+                                 (min(events), max(events)), word)
+
+    def test_requested_range_still_rejects_invalid_inputs(self):
+        with self.assertRaises(st.InvalidInput):
+            st.analyze(PLAN, [ROW, ROW], change_range=True)
+        with self.assertRaises(st.InvalidInput):
+            st.analyze(PLAN, [], change_range=1)
+
+
 class Validation(unittest.TestCase):
     def test_invalid_row_containers(self):
         for rows in (None, "", b"", {}, 3):
@@ -183,6 +236,75 @@ class Validation(unittest.TestCase):
                 st.analyze(plan, rows)
 
 
+class TextOutcomes(unittest.TestCase):
+    def setUp(self):
+        self.probe = dict(id="private-item", text=True)
+        self.plan = dict(passes=3, probes=[self.probe])
+
+    def replies(self, *values):
+        return [{"id": self.probe["id"], "pass": i, "text": v}
+                for i, v in enumerate(values, 1)]
+
+    def test_newlines_spacing_and_unicode_are_significant(self):
+        for a, b in (("café", "cafe\u0301"), ("案内\n終了", "案内\r\n終了"),
+                     ("🦉", "🦉 "), ("A", "a"), (" a", "a"), ("a", "a\n")):
+            result = st.analyze(self.plan, reversed(self.replies(a, b, a)), locations=True)
+            self.assertEqual(result["exit_code"], 1)
+            self.assertEqual(result["locations"], [dict(position=1, pattern="later_outlier", groups=[1, 2, 1])])
+            self.assertEqual(result["comparisons"]["all"]["disagreements"], 2)
+
+    def test_text_and_discrete_outcomes_in_same_plan(self):
+        text = "private-response\n" * 120
+        rows = self.replies(text, text, text)
+        reference = st.analyze(self.plan, rows)
+        self.assertEqual(reference["status"], "stable")
+        labels = dict(passes=3, probes=[dict(id=self.probe["id"], labels=["a", "b"])])
+        decisions = [{"id": self.probe["id"], "pass": i, "label": "a"} for i in (1, 2, 3)]
+        self.assertEqual(reference, st.analyze(labels, decisions))
+        self.plan["probes"].extend([dict(id="a", candidates=["x", "y"]), dict(id="b", labels=["c", "d"])])
+        for i in range(1, 4):
+            rows += [{"id": "a", "pass": i, "ranking": ["x", "y"]},
+                     {"id": "b", "pass": i, "label": "d" if i == 1 else "c"}]
+        result = st.analyze(self.plan, rows, locations=True, change_range=True)
+        self.assertEqual((result["patterns"]["stable"], result["patterns"]["first_only"]), (2, 1))
+        self.assertEqual(result["locations"][0]["position"], 3)
+        self.assertNotIn("private-", json.dumps(result))
+
+    def test_unusable_text_never_supplies_an_answer(self):
+        for blank in ("", " \t", "\u3000\n"):
+            result = st.analyze(self.plan, self.replies("A", blank), locations=True, change_range=True)
+            self.assertEqual(result["status"], "inconclusive")
+            self.assertEqual(result["coverage"]["invalid"], 1)
+            self.assertEqual(result["coverage"]["missing"], 1)
+            self.assertEqual(result["change_range"]["unresolved_probes"], 1)
+            self.assertEqual(result["locations"][0]["invalid"], [2])
+        rows = self.replies("A", "B") + [{"id": self.probe["id"], "pass": 3, "invalid": True}]
+        result = st.analyze(self.plan, rows, change_range=True)
+        self.assertEqual((result["exit_code"], result["comparisons"]["all"]["total"]), (2, 0))
+        self.assertEqual(result["change_range"]["minimum_changed"], 1)
+
+    def test_invalid_text_and_wrong_protocol(self):
+        for bad in (True, False, 0, None, ["a"], {}, "\ud800"):
+            with self.assertRaisesRegex(st.InvalidInput, "invalid_text"):
+                st.analyze(self.plan, self.replies(bad))
+        with self.assertRaisesRegex(st.InvalidInput, "invalid_probe"):
+            st._plan(self.plan)
+        for probe in (dict(self.probe, labels=["a", "b"]), dict(self.probe, text=1),
+                      dict(self.probe, candidates=["a", "b"]), dict(self.probe, text=False)):
+            with self.assertRaisesRegex(st.InvalidInput, "invalid_probe"):
+                st.analyze(dict(passes=2, probes=[probe]), [])
+        for fields in (dict(label="a"), dict(text="abc", invalid=True), dict(text="abc", label="a")):
+            with self.assertRaisesRegex(st.InvalidInput, "invalid_observation"):
+                st.analyze(self.plan, [{"id": self.probe["id"], "pass": 2, **fields}])
+
+    def test_utf8_and_total_size_bounds_for_iterators(self):
+        with patch.multiple(st, _LINE_LIMIT=4, _OBSERVATION_LIMIT=8):
+            st.analyze(self.plan, iter(self.replies("🐈", "abcd")))
+            for values in (("🐈a",), ("abcde",), ("🐈", "🐈", "a")):
+                with self.assertRaisesRegex(st.InvalidInput, "observations_too_large"):
+                    st.analyze(self.plan, iter(self.replies(*values)))
+
+
 class Command(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -200,6 +322,19 @@ class Command(unittest.TestCase):
         for word in ("private-", "secret", "north", "search", "route"):
             self.assertNotIn(word, out.getvalue())
         return json.loads(out.getvalue())
+
+    def test_saved_text_never_prints_prompts_or_replies(self):
+        plan = dict(passes=2, probes=[dict(id="private-key", text=True)])
+        self.plan.write_text(json.dumps(plan), encoding="utf-8")
+        for value, exit_code in [("secret", 0), ("secret\n", 1), ("", 2), (None, 2)]:
+            data = [{"id": "private-key", "pass": 1, "text": "secret"},
+                    {"id": "private-key", "pass": 2, "text": value}]
+            self.rows.write_text("\n".join(map(json.dumps, data)), encoding="utf-8")
+            result = self.run_cli(exit_code, "check", self.plan, self.rows, "--locations", "--change-range")
+            if value is None:
+                self.assertEqual(result["reasons"], ["invalid_text"])
+            elif exit_code == 2:
+                self.assertEqual(result["status"], "inconclusive")
 
     def test_demo_matches_files(self):
         demo = self.run_cli(0, "demo")
@@ -238,6 +373,14 @@ class Command(unittest.TestCase):
         self.assertEqual(result["status"], "inconclusive")
         self.assertEqual(result["locations"], [dict(position=1, pattern="incomplete",
                                                    missing=[1, 2], invalid=[])])
+
+    def test_optional_range_reveals_no_labels_and_never_hides_gaps(self):
+        self.rows.write_text(json.dumps(ROW) + "\n", encoding="utf-8")
+        report = self.run_cli(2, "check", self.plan, self.rows, "--locations", "--change-range")
+        bounds = report.pop("change_range")
+        self.assertEqual((bounds["minimum_changed"], bounds["maximum_changed"]), (0, 1))
+        self.assertEqual(report, self.run_cli(2, "check", self.plan, self.rows, "--locations"))
+        self.assertNotIn("left", json.dumps(bounds))
 
     def test_private_data_absent_even_with_locations(self):
         self.rows.write_text(json.dumps(ROW) + "\n" + json.dumps(

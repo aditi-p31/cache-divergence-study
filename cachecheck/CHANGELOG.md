@@ -1,5 +1,38 @@
 # CacheCheck changes
 
+## Unreleased
+
+- `repeat` can verify an expected hit, miss or reported count per request,
+  check completions, isolate prompts across restarts and show control replies.
+  Blank start or control options fail before the first request.
+- `stability` compares saved text and can bound changes in incomplete runs.
+  Two-turn comparisons report follow-up changes separately for matching histories.
+- A two-turn test with zero valid comparisons now reports cache use as
+  unconfirmed. Existing reports retain their original summaries.
+- [Concurrency](CONCURRENCY.md) checks recorded serial and shared batches
+  offline. Require observed internal microbatches, joint decoding or both.
+  An optional [CPU example](examples/concurrency/README.md) exercises the
+  difference between overlapping requests and shared model calls.
+- [Study](STUDY.md) can require exact cache counts for each probe and pass
+  with `compare --require-matched-cache-counts`. Existing comparisons keep
+  their previous requirements unless you select this option.
+- Check and import one complete [Inspect AI sample](reference/INSPECT_IMPORT.md) offline.
+  The optional reader requires Inspect in the same Python environment.
+- [Compact replay](REPLAY.md) preserves the original message sequence and
+  decoding settings without storing every growing prefix repeatedly.
+  Trim calls after a confirmed difference, then verify a fresh set of runs.
+- [Serial trials](examples/serial_trial/README.md) can check a version 2
+  plan against its private job before collection. Repeated conversations
+  with different decoding defaults no longer count as separate controls.
+- Live replay, serial and [doctor](DOCTOR.md) checks now reject explicit
+  retry indicators and inconsistent attempt or HTTP status metadata.
+  Earlier live checks could accept such replies. Keep original logs and
+  repeat affected trials with isolated, fresh servers.
+
+Use the same CacheCheck version for recording and comparing replay
+receipts. Standard version 1 replay plans remain readable. Compact plans
+need a reader that supports schema 2.
+
 ## 0.13.0
 
 - **One word to start:** `llm-cachecheck check` finds the llama.cpp, vLLM, SGLang or Ollama

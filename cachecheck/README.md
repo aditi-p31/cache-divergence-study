@@ -57,6 +57,8 @@ That is all you need for most work. In CI, exit code 0 means no difference, 1 me
 | See if your **scores** changed, not only the words | [Inspect AI runs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/INSPECT.md) or [your own questions](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md) |
 | Test a paid API, such as OpenAI or Anthropic | [see the number of calls first, then run](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md). Tried for real with OpenAI only |
 | Ask many times, or many at once | [repeat](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPEAT.md) |
+| Check whether requests shared a batch | [Compare scheduler records](CONCURRENCY.md) with `llm-cachecheck concurrency` |
+| Verify a single Inspect AI sample against server records | [Check the calls before replay](reference/INSPECT_IMPORT.md) |
 | Check a ranking, a route or a label | [decisions](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/STUDY.md) |
 | Find out if the cache numbers are right | [doctor](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/DOCTOR.md) |
 | Test at the temperature of your app, a base model, or token scores | [`--temperature`, `--completions`, `--logprobs`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md) |

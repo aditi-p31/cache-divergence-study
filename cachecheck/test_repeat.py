@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 try:
     from . import fresh_server, repeat, replay
@@ -43,7 +44,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, b"{}")
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        text = "".join(m["content"] or "" for m in body["messages"])
+        plain = self.path == "/v1/completions"
+        if plain != ("--plain" in flags) or plain and "messages" in body:
+            return self.send(400, b"{}")
+        text = body["prompt"] if plain else "".join(m["content"] or "" for m in body["messages"])
         calls.append(body)
         cached = 0 if "--no-cache" in flags or text not in seen else len(text) - 1
         if cached and "--little" in flags: cached = 2
@@ -62,6 +66,10 @@ class Handler(BaseHTTPRequestHandler):
         out = {"id": "%d-%d" % (os.getpid(), len(calls)), "object": "chat.completion", "model": body.get("model"),
                "usage": usage, "choices": [{"index": 0, "finish_reason": "stop",
                "message": {"role": "assistant", "content": reply}}]}
+        if plain and "--wrong-object" not in flags:
+            out["object"] = "text_completion"
+            choice = out["choices"][0]
+            choice["text"] = choice.pop("message")["content"]
         self.send(400 if "refuse" in text else 200, json.dumps(out).encode())
 ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 '''
@@ -106,7 +114,270 @@ class Case(unittest.TestCase):
         return code, report, out.getvalue(), err.getvalue()
 
 
+class ControlNoteTest(unittest.TestCase):
+    def setUp(self):
+        cold = dict(answer="猫abc", cached_tokens=0, prompt_tokens=12, finish_reason="stop")
+        warm = dict(cold, answer="猫abd", cached_tokens=11)
+        self.on = [cold.copy(), warm.copy(), warm.copy()]
+        self.off = [cold.copy() for _ in range(3)]
+
+    def test_code_points_prefixes_and_different_stops(self):
+        result = repeat.control_note(self.on, self.off)
+        self.assertIn("Matching replies on 2 hits (11/12 tokens reused each)", result)
+        self.assertIn("All finished with stop.", result)
+        self.assertNotIn("estimates", result)
+        self.assertIn("character index 3.", result)
+        self.assertNotIn("猫", result)
+        for row in self.on[1:]:
+            row.update(answer="猫abcde", finish_reason="length")
+        self.assertIn("character index 4.", repeat.control_note(self.on, self.off))
+        for row in self.on[1:]:
+            row.update(answer="猫abc")
+        self.assertIn("Same text. Finish reason changed from stop to length.", repeat.control_note(self.on, self.off))
+
+    def test_estimates_qualify_even_an_inconclusive_result(self):
+        self.off[-1]["cached_tokens_from"] = "server counters"
+        self.on[1]["cached_tokens"] = None
+        note = repeat.control_note(self.on, self.off)
+        self.assertIn("estimates from server counters", note)
+        self.assertIn("Missing or invalid cache count.", note)
+
+    def test_controls_that_do_not_match(self):
+        for side, index, field, value, reason in [
+                ("on", 0, "problem", "private error", "Incomplete"),
+                ("off", 1, "finish_reason", None, "unusual finish"),
+                ("on", 2, "prompt_tokens", None, "invalid prompt"),
+                ("off", 1, "prompt_tokens", 13, "counts differ"),
+                ("off", 0, "cached_tokens", False, "invalid cache"),
+                ("off", 2, "cached_tokens", None, "invalid cache"),
+                ("on", 1, "cached_tokens", 13, "invalid cache"),
+                ("off", 2, "cached_tokens", 1, "control reused"),
+                ("on", 0, "cached_tokens", 3, "first request already"),
+                ("on", 1, "cached_tokens", 0, "no hit"),
+                ("on", 2, "cached_tokens", 7, "different numbers"),
+                ("off", 1, "finish_reason", "length", "control replies vary"),
+                ("on", 0, "answer", "private text", "first replies already differ"),
+                ("on", 2, "answer", "private text", "repeated hits vary")]:
+            with self.subTest(side=side, index=index, field=field, value=value):
+                on, off = list(self.on), list(self.off)
+                rows = on if side == "on" else off
+                rows[index] = dict(rows[index], **{field: value})
+                note = repeat.control_note(on, off)
+                self.assertIn(reason, note)
+                self.assertNotIn("private", note)
+        self.assertIn("Only one hit", repeat.control_note(self.on[:2], self.off[:2]))
+
+    def test_partial_counts_are_not_a_zero_or_a_false_range(self):
+        def part(*counts):
+            rows = [[dict(value="same", cached_tokens=n, prompt_tokens=10)] for n in counts]
+            return repeat.summarize([dict(id="p", group=None)], rows, len(counts))
+        first = part(None, 7, 9)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            repeat.show("server", first)
+        self.assertIn("cached tokens ?, 7, 9", out.getvalue())
+        self.assertEqual(first["cache_use"], "used (1 of 3 counts missing)")
+        self.assertEqual(repeat.decide(dict(on=first), None), (0, None))
+        second = part(None, 0, 0)
+        self.assertEqual(second["cache_use"], "no reported hits (1 of 3 counts missing)")
+        code, reason = repeat.decide(dict(on=second, off=part(0, 0, 0)), None)
+        self.assertEqual(code, 2)
+        self.assertIn("unknown", reason)
+
+
+class CacheExpectations(Case):
+    def test_explicit_empty_command_does_not_drop_a_control(self):
+        for option in ("--start", "--cache-off"):
+            for blank in ("", "   ", "\t"):
+                args = ["--base-url", self.url]
+                if option == "--cache-off":
+                    args.extend(["--start", self.start])
+                with self.subTest(option=option, blank=blank), redirect_stderr(io.StringIO()) as err:
+                    with self.assertRaises(SystemExit) as stopped:
+                        repeat.checked(repeat.build_parser(), args + [option + "=" + blank])
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn(option + " cannot be empty", err.getvalue())
+
+    def test_miss_then_hit_and_clean_control(self):
+        path = self.prompts({"id": "my-private-id", "prompt": "steady", "expect_cache": ["miss", "hit"]})
+        code, report, text, _ = self.run_repeat(path, "--passes", "2", "--start", self.start, "--cache-off=--no-cache")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(report["summary"]["cache_expectations"],
+                         dict(total=4, matched=4, mismatched=0, unverified=0))
+        self.assertEqual(report["probes"]["on"][0]["expect_cache"], ["miss", "hit"])
+        self.assertEqual(report["probes"]["off"][0]["expect_cache"], ["miss", "miss"])
+        self.assertIn("4 matched", text)
+        self.assertNotIn("my-private-id", text.split("---- llm-cachecheck-repeat result ----")[-1])
+
+    def test_constant_answers_can_hide_a_failed_bypass(self):
+        path = self.prompts({"prompt": "steady", "expect_cache": "miss"})
+        code, report, text, _ = self.run_repeat(path, "--passes", "3", "--start", self.start)
+        self.assertEqual(code, 2, text)
+        self.assertEqual(report["summary"]["cache_on"]["changed"], 0)
+        self.assertEqual(report["summary"]["cache_expectations"],
+                         dict(total=3, matched=1, mismatched=2, unverified=0))
+        self.assertEqual(report["probes"]["on"][0]["cache_checks"], ["matched", "mismatched", "mismatched"])
+
+    def test_an_answer_change_still_fails_with_correct_cache_counts(self):
+        path = self.prompts({"prompt": "flip now", "expect_cache": ["miss", "hit"]})
+        code, report, text, _ = self.run_repeat(path, "--passes", "2", "--start", self.start + " --plain",
+                                                "--completions")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(report["summary"]["cache_expectations"]["matched"], 2)
+
+    def test_estimated_counts_cannot_certify_the_request(self):
+        path = self.prompts({"prompt": "steady", "expect_cache": "reported"})
+        code, report, text, _ = self.run_repeat(path, "--passes", "2", "--start",
+                                                self.start + " --metrics --no-counts")
+        self.assertEqual(code, 2, text)
+        self.assertEqual(report["answers"]["on"][0][0]["cached_tokens_from"], "server counters")
+        self.assertEqual(report["summary"]["cache_expectations"]["unverified"], 2)
+
+    def test_missing_or_invalid_is_never_a_miss(self):
+        reply = dict(prompt_tokens=12, cached_tokens=0)
+        for changed in (dict(prompt_tokens=0), dict(prompt_tokens=None), dict(prompt_tokens=True),
+                        dict(cached_tokens=-1), dict(cached_tokens=13), dict(cached_tokens=None),
+                        dict(cached_tokens=False), dict(cached_tokens=0.0), dict(problem="empty answer")):
+            for wanted in ("miss", "hit", "reported"):
+                self.assertEqual(repeat.cache_check(dict(reply, **changed), wanted), "unverified")
+        self.assertEqual(repeat.cache_check(reply, "miss"), "matched")
+        self.assertEqual(repeat.cache_check(reply, "hit"), "mismatched")
+        self.assertEqual(repeat.cache_check(dict(reply, cached_tokens=12), "hit"), "matched")
+
+    def test_expectations_are_not_in_the_model_request(self):
+        path = self.prompts({"request": {"messages": [{"role": "user", "content": "steady"}],
+                                         "cache_prompt": False}, "expect_cache": "miss"})
+        rows, _ = repeat.read_prompts(path, passes=3)
+        args = mock.Mock(model="m", temperature=0, seed=42, max_tokens=32, no_thinking=False)
+        request = repeat.body_of(rows[0], args)
+        self.assertIs(request["cache_prompt"], False)
+        self.assertNotIn("expect_cache", request)
+
+    def test_bad_expectations_rejected_before_network_access(self):
+        for invalid in ("", "HIT", False, 0, None, {}, [], ["hit"], ["miss", 1], ["hit", "hit", "hit"]):
+            path = self.prompts({"prompt": "steady", "expect_cache": invalid})
+            with self.assertRaisesRegex(repeat.ProbeFileError, "expect_cache"):
+                repeat.read_prompts(path, passes=2)
+        for path in [self.prompts({"prompt": "steady", "expect_cache": "hit"}, "second"),
+                     self.prompts("first", {"prompt": "steady", "expect_cache": "hit"}),
+                     self.prompts({"request": {"messages": [{"role": "user", "content": "test"}],
+                                               "expect_cache": "miss"}})]:
+            with self.assertRaisesRegex(repeat.ProbeFileError, "expect_cache"):
+                repeat.read_prompts(path, passes=2)
+
+    def test_legacy_missing_counts_remain_an_answer_only_comparison(self):
+        path = self.prompts("steady")
+        code, report, text, _ = self.run_repeat(path, "--passes", "2", "--start", self.start + " --no-counts")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("cache_expectations", report["summary"])
+        self.assertNotIn("expect_cache", report["probes"]["on"][0])
+
+
 class RepeatTest(Case):
+    def test_one_fresh_process_per_prompt_and_condition(self):
+        file = self.prompts({"id": "first", "prompt": "flip here"},
+                            {"id": "private-name", "prompt": "flip here"}, "steady")
+        code, report, out, err = self.run_repeat(file, "--start", self.start, "--passes", "3",
+                                                 "--restart-per-prompt", "--cache-off=--no-cache",
+                                                 "--show-controls")
+        self.assertEqual(code, 1, err)
+        self.assertTrue(report["restart_per_prompt"] and report["in_a_row"])
+        self.assertEqual(report["summary"]["across"]["ids"], ["first", "private-name"])
+        self.assertEqual([p["cached_tokens"] for p in report["probes"]["on"]],
+                         [[0, 8, 8], [0, 8, 8], [0, 5, 5]])
+        self.assertEqual([p["cached_tokens"] for p in report["probes"]["off"]], [[0, 0, 0]] * 3)
+        self.assertEqual(sum(n.endswith(".server.log") for n in os.listdir(self.folder)), 6)
+        self.assertEqual(out.count("First reply matches all controls."), 3)
+        self.assertIn("fresh process per prompt", out)
+        self.assertNotIn("private-name", err + " ".join(os.listdir(self.folder)))
+
+    def test_restart_without_control_and_plain_prompts(self):
+        file = self.prompts({"id": "a", "prompt": "one"}, {"id": "b", "prompt": "one"})
+        code, report, out, _ = self.run_repeat(file, "--start", self.start + " --plain", "--passes", "2",
+                                               "--completions", "--restart-per-prompt")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([p["cached_tokens"] for p in report["probes"]["on"]], [[0, 2], [0, 2]])
+        self.assertEqual(set(report["answers"]), {"on"})
+
+    def test_restart_needs_a_local_serial_process(self):
+        for args in ([], ["--start", self.start, "--at-once", "2"]):
+            with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                repeat.main(["--base-url", self.url, "--restart-per-prompt"] + args)
+            self.assertIn("--restart-per-prompt needs", err.getvalue())
+
+    def test_raw_completion_passes_do_not_append_an_answer(self):
+        file = self.prompts({"prompt": "  flip here  "},
+                            {"request": {"prompt": "日本語 text", "cache_salt": "private-salt", "max_tokens": 24}})
+        code, report, out, err = self.run_repeat(file, "--completions", "--start", self.start + " --plain",
+                                                 "--passes", "3", "--in-a-row", "--cache-off=--no-cache",
+                                                 "--show-controls")
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(report["endpoint"], "completions")
+        self.assertIn("endpoint: /v1/completions", out)
+        self.assertEqual(report["summary"]["across"]["ids"], ["1"])
+        self.assertEqual(report["probes"]["on"][0]["cached_tokens"], [0, 12, 12])
+        self.assertEqual(report["probes"]["on"][1]["cached_tokens"], [0, 7, 7])
+        self.assertIn("Matching replies on 2 hits", out)
+        self.assertNotIn("private-salt", out + json.dumps(report))
+        prompts, _ = repeat.read_prompts(file, True)
+        args = repeat.checked(repeat.build_parser(), ["--base-url", self.url, "--completions"])
+        self.assertEqual(repeat.body_of(prompts[1], args),
+                         dict(prompt="日本語 text", max_tokens=24, cache_salt="private-salt", seed=42, temperature=0))
+        builtin, _ = repeat.read_prompts(None, True)
+        self.assertTrue(all(set(p["request"]) == {"prompt"} for p in builtin))
+
+    def test_plain_completion_needs_a_plain_reply(self):
+        code, report, _, err = self.run_repeat(self.prompts("raw text"), "--completions", "--passes", "2",
+                                                "--start", self.start + " --plain --wrong-object")
+        self.assertEqual((code, report), (2, None))
+        self.assertIn("expected exactly one text completion", err)
+
+    def test_completion_files_that_cannot_be_compared(self):
+        for row in ({"messages": [{"content": "chat"}]}, {"prompt": ["two", "items"]},
+                    {"request": {"prompt": "x", "messages": []}}, {"request": {"prompt": "a", "echo": True}},
+                    {"request": {"prompt": "x", "suffix": "y"}}, {"request": {"prompt": "x", "n": 2}},
+                    {"request": {"prompt": "x", "stream": True}}, {"request": None}, {"prompt": ""}):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                repeat.main([self.prompts(row), "--base-url", self.url, "--completions"])
+            self.assertEqual(stop.exception.code, 2)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            repeat.main(["--base-url", self.url, "--completions", "--no-thinking"])
+
+    def test_optional_controls_leave_the_report_and_verdict_alone(self):
+        args = (self.prompts("word secret", "steady secret"), "--start", self.start, "--passes", "3",
+                "--cache-off=--no-cache", "--answer", r"Rank: ([AB], [AB])")
+        expected, plain, normal, _ = self.run_repeat(*args)
+        os.remove(self.path("r.json"))
+        code, with_checks, out, _ = self.run_repeat(*args, "--show-controls")
+        self.assertEqual((expected, code), (0, 0))
+        for data in (plain, with_checks):
+            del data["started_utc"]
+        self.assertEqual(plain, with_checks)
+        title = "Controls in prompt order"
+        self.assertNotIn(title, normal)
+        note = out.split(title)[1].split("\n\n")[0]
+        self.assertIn("1. First reply matches all controls.", note)
+        self.assertIn("character index", note)
+        self.assertIn("2. First reply matches all controls.", note)
+        self.assertIn("Same text.", note)
+        self.assertNotIn("secret", note)
+        self.assertNotIn("Rank", note)
+        self.assertNotIn(title, out.split("---- llm-cachecheck-repeat result ----")[1])
+
+    def test_show_controls_requires_a_control_run(self):
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+            repeat.main(["--base-url", self.url, "--show-controls"])
+        self.assertIn("--show-controls needs --cache-off", err.getvalue())
+
+    def test_controls_identify_counts_from_metrics(self):
+        code, report, out, _ = self.run_repeat(self.prompts("steady one"), "--start",
+                                               self.start + " --no-zero --metrics",
+                                               "--cache-off=--no-cache", "--show-controls")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["answers"]["on"][0][0]["cached_tokens_from"], "server counters")
+        self.assertIn("Counts include estimates from server counters. Use an isolated server.", out)
+        self.assertIn("Matching replies on 4 hits (9/10 tokens reused each)", out)
+
     def test_with_and_without_the_cache(self):
         file = self.prompts("flip one", "steady two", "word three", "steady four")
         code, report, out, _ = self.run_repeat(file, "--start", self.start, "--cache-off=--no-cache")
@@ -142,10 +413,45 @@ class RepeatTest(Case):
         self.assertEqual(code, 1, out)
         self.assertIn("group 1: 0 of 1 changed\n  group 2: 1 of 1 changed", out)
         self.assertNotIn("secret name", out)
+        self.assertIn("temperature: varies by request, seed: 42, max tokens: varies by request", out)
+        self.assertIsNone(report["temperature"])
+        self.assertIsNone(report["max_tokens"])
+        self.assertEqual(report["seed"], 42)
+        self.assertEqual(report["request_setting_notes"], {"temperature": "varies by request",
+                                                            "max_tokens": "varies by request"})
         args = repeat.checked(repeat.build_parser(), ["--base-url", self.url, "--model", "m", "--no-thinking"])
         body = repeat.body_of({"request": request}, args)
         self.assertEqual((body["temperature"], body["max_tokens"], body["seed"]), (0.5, 7, 42))
         self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+
+    def test_same_limits_in_both_request_formats(self):
+        req = {"messages": [{"role": "user", "content": "hello"}], "temperature": 0.25,
+               "model": "private-model", "seed": 0}
+        file = self.prompts({"request": dict(req, max_completion_tokens=96)},
+                            {"request": dict(req, max_tokens=96)})
+        code, report, out, _ = self.run_repeat(file, "--start", self.start, "--passes", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("temperature: 0.25, seed: 0, max tokens: 96", out)
+        self.assertIn("model: set in file", out)
+        self.assertNotIn("private-model", out + json.dumps(report))
+        self.assertEqual((report["temperature"], report["seed"], report["max_tokens"]), (0.25, 0, 96))
+        self.assertIsNone(report["model"])
+        self.assertEqual(report["request_setting_notes"], {"model": "set in file"})
+
+    def test_no_guess_for_ambiguous_or_unprintable_settings(self):
+        args = repeat.checked(repeat.build_parser(), ["--base-url", self.url])
+        req = dict(max_completion_tokens=9, max_tokens=8, seed="private-seed", temperature=None)
+        info = repeat.request_settings(args, [{"request": req}])
+        self.assertIsNone(info["max_tokens"])
+        self.assertIsNone(info["temperature"])
+        self.assertIsNone(info["seed"])
+        self.assertNotIn("private-seed", json.dumps(info))
+        self.assertEqual(info["request_setting_notes"]["max_tokens"], "two limits in file")
+        info = repeat.request_settings(args, [{"request": dict(seed=True, max_tokens=False)}])
+        self.assertIsNone(info["seed"])
+        self.assertIsNone(info["max_tokens"])
+        self.assertEqual(repeat.request_settings(args, [{"request": {}}]),
+                         dict(seed=42, temperature=0, max_tokens=256, model=None))
 
     def test_in_a_row_and_at_once(self):
         file = self.prompts("flip one", "steady two", "steady three")
@@ -296,6 +602,127 @@ class FreshServerTest(Case):
                 return
             time.sleep(0.1)
         self.fail("a helper of the server still runs")
+
+
+class CounterTest(unittest.TestCase):
+    @staticmethod
+    def snapshot(prompts, hits, label='engine="0"'):
+        return ('vllm:prompt_tokens_total{%s} %s\n' % (label, prompts)
+                + 'vllm:prefix_cache_hits_total{%s} %s\n' % (label, hits))
+
+    def test_series_order_and_escaped_labels(self):
+        a = 'engine="1",model_name="a,b}c\\"d"'
+        b = 'model_name="a,b}c\\"d", engine="1"'
+        before = repeat._metrics(self.snapshot(100, 2, a) + self.snapshot(440, 40))
+        after = repeat._metrics(self.snapshot(440, 40) + self.snapshot("1.12e+2", "2.0", b))
+        self.assertIsNotNone(before)
+        with mock.patch.object(repeat, "server_counts", return_value=after):
+            self.assertEqual(repeat.counted("unused", before, 12, 1), 0)
+
+    def test_legacy_metrics_and_optional_timestamps(self):
+        result = repeat._metrics("vllm:prompt_tokens 12 1700000000000\nvllm:prefix_cache_hits 0\n")
+        self.assertEqual(result, {(): (12, 0)})
+
+    def test_bad_or_unmatched_samples_are_unknown(self):
+        for value in ("1e+", "NaN", "Inf", "-4", "0.5", "9007199254740992", "1e99999999999999999999999"):
+            self.assertIsNone(repeat._metrics(self.snapshot(20, value)), value)
+        pair = self.snapshot(20, 3)
+        for bad in (pair + pair, pair.replace('engine="0"', 'engine="1"', 1),
+                    pair + self.snapshot(0, 0, 'engine="x",engine="x"'),
+                    pair + 'vllm:prompt_tokens_total{engine="1"} 99\n',
+                    pair + 'vllm:prefix_cache_hits_total{engine="1"} BAD\n'):
+            self.assertIsNone(repeat._metrics(bad))
+
+    def test_no_cross_series_attribution(self):
+        before = {"a": (50, 20), "b": (60, 40)}
+        for after in ({"a": (58, 20), "b": (60, 48)}, {"a": (55, 22), "b": (63, 44)},
+                      {"a": (60, 28), "b": (58, 40)}, {"a": (58, 30), "b": (60, 38)},
+                      {"a": (58, 28), "c": (60, 40)}, {"a": (58, 28), "b": (60, 40), "d": (0, 0)}):
+            with mock.patch.object(repeat, "server_counts", return_value=after):
+                self.assertIsNone(repeat.counted("unused", before, 8, 1))
+
+    def test_lag_and_direct_reply(self):
+        before = {"a": (50, 20), "b": (60, 40)}
+        after = {"a": (58, 27), "b": (60, 40)}
+        with mock.patch.object(repeat, "server_counts", side_effect=[before, after]):
+            self.assertEqual(repeat.counted("unused", before, 8, 1), 7)
+        for size in (None, "8", True, -8, 0):
+            self.assertIsNone(repeat.counted("unused", before, size, 1))
+
+    def test_numbers_are_scoped_to_one_session_without_label_text(self):
+        private = "not-for-report"
+        first = {private: (10, 0), "second": (20, 0)}
+        second = {private: (18, 0), "second": (20, 0)}
+        third = {private: (18, 0), "second": (28, 7)}
+        last = {private: (26, 7), "second": (28, 7)}
+        usage = {"prompt_tokens": 8}
+        response = {"choices": [{"message": {"content": "same"}, "finish_reason": "stop"}], "usage": usage}
+        args = repeat.checked(repeat.build_parser(), ["--base-url", "http://127.0.0.1:1", "--model", "MODEL", "--passes", "3"])
+        args.count_hits = True
+        prompts = [{"id": "p", "request": {"messages": [{"role": "user", "content": "hi"}]}, "group": None}]
+        with mock.patch.object(repeat, "server_counts", side_effect=[first, second, second, third, third, last]), \
+                mock.patch.object(repeat, "http_json", return_value=response), redirect_stderr(io.StringIO()):
+            rows = repeat.session(prompts, args, "stub")
+        part = repeat.summarize(prompts, rows, 3)
+        self.assertEqual(part["rows"][0]["counter_series"], [1, 2, 1])
+        self.assertEqual(part["rows"][0]["cached_tokens"], [0, 7, 7])
+        self.assertNotIn(private, json.dumps([rows, part]))
+        off = [dict(r[0], cached_tokens=0, counter_series=1) for r in rows]
+        self.assertIn("Same-engine reuse is unconfirmed", repeat.control_note([r[0] for r in rows], off))
+        usage["prompt_tokens_details"] = {"cached_tokens": 4}
+        with mock.patch.object(repeat, "server_counts", return_value=first), \
+                mock.patch.object(repeat, "http_json", return_value=response):
+            answer = repeat.ask(prompts[0], args, {})
+        self.assertEqual(answer["cached_tokens"], 4)
+        self.assertNotIn("counter_series", answer)
+
+    def test_counts_stay_aligned_when_only_some_passes_need_estimates(self):
+        first = dict(answer="yes", value="yes", prompt_tokens=10, cached_tokens=0, counter_series=1,
+                     cached_tokens_from="server counters", finish_reason="stop")
+        direct = dict(answer="yes", value="yes", prompt_tokens=10, cached_tokens=9, finish_reason="stop")
+        on = [first, direct, dict(first, counter_series=2), direct]
+        off = [first] * 4
+        self.assertIn("Same-engine reuse is unconfirmed", repeat.control_note(on, off))
+        self.assertIn("The control reused tokens", repeat.control_note(on, [direct] * 4))
+        part = repeat.summarize([{"id": "one", "group": None}], [[r] for r in on], 4)
+        with redirect_stdout(io.StringIO()) as out:
+            repeat.show("server", part)
+        self.assertIn("cached tokens 0, 9, 0, 9   counter series 1, ?, 2, ?", out.getvalue())
+        self.assertIn("same-engine reuse unconfirmed", out.getvalue())
+
+    def test_interrupted_scrape_is_unknown(self):
+        with mock.patch.object(repeat.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = repeat.http.client.IncompleteRead(b"partial")
+            self.assertIsNone(repeat.server_counts("http://127.0.0.1:1", 1))
+
+    def test_declared_length_short_read_is_unknown(self):
+        reply = io.BytesIO(self.snapshot(100, 4).encode())
+        reply.length = 10
+        with mock.patch.object(repeat.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = reply
+            self.assertIsNone(repeat.server_counts("http://127.0.0.1:1", 1))
+
+    def test_invalid_direct_counts_cannot_turn_into_estimates(self):
+        args = repeat.checked(repeat.build_parser(), ["--base-url", "http://127.0.0.1:1", "--model", "model"])
+        args.count_hits = True
+        prompt = {"request": {"messages": [{"role": "user", "content": "hi"}]}}
+        for direct, timed in ((False, None), (9, None), (3, 4), (None, -1)):
+            reply = {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                     "usage": {"prompt_tokens": 8, "prompt_tokens_details": {"cached_tokens": direct}},
+                     "timings": {"cache_n": timed}}
+            with mock.patch.object(repeat, "server_counts", return_value={"a": (8, 0)}), \
+                    mock.patch.object(repeat, "http_json", return_value=reply), \
+                    mock.patch.object(repeat, "_movement") as infer:
+                row = repeat.ask(prompt, args)
+            self.assertIsNone(row["cached_tokens"])
+            infer.assert_not_called()
+        self.assertTrue(repeat._unreported({}, {"prompt_tokens_details": {"cached_tokens": None}}))
+
+    def test_truncated_scrape_is_unknown(self):
+        reply = io.BytesIO(self.snapshot(100, 4).encode() + b" " * (8 << 20))
+        with mock.patch.object(repeat.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = reply
+            self.assertIsNone(repeat.server_counts("http://127.0.0.1:1", 1))
 
 
 if __name__ == "__main__":

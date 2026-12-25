@@ -414,6 +414,20 @@ class Import(Logs):
         self.assertEqual(plan.stat().st_mode & 0o077, 0)
         self.assertEqual(json.loads(self.run_main(replay, "validate", str(plan))[1])["status"], "valid_plan")
 
+    def test_compact_import_preserves_inspect_history_checks(self):
+        plan = self.folder / "compact.json"
+        result = self.load([self.session()], "--target", "2", "--compact", "--out", str(plan))
+        self.assertEqual((result["status"], result["plan_schema_version"], result["history_status"]),
+                         ("plan_written", 2, "append_only"))
+        code, out = self.run_main(replay, "validate", str(plan), "--history", "append-only")
+        self.assertEqual((code, json.loads(out)["status"]), (0, "valid_plan"))
+        # The ordinary importer may fall back to unverified history. Compact plans must not.
+        changed = self.load([self.session(answer="rewritten")], "--target", "2", "--compact")
+        self.assertEqual(changed["exit_code"], 2)
+        self.assertIn(changed["reason"], ("history_answer_changed", "history_prefix_changed"))
+        self.assertEqual(self.load([self.session()], "--target", "2", "--compact",
+                                   "--history", "transformed")["reason"], "compact_requires_append_only")
+
     def test_it_says_what_to_choose(self):
         two = [self.session("a"), self.session("b")]
         self.assertIn("These can be replayed: a, b.", self.load(two)["next_step"])

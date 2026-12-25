@@ -7,7 +7,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+import serial_collect
 import serial_trial as trial
 import stability as st
 
@@ -87,6 +89,18 @@ class SerialTrial(unittest.TestCase):
         self.assertEqual(affected["across"]["of_those_off_matches_first_on"], 1)
         self.assertEqual(result["groups"]["control"]["across"]["all"]["disagreements"], 0)
         self.assertNotIn("private", json.dumps(result))
+
+    def test_retried_and_failed_replies_cannot_pass_preflight_or_become_rows(self):
+        q = request("one")
+        first, repeat, off = [response(str(i), n) for i, n in enumerate((0, 140, 0))]
+        for flag in (dict(retried=True), dict(attempt=2), dict(status_code=500)):
+            bad = dict(repeat, **flag)
+            with self.assertRaises(ValueError):
+                trial.preflight(q, first, bad, off)
+            with self.assertRaises(ValueError):
+                trial.from_chat(probe_id="x", pass_number=2, condition="on",
+                                settings={"runner": "private"}, request=q, response=bad,
+                                outcome={"label": "A"})
 
     def test_exhaustive_three_pass_patterns_and_reused_objects(self):
         plan, on, off = workload(3)
@@ -188,6 +202,44 @@ class SerialTrial(unittest.TestCase):
             files[0].write_text('{"private":1,"private":2}')
             self.assertEqual(run("validate", files[0]), 2)
             self.assertEqual(run("private"), 2)
+
+    def test_validate_job_offline_checks_the_entire_bound_design(self):
+        def validate(code, *args):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(trial.main(["validate", str(plan_file), *map(str, args)]),
+                                 code, out.getvalue())
+            self.assertEqual(err.getvalue(), "")
+            self.assertNotIn("private", out.getvalue())
+            return json.loads(out.getvalue())
+
+        with TemporaryDirectory() as root, patch("socket.socket", side_effect=AssertionError):
+            job_file, plan_file = (Path(root) / ("private-" + name) for name in ("job", "plan"))
+            job, key = serial_collect._example("routing", 3)
+            job["settings"]["server_build"] = "private"
+            job_file.write_text(json.dumps(job))
+            legacy, _ = serial_collect.prepare(job)
+            plan_file.write_text(json.dumps(legacy))
+            self.assertNotIn("job_verified", validate(0))
+            self.assertIn("expected_bound_plan", validate(2, "--job", job_file)["reasons"])
+            plan, domains = serial_collect.prepare(job, trial_id="1" * 64)
+            plan["answer_map_sha256"] = trial._answer_map_digest(key, domains)
+            plan_file.write_text(json.dumps(plan))
+            for changes in ({"passes": 4}, {"settings": {"engine": "private"}},
+                            {"order": job["order"][::-1]}):
+                job_file.write_text(json.dumps(dict(job, **changes)))
+                self.assertIn("plan_changed", validate(2, "--job", job_file)["reasons"])
+            other = deepcopy(job)
+            other["requests"]["a1"]["messages"][0]["content"] += " private"
+            job_file.write_text(json.dumps(other))
+            self.assertIn("plan_changed", validate(2, "--job", job_file)["reasons"])
+            job_file.write_text(json.dumps(job))
+            self.assertTrue(validate(0, "--job", job_file)["job_verified"])
+            self.assertNotIn("job_verified", validate(0))
+            self.assertIn("duplicate_option",
+                          validate(2, "--job", job_file, "--job", job_file)["reasons"])
+            self.assertIn("plan_digest_mismatch",
+                          validate(2, "--job", job_file, "--plan-sha256", "0" * 64)["reasons"])
 
 
 if __name__ == "__main__":

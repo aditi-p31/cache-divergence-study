@@ -44,6 +44,7 @@ each reply. Restart all processes before collecting actual observations.
 | `duplicate_response_id`, `order_changed` or `incomplete_coverage` | Inspect retries, skipped requests and interleaved traffic. Preserve every attempt. Repeat on isolated processes if ambiguous. |
 | `scope_changed` | Check the run, process and cache policy in both independent exports. |
 | `invalid_request` | The request needs `"temperature": 0`, one token limit and no streaming. |
+| `unverified_attempt` | The reply reports an unsuccessful HTTP status, a retry or malformed attempt metadata. An earlier attempt may have warmed the cache. Repeat with a fresh process and check the independent request log. |
 | `invalid_reply` or `missing_usage` | Save the complete raw reply, with one answer and its token counts. |
 | `request_changed` or `fingerprint_changed` | The request, model, prompt length or build is not the same in every reply. |
 | `invalid_engine_event` or `invalid_capture` | Check the fields of the two exports, see the sections below. |

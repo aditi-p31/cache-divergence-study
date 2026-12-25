@@ -314,6 +314,8 @@ def main(argv=None, *, _legacy=False):
     pre.add_argument("files", nargs=4, metavar="FILE")
     validate = commands.add_parser("validate", help="Check the frozen plan", allow_abbrev=False)
     validate.add_argument("plan")
+    validate.add_argument("--job", action=replay._Once,
+                          help="also verify a private job against this version 2 plan offline")
     _pin(validate)
     check = commands.add_parser("check", help="Compare two private session logs", allow_abbrev=False)
     _pin(check)
@@ -334,6 +336,10 @@ def main(argv=None, *, _legacy=False):
             if args.command == "validate":
                 probes, _ = _prepare(plan)
                 result = controls._report("valid_plan", 0, passes=plan["passes"], probes=len(probes))
+                if args.job is not None:
+                    st._require(plan["schema_version"] == 2, "expected_bound_plan")
+                    serial_collect.verify_job(replay._read(args.job, replay.PLAN_BYTES), plan)
+                    result["job_verified"] = True
             else:
                 result = analyze(plan, st._rows(args.on), st._rows(args.off))
     except (st.InvalidInput, replay.InvalidReplay) as exc:

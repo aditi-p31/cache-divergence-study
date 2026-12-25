@@ -8,9 +8,9 @@ import re
 import sys
 
 if __package__:
-    from . import MANIFEST_VERSION, MIN_VALID_SHARE, engine_build, manifest_digest
+    from . import MANIFEST_VERSION, MIN_VALID_SHARE, engine_build, manifest_digest, strict_json
 else:
-    from cachecheck import MANIFEST_VERSION, MIN_VALID_SHARE, engine_build, manifest_digest
+    from cachecheck import MANIFEST_VERSION, MIN_VALID_SHARE, engine_build, manifest_digest, strict_json
 
 
 MODEL_FIELDS = ("requested_model", "reported_model", "reported_model_file")
@@ -165,17 +165,78 @@ class NotComparable(ValueError):
     """The text is for the screen and names no conversation."""
 
 
+def check_row(row):
+    """Check the evidence needed for a verdict before accessing either path."""
+    if type(row["valid"]) is not bool or type(row["paths_differ"]) is not bool:
+        raise ValueError
+    if not row["valid"]:
+        return
+    # Older reports may omit turn1. Local --no-text stores hashes instead.
+    repeated = {}
+    for path in ("turn1", "cache_path", "recompute_path"):
+        if path == "turn1" and path not in row:
+            continue
+        replies = row[path]
+        if not isinstance(replies, list) or not replies:
+            raise ValueError
+        answers = set()
+        for reply in replies:
+            if "content" in reply:
+                if not isinstance(reply["content"], str) or not reply["content"].strip():
+                    raise ValueError
+                if not isinstance(reply.get("reasoning", ""), str):
+                    raise ValueError
+                answers.add((reply["content"], reply.get("reasoning", "")))
+            else:
+                if not re.fullmatch("[0-9a-f]{64}", reply["answer_sha256"]):
+                    raise ValueError
+                answers.add(reply["answer_sha256"])
+            tokens = reply.get("cached_tokens")
+            if tokens is not None and (type(tokens) is not int or tokens < 0):
+                raise ValueError
+            if path == "recompute_path" and tokens:
+                raise ValueError
+        if len(answers) != 1:
+            raise ValueError
+        repeated[path] = answers.pop()
+    warm, cold = repeated["cache_path"], repeated["recompute_path"]
+    if type(cold) is not type(warm) or (warm != cold) != row["paths_differ"]:
+        raise ValueError
+    if row.get("second_test") is not None and not isinstance(row["second_test"], dict):
+        raise ValueError
+
+
 def load_report(path):
     try:
         with open(path, encoding="utf-8") as fh:
-            report = json.load(fh)
-        rows = {int(r["probe"]): r for r in report["probes"]}
-        if not str(report["tool"]).startswith("llm-cachecheck ") or len(rows) != len(report["probes"]):
+            raw = fh.read()
+        report = strict_json(raw)
+        summary = report["summary"]
+        planned, valid = summary["probes_planned"], summary["probes_valid"]
+        if (not report["tool"].startswith("llm-cachecheck ") or not isinstance(report["probes"], list)
+                or type(planned) is not int or planned < 1 or type(valid) is not int
+                or type(report.get("confirm", False)) is not bool
+                or not isinstance(report.get("settings", {}), dict)):
             raise ValueError
-        for row in rows.values():
+        rows = {}
+        for row in report["probes"]:
+            n = row["probe"]
+            if type(n) is not int or not 1 <= n <= planned or n in rows:
+                raise ValueError
+            check_row(row)
             state(row, report)
-        planned = report["summary"]["probes_planned"]
-        report["summary"]["probes_valid"] + planned
+            rows[n] = row
+        if valid != sum(row["valid"] for row in rows.values()):
+            raise ValueError
+        # Failed and unattempted requests can leave genuine gaps. Check their
+        # counts when recorded. Never expand an unbounded list from a tiny file.
+        failed, skipped = summary.get("probes_failed"), summary.get("probes_not_run", 0)
+        if "probes_failed" in summary or "probes_not_run" in summary:
+            if (type(failed) is not int or type(skipped) is not int or min(failed, skipped) < 0
+                    or len(rows) + failed + skipped != planned):
+                raise ValueError
+        if planned > max(len(raw), 100000):
+            raise ValueError
     except OSError as exc:
         raise NotComparable("cannot read %s: %s" % (path, exc.strerror))
     except (KeyError, TypeError, ValueError, AttributeError, IndexError, RecursionError):
@@ -207,6 +268,43 @@ def setup(report):
     return found
 
 
+def paired_text():
+    """Only aggregate counts go into the output. The gate still uses all probes."""
+    counts = dict(pairs=0, cache_path_changed=0, recompute_path_changed=0,
+                  both_changed=0, new=0, known=0, gone=0)
+    return dict(first_same=0, first_changed=0, first_unknown=0,
+                same_first=counts, same_first_all_stop=counts.copy())
+
+
+def add_pair(summary, a, b, was, now):
+    """Separate a changed conversation history from a changed follow-up."""
+    first = [r["turn1"][0].get("content") if "turn1" in r else None for r in (a, b)]
+    if None in first:
+        summary["first_unknown"] += 1
+        return
+    if first[0] != first[1]:
+        summary["first_changed"] += 1
+        return
+    summary["first_same"] += 1
+    paths = ("cache_path", "recompute_path")
+    if any("content" not in r[k][0] for r in (a, b) for k in paths):
+        return
+    warm, cold = (a[k][0]["content"] != b[k][0]["content"] for k in paths)
+    groups = [summary["same_first"]]
+    if all(len(r[k]) == 2 and all(x.get("finish_reason") == "stop" for x in r[k])
+           for r in (a, b) for k in ("turn1", *paths)):
+        groups.append(summary["same_first_all_stop"])
+    for counts in groups:
+        counts["pairs"] += 1
+        counts["cache_path_changed"] += warm
+        counts["recompute_path_changed"] += cold
+        counts["both_changed"] += warm and cold
+        if now == "different":
+            counts["known" if was == "different" else "new"] += 1
+        elif was == "different":
+            counts["gone"] += 1
+
+
 def changes(before, after):
     """Counts and probe numbers. No text, no id and no address."""
     (old, old_rows, _), (new, new_rows, planned) = before, after
@@ -214,14 +312,16 @@ def changes(before, after):
     for name in a:
         if a[name] != b[name]:
             raise NotComparable("the two runs used another %s. Make a new report with the same settings" % name)
-    lost = [n for n in range(1, planned + 1) if n not in old_rows]
-    if lost and before[2] < planned:
+    if before[2] < planned:
         raise NotComparable("the earlier report has only %d of the %d conversations" % (before[2], planned))
     found = {"new": [], "known": [], "gone": [], "no_result": [], "answer_without_cache_moved": []}
     compared = 0
+    pairs = paired_text()
     for n in range(1, planned + 1):
         was = state(old_rows[n], old) if n in old_rows else None
         now = state(new_rows[n], new) if n in new_rows else None
+        if was is not None and now is not None:
+            add_pair(pairs, old_rows[n], new_rows[n], was, now)
         if now is None:
             found["no_result"].append(n)
         elif now == "different":
@@ -236,8 +336,14 @@ def changes(before, after):
                 found["answer_without_cache_moved"].append(n)
     valid = planned - len(found["no_result"])
     code = 1 if found["new"] else 2 if valid < MIN_VALID_SHARE * planned else 0
+    # Preserve per-probe diagnostics for an interrupted run, even at 80%
+    # coverage. An explicitly inconclusive source cannot turn a gate green.
+    if any(r.get("outcome") == "inconclusive" or r.get("exit_code") == 2 for r in (old, new)):
+        found["source_inconclusive"] = True
+        code = 2
     return dict({"schema_version": 1, "status": ("no_new_difference", "new_difference", "inconclusive")[code],
-                 "exit_code": code, "conversations": planned, "answers_compared": compared}, **found)
+                 "exit_code": code, "conversations": planned, "answers_compared": compared,
+                 "paired_text": pairs}, **found)
 
 
 def show_changes(result):
@@ -252,9 +358,21 @@ def show_changes(result):
     print(line("no result now", "no_result"))
     moved, compared = len(result["answer_without_cache_moved"]), result["answers_compared"]
     if compared:
-        print("Without the cache, %d of %d answers are not the same as in the earlier report.%s" % (
-            moved, compared, " The new setup changed them, not the cache." if moved else ""))
-    print({0: "No new difference.", 1: "The cache now changes answers that it did not change before.",
+        print("Recompute path: %d of %d answers are not the same as in the earlier report." % (moved, compared))
+    pairs = result["paired_text"]
+    print("First reply text: %d unchanged, %d changed, %d unavailable across probes with two verdicts." %
+          (pairs["first_same"], pairs["first_changed"], pairs["first_unknown"]))
+    if pairs["first_changed"]:
+        print("A changed first reply also changes the conversation sent for the follow-up.")
+    for label, key in (("Same first reply", "same_first"), ("Also all replies stopped normally", "same_first_all_stop")):
+        group = pairs[key]
+        if group["pairs"]:
+            print("%s (%d): follow-up text changed on the cache path for %d, on the recompute path for %d, on both for %d." %
+                  (label, group["pairs"], group["cache_path_changed"], group["recompute_path_changed"], group["both_changed"]))
+    if result.get("source_inconclusive"):
+        print("A source report explicitly records no verdict. Run it again before comparing.")
+        return
+    print({0: "No new difference.", 1: "The latest report has differences outside the earlier list.",
            2: "Too few conversations have a result, so there is no verdict."}[result["exit_code"]])
 
 

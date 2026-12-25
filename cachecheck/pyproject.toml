@@ -52,6 +52,9 @@ llm-cachecheck-convert = "llm_cachecheck.log_convert:main"
 llm-cachecheck-record = "llm_cachecheck.record:main"
 llm-cachecheck-hosted = "llm_cachecheck.hosted:main"
 
+llm-cachecheck-inspect = "llm_cachecheck.inspect_export:main"
+llm-cachecheck-concurrency = "llm_cachecheck.concurrency:main"
+
 [tool.hatch.version]
 path = "cachecheck.py"
 
@@ -65,6 +68,9 @@ bypass-selection = true
 "cachecheck.py" = "llm_cachecheck/__init__.py"
 "check.py" = "llm_cachecheck/check.py"
 "compare.py" = "llm_cachecheck/compare.py"
+"inspect_export.py" = "llm_cachecheck/inspect_export.py"
+"inspect_reader.py" = "llm_cachecheck/inspect_reader.py"
+"concurrency.py" = "llm_cachecheck/concurrency.py"
 "inspect_compare.py" = "llm_cachecheck/inspect_compare.py"
 "inspect_session.py" = "llm_cachecheck/inspect_session.py"
 "evaluation.py" = "llm_cachecheck/evaluation.py"
@@ -98,6 +104,7 @@ bypass-selection = true
 include = ["cachecheck.py", "check.py", "compare.py", "inspect_compare.py", "inspect_session.py", "INSPECT.md", "evaluation.py", "stability.py", "replay.py",
            "STABILITY.md", "REPLAY.md", "REPEAT.md", "UPGRADE.md", "VLLM.md", "VLLM_RLT.md", "repeat.py", "fresh_server.py", "CONTROLS.md", "controls.py", "serial_trial.py", "test_*.py",
            "DOCTOR.md", "STUDY.md", "serial_collect.py", "doctor.py", "study.py",
+           "inspect_export.py", "inspect_reader.py", "CONCURRENCY.md", "concurrency.py",
            "LOCAL.md", "local_runtime.py", "local_servers.py", "CONVERT.md", "log_convert.py",
            "RECORD.md", "record.py", "reference/", "HOSTED.md", "hosted.py",
            "CI.md", "ci_report.py", "action/",

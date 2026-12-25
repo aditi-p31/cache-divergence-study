@@ -169,6 +169,33 @@ class CacheCheckTests(unittest.TestCase):
             report = json.load(fh)
         return code, report, buf.getvalue()
 
+    def test_empty_comparison_does_not_confirm_reuse(self):
+        for options in ({"never_hit": True}, {"short_hit": True},
+                        {"telemetry": False}, {"fail": True}, {"leak": True}):
+            with self.subTest(options=options):
+                code, report, out = self.run_tool(self.server(**options), n="1")
+                summary = report["summary"]
+                self.assertEqual((code, summary["probes_valid"]), (2, 0))
+                self.assertEqual(summary["hit_check"], "on")
+                self.assertEqual(summary["cache_use"], "not confirmed")
+                self.assertIn("Inconclusive: no valid comparisons.", out)
+                self.assertNotIn("0 of 0 answers changed", out)
+
+    def test_reuse_still_confirmed_for_the_valid_subset(self):
+        server = self.server()
+        respond = server.answer
+
+        def one_short_path(body):
+            server.short_hit = len(server.calls) <= 6
+            return respond(body)
+
+        server.answer = one_short_path
+        code, report, out = self.run_tool(server, n="2")
+        summary = report["summary"]
+        self.assertEqual((code, summary["probes_valid"]), (2, 1))
+        self.assertEqual(summary["cache_use"], "confirmed")
+        self.assertIn("0 of 1 answers changed", out)
+
     def test_no_divergence(self):
         code, report, out = self.run_tool(self.server())
         self.assertEqual(code, 0)
