@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## Next
+## 0.15.0
 
 - `repeat` compares tool calls. A request with `tools` used to end in "request failed".
   The screen now names the tool that each pass called.

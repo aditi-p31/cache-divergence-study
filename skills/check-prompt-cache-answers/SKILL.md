@@ -18,7 +18,7 @@ CacheCheck asks a model the same question with the cache in use and without it, 
 llm-cachecheck --version
 ```
 
-Version 0.14.0 or newer is right. If the command is missing or older, ask the user, then install it:
+Version 0.15.0 or newer is right. If the command is missing or older, ask the user, then install it:
 
 ```sh
 python3 -m pip install -U llm-cachecheck
@@ -106,6 +106,7 @@ Never print or save an API key. A report is written to the current folder, for e
 |---|---|
 | Did the cache change new answers after an upgrade? | `llm-cachecheck compare before.json after.json` |
 | Do the answers repeat, and is the cache the reason? | `llm-cachecheck repeat --help` |
+| Does the agent still call its tools on a cache hit? | `llm-cachecheck repeat FILE.jsonl`, with `tools` in the request |
 | Did a score of an Inspect AI run change? | `llm-cachecheck compare cache-on.eval cache-off.eval` |
 | Did another eval score change, or only the wording? | `llm-cachecheck scores --help` |
 | Are the cached token counts right? | `llm-cachecheck doctor --help` |

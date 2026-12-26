@@ -618,13 +618,13 @@ paired scores. The cache probes themselves measure answer differences.
 ## Try it without a server
 
 In a fresh virtual environment, install [llm-cachecheck](https://pypi.org/project/llm-cachecheck/).
-The package named `cachecheck` is unrelated. The commands below use 0.14.0.
+The package named `cachecheck` is unrelated. The commands below use 0.15.0.
 To install from a source checkout, use
 `python3 -m pip install ./cachecheck` from the repository root in place of
 the first command.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.14.0
+python3 -m pip install llm-cachecheck==0.15.0
 llm-cachecheck --version
 llm-cachecheck demo
 llm-cachecheck demo --score-gate
@@ -690,10 +690,10 @@ python3 -IB cachecheck/examples/answer_key/rehearse.py
 
 The corrected answers pass. The regression produces a failed JUnit check. A conflicting cache observation stops the job before it writes a report. The rehearsal itself exits 0 when all three outcomes match. Use the [collector instructions](../examples/answer_key/COLLECT.md) for a real deployment.
 
-Install [CacheCheck 0.14.0](https://pypi.org/project/llm-cachecheck/0.14.0/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
+Install [CacheCheck 0.15.0](https://pypi.org/project/llm-cachecheck/0.15.0/) in a fresh Python 3.8+ environment. To install this checkout instead, run `python3 -m pip install ./cachecheck` from the repository root.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.14.0
+python3 -m pip install llm-cachecheck==0.15.0
 llm-cachecheck demo
 llm-cachecheck demo --score-gate
 ```
@@ -731,7 +731,7 @@ can always route to the same queue and still be wrong.
 Install the release in a fresh virtual environment.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.14.0
+python3 -m pip install llm-cachecheck==0.15.0
 llm-cachecheck doctor demo
 llm-cachecheck study demo
 ```
@@ -769,7 +769,7 @@ run offline after installation. No GPU or API key is needed.
 Run these commands in a new virtual environment.
 
 ```sh
-python3 -m pip install llm-cachecheck==0.14.0
+python3 -m pip install llm-cachecheck==0.15.0
 llm-cachecheck stability demo
 llm-cachecheck controls demo
 llm-cachecheck replay demo

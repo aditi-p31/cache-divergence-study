@@ -67,7 +67,7 @@ installs nothing. A step with a hosted model:
 
 ```yaml
       - id: cachecheck
-        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.14.0
+        uses: aditi-p31/cache-divergence-study/cachecheck/action@cachecheck-v0.15.0
         with:
           mode: hosted
           provider: anthropic

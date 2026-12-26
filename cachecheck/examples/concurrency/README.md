@@ -17,8 +17,8 @@ sampling. It opens no sockets and downloads nothing.
 - A local Qwen2.5 Coder 0.5B Instruct Q4_K_M GGUF file with SHA-256
   `20693aeb02c63304e263a72453b6ab89e1c700a87c6948cac523ac1e6f7cade0`.
   The capture checks this exact fixture. No other weights are supported here.
-- CacheCheck 0.14.0 for the offline checks. In a fresh virtual environment
-  run `python -m pip install llm-cachecheck==0.14.0`.
+- CacheCheck 0.15.0 for the offline checks. In a fresh virtual environment
+  run `python -m pip install llm-cachecheck==0.15.0`.
 
 ## Capture
 
