@@ -1,5 +1,12 @@
 # CacheCheck changes
 
+## Next
+
+- `repeat` says what changed in a request with tools: a skipped tool, another tool, the
+  arguments or only the wording.
+- `repeat --tools-only` ignores the wording, for a check that runs on every release of a server.
+- `repeat --as-is` sends your request with nothing added, not even a seed.
+
 ## 0.15.0
 
 - `repeat` compares tool calls. A request with `tools` used to end in "request failed".

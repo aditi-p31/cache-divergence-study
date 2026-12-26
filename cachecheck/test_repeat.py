@@ -60,13 +60,14 @@ class Handler(BaseHTTPRequestHandler):
         if "word" in text and cached: reply += " Changed."
         if "shaky" in text: reply += " %d" % len(calls)
         if "empty" in text: reply = ""
+        if "show fields" in text: reply = ", ".join(body)
         usage = {"prompt_tokens": len(text), "completion_tokens": len(reply) or 1}
         if "--no-counts" not in flags and not ("--no-zero" in flags and not cached):
             usage["prompt_tokens_details"] = {"cached_tokens": cached}
         out = {"id": "%d-%d" % (os.getpid(), len(calls)), "object": "chat.completion", "model": body.get("model"),
                "usage": usage, "choices": [{"index": 0, "finish_reason": "stop",
                "message": {"role": "assistant", "content": reply}}]}
-        if body.get("tools") and not ("skips" in text and cached):
+        if body.get("tools") and not ("skips" in text and cached or "never" in text):
             # The id is new each time, and so are the spaces and the order of the arguments.
             given = '{"city":"Paris","unit":"C"}' if len(calls) % 2 else '{"unit": "C", "city": "Paris"}'
             if "wrong city" in text and cached: given = '{"city":"Rome","unit":"C"}'
@@ -113,13 +114,21 @@ class Case(unittest.TestCase):
     def run_repeat(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = repeat.main(["--base-url", self.url, "--model", "m", "--out", self.path("r.json")] + list(argv))
+            model = [] if "--as-is" in argv else ["--model", "m"]
+            code = repeat.main(["--base-url", self.url, "--out", self.path("r.json")] + model + list(argv))
         report = None
         if os.path.exists(self.path("r.json")):
             with open(self.path("r.json")) as fh:
                 report = json.load(fh)
         self.assertFalse(fresh_server.port_in_use("127.0.0.1", self.port), "the server still runs")
         return code, report, out.getvalue(), err.getvalue()
+
+    def refused(self, *argv):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            repeat.main(["--base-url", self.url, "--out", self.path("r.json")] + list(argv))
+        self.assertEqual(stop.exception.code, 2)
+        return err.getvalue()
 
 
 class ControlNoteTest(unittest.TestCase):
@@ -424,16 +433,73 @@ class RepeatTest(Case):
         self.assertEqual(report["summary"]["across"], {"prompts": 5, "steady_without_cache": 5,
                                                        "different_with_cache": 2, "ids": ["skips it", "wrong city"]})
         self.assertRegex(out, r"steady +all 3 the same .*   tools called: get_weather\n")
-        self.assertRegex(out, r"skips it +pass 1 differs.*   tools called: get_weather, then none\n")
+        self.assertRegex(out, r"skips it +pass 1 differs.*   tools called: get_weather, then none   changed: tool skipped\n")
+        self.assertRegex(out, r"wrong city +pass 1 differs.*   tools called: get_weather   changed: arguments\n")
         self.assertRegex(out, r"plain text +all 3 the same   cached tokens 0, then 9\n")
         self.assertIn("The tool calls differ. Finish reason changed from tool_calls to stop.", out)
         self.assertEqual(report["probes"]["on"][1]["tools"], [["get_weather"], [], []])
         self.assertEqual(report["answers"]["on"][0][0]["tool_calls"], [["get_weather", '{"city": "Paris", "unit": "C"}']])
         self.assertNotIn("tool_calls", report["answers"]["on"][0][4])
         shared = out.split("---- llm-cachecheck-repeat result ----")[1]
-        self.assertIn("  tool calls: 3 called a tool in every pass, 1 only in some\n", shared)
-        self.assertIn("  tool calls: 4 called a tool in every pass, 0 only in some\n", shared)
+        self.assertIn("  tool calls: 3 called a tool in every pass, 1 only in some, 0 never\n"
+                      "  what changed: tool skipped 1, arguments 1\n", shared)
+        self.assertIn("  tool calls: 4 called a tool in every pass, 0 only in some, 0 never\n", shared)
         self.assertNotIn("get_weather", shared)
+
+    def test_tools_only_ignores_the_wording(self):
+        def row(text):
+            return {"id": text, "request": {"messages": [{"role": "user", "content": text}], "tools": [{}]}}
+        file = self.prompts(row("never shaky"), row("never calm"))
+        code, report, out, _ = self.run_repeat(file, "--start", self.start, "--passes", "3")
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"never shaky +changes between.*   tools called: none   changed: wording\n")
+        self.assertRegex(out, r"never calm +all 3 the same .*   tools called: none\n")
+        self.assertIn("  tool calls: 0 called a tool in every pass, 0 only in some, 2 never\n  what changed: wording 1\n", out)
+        os.remove(self.path("r.json"))
+        code, report, out, _ = self.run_repeat(file, "--start", self.start, "--passes", "3", "--tools-only")
+        self.assertEqual((code, report["tools_only"]), (0, True), out)
+        self.assertIn("compared: tool calls only, not the text\n", out)
+        self.assertNotIn("changed: ", out.split("---- llm")[0])
+        os.remove(self.path("r.json"))
+        for text in ("skips", "wrong city"):
+            code, _, out, _ = self.run_repeat(self.prompts(row(text)), "--start", self.start, "--tools-only")
+            self.assertEqual(code, 1, out)
+            os.remove(self.path("r.json"))
+        self.assertIn('needs "tools" in every request', self.refused(self.prompts("calm"), "--tools-only"))
+        self.assertIn("need a prompt file", self.refused("--tools-only"))
+        self.assertIn("does not go with --answer", self.refused(file, "--tools-only", "--answer", "x"))
+
+    def test_what_changed_between_passes(self):
+        def row(text, *calls):
+            return {"answer": text, "tool_calls": [list(c) for c in calls]}
+        a, b = ("look", "{}"), ("buy", "{}")
+        for rows, want in (([row("", a), row("x"), row("x")], ["tool skipped"]),
+                           ([row("", a), row("x"), row("y")], ["tool skipped", "wording"]),
+                           ([row("", a), row("", b)], ["other tool"]),
+                           ([row("", a), row("", a, a)], ["other tool"]),
+                           ([row("", a), row("", ("look", "[]"))], ["arguments"]),
+                           ([row("x", a), row("y", ("look", "[]"))], ["arguments", "wording"]),
+                           ([row("x"), row("y")], ["wording"])):
+            self.assertEqual(repeat.differences(rows), want)
+
+    def test_as_is_adds_nothing(self):
+        request = {"model": "m", "messages": [{"role": "user", "content": "show fields"}], "reasoning_effort": "none"}
+        file = self.prompts({"id": "x", "request": request})
+        code, report, out, _ = self.run_repeat(file, "--start", self.start, "--as-is")
+        self.assertEqual((code, report["as_is"], report["seed"]), (0, True, None), out)
+        self.assertEqual(report["answers"]["on"][0][0]["answer"], "model, messages, reasoning_effort")
+        self.assertIn("temperature: not sent, seed: not sent, max tokens: not sent\n", out)
+        self.assertIn("requests: sent as they are in the file\n", out)
+        self.assertEqual(report["request_setting_notes"], {"model": "set in file", "temperature": "not sent",
+                                                           "seed": "not sent", "max_tokens": "not sent"})
+        os.remove(self.path("r.json"))
+        code, _, out, _ = self.run_repeat(self.prompts({"request": dict(request, seed=1, max_completion_tokens=5)},
+                                                       {"request": request}), "--start", self.start, "--as-is")
+        self.assertIn("temperature: not sent, seed: varies by request, max tokens: varies by request\n", out)
+        os.remove(self.path("r.json"))
+        for more in (("--seed", "7"), ("--model", "m"), ("--no-thinking",), ("--max-tokens", "9")):
+            self.assertIn("--as-is adds nothing", self.refused(file, "--as-is", *more))
+        self.assertIn('needs a full "request"', self.refused(self.prompts("calm"), "--as-is"))
 
     def test_a_tool_call_without_a_name_is_no_answer(self):
         row = {"id": "x", "request": {"messages": [{"role": "user", "content": "no name"}], "tools": [{}]}}

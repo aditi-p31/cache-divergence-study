@@ -50,6 +50,7 @@ This example shows the form only. It is not a measurement.
 | Check the first reply and later hits against every uncached reply | Add `--show-controls` to a run with `--cache-off` |
 | Turn thinking off | `--no-thinking` |
 | Send your exact request | use `"request": {...}` in place of `"prompt"` |
+| Send it with nothing added, not even a seed | Add `--as-is` |
 | Check if your agent still calls its tools | put `tools` in that request. [See below](#does-the-cache-change-a-tool-call) |
 | Test under load | `--at-once 8` |
 | Use SGLang | `--cache-off="--disable-radix-cache"`, and start it with `--enable-cache-report` |
@@ -87,10 +88,14 @@ llm-cachecheck repeat weather.jsonl --model MODEL --passes 3 --in-a-row --base-u
 The screen names the tool of each pass. This is the form for a call that was lost:
 
 ```text
-  weather pass 1 differs, the later ones agree   cached tokens 0, then 175   tools called: get_weather, then none
+  weather pass 1 differs, the later ones agree   cached tokens 0, then 175   tools called: get_weather, then none   changed: tool skipped
 ```
 
-The tool's name and arguments count as part of the answer. The random call id, spaces and the order of the arguments do not. No tool is ever run.
+The last part says what changed: `tool skipped`, `other tool`, `arguments` or `wording`. The random call id, spaces and the order of the arguments do not count. No tool is ever run.
+
+**To run this on every release of your server**, add `--tools-only` (new in 0.16.0). Then only a changed tool call gives exit code 1, and another wording does not.
+
+**To send exactly your request**, add `--as-is` in place of `--model` (new in 0.16.0). CacheCheck then adds no seed, no temperature and no token limit, so put the model name in the file.
 
 **Then restart with the cache off and run it again.** If the calls still change, the cache is not the only reason.
 

@@ -65,7 +65,7 @@ def _metrics(text):
     return {key: (prompts[key], hits[key]) for key in prompts}
 
 
-def read_prompts(path, completions=False, passes=None):
+def read_prompts(path, completions=False, passes=None, as_is=False):
     """JSON Lines with one prompt each. Returns (prompts, sha256 of the file)."""
     if path is None:
         return [{"id": "%d" % n, "group": None,
@@ -101,6 +101,8 @@ def read_prompts(path, completions=False, passes=None):
         if not isinstance(row, dict) or set(row) - KEYS or len(KEYS & set(row) - {"id", "group"}) != 1:
             raise ProbeFileError(where + 'give one of "prompt", "messages" or "request", and if you like '
                                          'an "id" and a "group"')
+        if as_is and "request" not in row:
+            raise ProbeFileError(where + '--as-is needs a full "request" on every line')
         if completions:
             request = row.get("request", {"prompt": row.get("prompt")})
             if (not isinstance(request, dict) or "messages" in request
@@ -135,6 +137,8 @@ def read_prompts(path, completions=False, passes=None):
 
 def body_of(prompt, args):
     """The request. A full "request" from the file keeps every field that it has."""
+    if getattr(args, "as_is", False):
+        return prompt["request"]
     usual = {"model": args.model, "temperature": args.temperature, "seed": args.seed}
     if not {"max_tokens", "max_completion_tokens"} & set(prompt["request"]):
         usual["max_tokens"] = args.max_tokens
@@ -242,7 +246,9 @@ def ask(prompt, args, series=None):
     usage = usage if isinstance(usage, dict) else {}
     text = message.get("content") or ""
     value = text
-    if calls:
+    if args.tools_only:
+        value = json.dumps(calls, ensure_ascii=False)
+    elif calls:
         value = json.dumps({"text": text, "tool_calls": calls}, ensure_ascii=False)
     elif args.answer:
         found = args.answer.search(text)
@@ -302,6 +308,23 @@ def pattern(values):
 WORDS = {"same": "all %d the same", "first": "pass 1 differs, the later ones agree", "changed": "changes between passes"}
 
 
+def differences(rows):
+    """What changed between the passes of one request with tools."""
+    alike = {}
+    for row in rows:
+        calls = row.get("tool_calls", [])
+        alike.setdefault(tuple(name for name, _ in calls), []).append((calls, row["answer"]))
+    found = []
+    if len(alike) > 1:
+        found.append("tool skipped" if () in alike else "other tool")
+    # Compare the rest only between passes that called the same tools.
+    if any(calls != group[0][0] for group in alike.values() for calls, _ in group):
+        found.append("arguments")
+    if any(text != group[0][1] for group in alike.values() for _, text in group):
+        found.append("wording")
+    return found
+
+
 def summarize(prompts, rows, passes):
     """Facts of one session. Only prompts with an answer in every pass count."""
     result = []
@@ -314,8 +337,10 @@ def summarize(prompts, rows, passes):
         series = [r.get("counter_series") for r in mine]
         if any(series):
             result[-1]["counter_series"] = series
-        if any(r.get("tool_calls") for r in mine):
+        if prompt.get("request", {}).get("tools") or any(r.get("tool_calls") for r in mine):
             result[-1]["tools"] = [[name for name, _ in r.get("tool_calls", [])] for r in mine]
+            if result[-1]["pattern"] not in (None, "same"):
+                result[-1]["differences"] = differences(mine)
     good = [r for r in result if not r["problems"]]
     known = [(r[i]["cached_tokens"], r[i].get("prompt_tokens")) for r in rows for i in range(len(prompts))
              if not result[i]["problems"] and r[i]["cached_tokens"] is not None]
@@ -434,12 +459,13 @@ def _control_result(on, off):
 
 def tools_shown(row):
     """Which tools each pass called, for example "get_weather, then none"."""
-    if "tools" not in row:
+    if "tools" not in row or row["problems"]:
         return ""
     names = [ascii(" + ".join(tools))[1:-1][:60] or "none" for tools in row["tools"]]
     if len(names) > 1 and len(set(names[1:])) == 1:
         names = names[:1] if names[0] == names[1] else [names[0], "then " + names[1]]
-    return "   tools called: " + ", ".join(names)
+    changed = "   changed: " + ", ".join(row["differences"]) if row.get("differences") else ""
+    return "   tools called: " + ", ".join(names) + changed
 
 
 def show(title, part):
@@ -508,6 +534,8 @@ def request_settings(args, prompts):
                 if value != args.model:
                     notes[name] = "set in file"
                     continue
+            elif name not in body and (name != "max_tokens" or "max_completion_tokens" not in body):
+                value = "not sent"  # Only with --as-is.
             elif not (type(value) is int or (name == "temperature" and type(value) is float and math.isfinite(value))):
                 notes[name] = "unspecified or invalid in file"
                 continue
@@ -515,6 +543,7 @@ def request_settings(args, prompts):
                 notes[name] = "varies by request"
             else:
                 settings[name] = value
+    notes.update({name: value for name, value in settings.items() if value == "not sent" and name not in notes})
     for name in notes:
         settings[name] = None
     if notes:
@@ -536,6 +565,10 @@ def block(args, parts, across, prompts, settings, checks=None):
                  len(prompts), "own file" if args.prompts else "built-in", args.passes,
                  " in a row" if args.in_a_row else "", args.at_once),
              "temperature: %s, seed: %s, max tokens: %s" % (shown("temperature"), shown("seed"), shown("max_tokens"))]
+    if args.as_is:
+        lines.append("requests: sent as they are in the file")
+    if args.tools_only:
+        lines.append("compared: tool calls only, not the text")
     if args.completions:
         lines.append("endpoint: /v1/completions")
     if args.restart_per_prompt:
@@ -550,8 +583,13 @@ def block(args, parts, across, prompts, settings, checks=None):
             lines.append("  group %d: %d of %d changed" % (number, sum(r["pattern"] != "same" for r in mine), len(mine)))
         called = [r["tools"] for r in part["rows"] if "tools" in r and not r["problems"]]
         if called:
-            lines.append("  tool calls: %d called a tool in every pass, %d only in some" % (
-                sum(all(tools) for tools in called), sum(not all(tools) for tools in called)))
+            lines.append("  tool calls: %d called a tool in every pass, %d only in some, %d never" % (
+                sum(all(tools) for tools in called), sum(any(tools) and not all(tools) for tools in called),
+                sum(not any(tools) for tools in called)))
+            found = [name for r in part["rows"] for name in r.get("differences", [])]
+            if found:
+                lines.append("  what changed: " + ", ".join(
+                    "%s %d" % (name, found.count(name)) for name in sorted(set(found), key=found.index)))
     if across:
         lines.append("steady without the cache, different with it: %d of %d" % (
             across["different_with_cache"], across["steady_without_cache"]))
@@ -587,6 +625,10 @@ def build_parser():
     ap.add_argument("--answer", metavar="REGEX",
                     help="compare only this part of each answer, for example a label or a ranking. A group in "
                          "brackets picks the part")
+    ap.add_argument("--tools-only", action="store_true",
+                    help="compare only the tool calls and their arguments, not the text")
+    ap.add_argument("--as-is", action="store_true",
+                    help='send each "request" from the file with nothing added: no seed, no temperature, no limit')
     ap.add_argument("--show-controls", action="store_true",
                     help="with --cache-off, show which first replies match the controls and where repeated hits "
                          "differ in the full text. Does not change exit codes or the report")
@@ -627,6 +669,12 @@ def checked(ap, argv):
                       (0 < args.timeout < 1e6 and 0 < args.start_timeout < 1e6, "a timeout must be above 0"),
                       (args.at_once == 1 or not args.in_a_row, "--in-a-row and --at-once do not go together"),
                       (not (args.completions and args.no_thinking), "--no-thinking needs a chat template"),
+                      (not (args.tools_only and (args.answer or args.completions)),
+                       "--tools-only does not go with --answer or --completions"),
+                      (args.prompts or not (args.as_is or args.tools_only), "--as-is and --tools-only need a prompt file"),
+                      (not args.as_is or (args.model is None and not args.no_thinking and all(
+                          getattr(args, name) == ap.get_default(name) for name in ("temperature", "seed", "max_tokens"))),
+                       "--as-is adds nothing to your request, so put the model and the other settings in the file"),
                       (args.start or not args.cache_off, "--cache-off needs --start"),
                       (args.cache_off or not args.show_controls, "--show-controls needs --cache-off")):
         if not ok:
@@ -692,7 +740,9 @@ def main(argv=None):
     ap = build_parser()
     args = checked(ap, argv)
     try:
-        prompts, digest = read_prompts(args.prompts, args.completions, args.passes)
+        prompts, digest = read_prompts(args.prompts, args.completions, args.passes, args.as_is)
+        if args.tools_only and not all(p["request"].get("tools") for p in prompts):
+            raise ProbeFileError('--tools-only needs "tools" in every request')
     except (OSError, ProbeFileError) as exc:
         ap.error("the prompt file: %s" % exc)
     began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -722,6 +772,9 @@ def main(argv=None):
     if checks:
         report["summary"]["cache_expectations"] = checks
     args.probes = args.prompts
+    for name in ("as_is", "tools_only"):
+        if getattr(args, name):
+            report[name] = True
     if args.completions:
         report["endpoint"] = "completions"
     if args.restart_per_prompt:
