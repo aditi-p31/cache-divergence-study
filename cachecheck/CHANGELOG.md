@@ -1,5 +1,11 @@
 # CacheCheck changes
 
+## Next
+
+- `repeat` compares tool calls. A request with `tools` used to end in "request failed".
+  The screen now names the tool that each pass called.
+  [Does the cache change a tool call?](REPEAT.md#does-the-cache-change-a-tool-call)
+
 ## 0.14.0
 
 To check a scheduler trace without a server, run

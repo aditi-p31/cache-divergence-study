@@ -66,6 +66,14 @@ class Handler(BaseHTTPRequestHandler):
         out = {"id": "%d-%d" % (os.getpid(), len(calls)), "object": "chat.completion", "model": body.get("model"),
                "usage": usage, "choices": [{"index": 0, "finish_reason": "stop",
                "message": {"role": "assistant", "content": reply}}]}
+        if body.get("tools") and not ("skips" in text and cached):
+            # The id is new each time, and so are the spaces and the order of the arguments.
+            given = '{"city":"Paris","unit":"C"}' if len(calls) % 2 else '{"unit": "C", "city": "Paris"}'
+            if "wrong city" in text and cached: given = '{"city":"Rome","unit":"C"}'
+            if "not json" in text: given = '{"city":'
+            out["choices"][0].update(finish_reason="tool_calls", message={"role": "assistant", "content": None,
+                "tool_calls": [{"id": "call-%d" % len(calls), "type": "function",
+                                "function": {"name": "" if "no name" in text else "get_weather", "arguments": given}}]})
         if plain and "--wrong-object" not in flags:
             out["object"] = "text_completion"
             choice = out["choices"][0]
@@ -404,6 +412,40 @@ class RepeatTest(Case):
         code, report, out, _ = self.run_repeat(file, "--start", self.start, "--answer", "Score")
         self.assertEqual(code, 2)
         self.assertIn("--answer found nothing in the text", out)
+
+    def test_tool_calls_are_part_of_the_answer(self):
+        def row(name):
+            return {"id": name, "request": {"messages": [{"role": "user", "content": name}], "max_tokens": 9,
+                                            "tools": [{"type": "function", "function": {"name": "get_weather"}}]}}
+        file = self.prompts(row("steady"), row("skips it"), row("wrong city"), row("not json"), "plain text")
+        code, report, out, _ = self.run_repeat(file, "--start", self.start, "--cache-off=--no-cache", "--passes", "3",
+                                               "--show-controls")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(report["summary"]["across"], {"prompts": 5, "steady_without_cache": 5,
+                                                       "different_with_cache": 2, "ids": ["skips it", "wrong city"]})
+        self.assertRegex(out, r"steady +all 3 the same .*   tools called: get_weather\n")
+        self.assertRegex(out, r"skips it +pass 1 differs.*   tools called: get_weather, then none\n")
+        self.assertRegex(out, r"plain text +all 3 the same   cached tokens 0, then 9\n")
+        self.assertIn("The tool calls differ. Finish reason changed from tool_calls to stop.", out)
+        self.assertEqual(report["probes"]["on"][1]["tools"], [["get_weather"], [], []])
+        self.assertEqual(report["answers"]["on"][0][0]["tool_calls"], [["get_weather", '{"city": "Paris", "unit": "C"}']])
+        self.assertNotIn("tool_calls", report["answers"]["on"][0][4])
+        shared = out.split("---- llm-cachecheck-repeat result ----")[1]
+        self.assertIn("  tool calls: 3 called a tool in every pass, 1 only in some\n", shared)
+        self.assertIn("  tool calls: 4 called a tool in every pass, 0 only in some\n", shared)
+        self.assertNotIn("get_weather", shared)
+
+    def test_a_tool_call_without_a_name_is_no_answer(self):
+        row = {"id": "x", "request": {"messages": [{"role": "user", "content": "no name"}], "tools": [{}]}}
+        code, report, _, err = self.run_repeat(self.prompts(row), "--start", self.start)
+        self.assertEqual((code, report), (2, None))
+        self.assertIn("a tool call without a function name", err)
+
+    def test_a_tool_call_beside_an_answer_filter(self):
+        row = {"id": "x", "request": {"messages": [{"role": "user", "content": "skips"}], "tools": [{}]}}
+        code, report, out, _ = self.run_repeat(self.prompts(row), "--start", self.start, "--answer", "Rank: (.*)")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(report["probes"]["on"][0]["problems"], [])
 
     def test_groups_and_full_requests(self):
         request = {"messages": [{"role": "user", "content": "flip it"}], "temperature": 0.5, "max_tokens": 7}

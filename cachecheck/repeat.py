@@ -199,6 +199,31 @@ def _unreported(data, usage):
     return True
 
 
+def split_tool_calls(data):
+    """Returns the reply without its tool calls, and each call as [name, arguments] without the random id."""
+    choices = data.get("choices") if isinstance(data, dict) else None
+    choice = choices[0] if isinstance(choices, list) and len(choices) == 1 else None
+    message = choice.get("message") if isinstance(choice, dict) else None
+    given = message.get("tool_calls") if isinstance(message, dict) else None
+    if not given:
+        return data, []
+    calls = []
+    for call in given if isinstance(given, list) else [None]:
+        function = call.get("function") if isinstance(call, dict) else None
+        name = function.get("name") if isinstance(function, dict) else None
+        if not isinstance(name, str) or not name:
+            raise RequestError("a tool call without a function name")
+        arguments = function.get("arguments")
+        try:
+            arguments = strict_json(arguments) if isinstance(arguments, str) else arguments
+            arguments = json.dumps(arguments, sort_keys=True, ensure_ascii=False)
+        except (ValueError, RecursionError):
+            pass  # Not JSON, so the text itself is compared.
+        calls.append([name, arguments])
+    message = {k: v for k, v in message.items() if k != "tool_calls"}
+    return dict(data, choices=[dict(choice, message=message)]), calls
+
+
 def ask(prompt, args, series=None):
     """One answer as a small dict. A failed request has a "problem"."""
     root = args.base_url.rstrip("/")
@@ -209,6 +234,7 @@ def ask(prompt, args, series=None):
         data = http_json(root + path, body_of(prompt, args), args.api_key, args.timeout)
         if args.completions:
             data = as_chat(data)
+        data, calls = split_tool_calls(data)
         choice = text_choice(data)
     except RequestError as exc:
         return {"problem": "request failed", "detail": str(exc)[:300]}
@@ -216,12 +242,16 @@ def ask(prompt, args, series=None):
     usage = usage if isinstance(usage, dict) else {}
     text = message.get("content") or ""
     value = text
-    if args.answer:
+    if calls:
+        value = json.dumps({"text": text, "tool_calls": calls}, ensure_ascii=False)
+    elif args.answer:
         found = args.answer.search(text)
         value = found and (found.group(1) if args.answer.groups else found.group(0))
     size = token_count(usage.get("prompt_tokens"))
     row = {"answer": text, "value": value, "finish_reason": choice.get("finish_reason"),
            "cached_tokens": cached_tokens(data), "prompt_tokens": size}
+    if calls:
+        row["tool_calls"] = calls
     if row["cached_tokens"] is None and before and _unreported(data, usage):
         estimate = _movement(root, before, size, args.timeout)
         if estimate:
@@ -230,7 +260,7 @@ def ask(prompt, args, series=None):
             if len(before) > 1 and series is not None:
                 # Serial fallback only. Numbers have meaning within this server session only.
                 row["counter_series"] = series.setdefault(key, len(series) + 1)
-    if not text.strip():
+    if not text.strip() and not calls:
         row["problem"] = "empty answer" if args.completions else "empty answer (a thinking model? add --no-thinking)"
     elif value is None:
         row["problem"] = "--answer found nothing in the text"
@@ -284,6 +314,8 @@ def summarize(prompts, rows, passes):
         series = [r.get("counter_series") for r in mine]
         if any(series):
             result[-1]["counter_series"] = series
+        if any(r.get("tool_calls") for r in mine):
+            result[-1]["tools"] = [[name for name, _ in r.get("tool_calls", [])] for r in mine]
     good = [r for r in result if not r["problems"]]
     known = [(r[i]["cached_tokens"], r[i].get("prompt_tokens")) for r in rows for i in range(len(prompts))
              if not result[i]["problems"] and r[i]["cached_tokens"] is not None]
@@ -351,7 +383,8 @@ def _control_result(on, off):
     rows = on + off
     if any(r.get("problem") for r in rows):
         return "Incomplete result. Check the failed requests or answer filter."
-    if any(r.get("finish_reason") not in ("stop", "length") for r in rows):
+    if any(r.get("finish_reason") not in ("stop", "length", "tool_calls" if r.get("tool_calls") else "stop")
+           for r in rows):
         return "Missing or unusual finish reason."
     size = token_count(on[0].get("prompt_tokens"))
     if not size or any(not token_count(r.get("prompt_tokens")) for r in rows):
@@ -379,7 +412,7 @@ def _control_result(on, off):
         return "Only one hit. Use at least three passes to compare repeated hits."
 
     def same(a, b):
-        return a["answer"] == b["answer"] and a["finish_reason"] == b["finish_reason"]
+        return all(a.get(key) == b.get(key) for key in ("answer", "tool_calls", "finish_reason"))
 
     if any(not same(r, off[0]) for r in off[1:]):
         return "The control replies vary."
@@ -391,10 +424,22 @@ def _control_result(on, off):
         len(hits), hits[0], size)
     where = first_difference(on[0]["answer"], on[1]["answer"])
     note += " Same text." if where is None else " Text first differs at character index %d." % where
+    if on[0].get("tool_calls") != on[1].get("tool_calls"):
+        note += " The tool calls differ."
     first, later = on[0]["finish_reason"], on[1]["finish_reason"]
     if first != later:
         return note + " Finish reason changed from %s to %s." % (first, later)
     return note + " All finished with %s." % first
+
+
+def tools_shown(row):
+    """Which tools each pass called, for example "get_weather, then none"."""
+    if "tools" not in row:
+        return ""
+    names = [ascii(" + ".join(tools))[1:-1][:60] or "none" for tools in row["tools"]]
+    if len(names) > 1 and len(set(names[1:])) == 1:
+        names = names[:1] if names[0] == names[1] else [names[0], "then " + names[1]]
+    return "   tools called: " + ", ".join(names)
 
 
 def show(title, part):
@@ -414,8 +459,8 @@ def show(title, part):
             if len(set(r["counter_series"])) > 1:
                 cached += "   same-engine reuse unconfirmed"
         words = "no result: " + "; ".join(r["problems"]) if r["problems"] else WORDS[r["pattern"]]
-        print("  %-*s %s%s" % (wide, ascii(r["id"])[1:-1][:24], words % part["passes"] if "%d" in words else words,
-                               cached))
+        print("  %-*s %s%s%s" % (wide, ascii(r["id"])[1:-1][:24], words % part["passes"] if "%d" in words else words,
+                                 cached, tools_shown(r)))
 
 
 def headline(part, words):
@@ -503,6 +548,10 @@ def block(args, parts, across, prompts, settings, checks=None):
         for number, group in enumerate(groups, 1):
             mine = [r for r in part["rows"] if r["group"] == group and not r["problems"]]
             lines.append("  group %d: %d of %d changed" % (number, sum(r["pattern"] != "same" for r in mine), len(mine)))
+        called = [r["tools"] for r in part["rows"] if "tools" in r and not r["problems"]]
+        if called:
+            lines.append("  tool calls: %d called a tool in every pass, %d only in some" % (
+                sum(all(tools) for tools in called), sum(not all(tools) for tools in called)))
     if across:
         lines.append("steady without the cache, different with it: %d of %d" % (
             across["different_with_cache"], across["steady_without_cache"]))

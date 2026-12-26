@@ -50,6 +50,7 @@ This example shows the form only. It is not a measurement.
 | Check the first reply and later hits against every uncached reply | Add `--show-controls` to a run with `--cache-off` |
 | Turn thinking off | `--no-thinking` |
 | Send your exact request | use `"request": {...}` in place of `"prompt"` |
+| Check if your agent still calls its tools | put `tools` in that request. [See below](#does-the-cache-change-a-tool-call) |
 | Test under load | `--at-once 8` |
 | Use SGLang | `--cache-off="--disable-radix-cache"`, and start it with `--enable-cache-report` |
 | Use llama.cpp | `--in-a-row --cache-off="--no-cache-prompt"` |
@@ -68,6 +69,30 @@ explains why. Keep the original prompt file to reproduce the settings.
 To test a running server, omit `--start`. To test a single setting, omit `--cache-off`.
 Explicit empty or whitespace-only values for either option stop the command before it
 sends a request. This helps catch an unset variable in an automated run.
+
+## Does the cache change a tool call?
+
+An agent can call a tool on the first request and skip it when the same request comes from the cache. Save the request as one line, with its `tools`:
+
+```json
+{"id": "weather", "request": {"messages": [{"role": "user", "content": "What is the weather in Paris? Use the tool."}], "tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}}]}}
+```
+
+Restart your server and send it three times:
+
+```bash
+llm-cachecheck repeat weather.jsonl --model MODEL --passes 3 --in-a-row --base-url http://127.0.0.1:8080
+```
+
+The screen names the tool of each pass. This is the form for a call that was lost:
+
+```text
+  weather pass 1 differs, the later ones agree   cached tokens 0, then 175   tools called: get_weather, then none
+```
+
+The tool's name and arguments count as part of the answer. The random call id, spaces and the order of the arguments do not. No tool is ever run.
+
+**Then restart with the cache off and run it again.** If the calls still change, the cache is not the only reason.
 
 ## Check the cache pattern as well as the answers
 
