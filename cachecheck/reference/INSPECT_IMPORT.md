@@ -20,7 +20,7 @@ integration test on Python 3.12.
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install llm-cachecheck==0.15.0 "inspect-ai==0.3.298" "openai==3.73.0"
+python -m pip install llm-cachecheck==0.16.0 "inspect-ai==0.3.298" "openai==3.73.0"
 llm-cachecheck inspect import --help
 ```
 

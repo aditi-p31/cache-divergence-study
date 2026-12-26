@@ -18,7 +18,7 @@ CacheCheck asks a model the same question with the cache in use and without it, 
 llm-cachecheck --version
 ```
 
-Version 0.15.0 or newer is right. If the command is missing or older, ask the user, then install it:
+Version 0.16.0 or newer is right. If the command is missing or older, ask the user, then install it:
 
 ```sh
 python3 -m pip install -U llm-cachecheck

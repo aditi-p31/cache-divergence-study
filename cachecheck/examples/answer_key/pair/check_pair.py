@@ -67,7 +67,7 @@ def check(args):
     try:
         import llm_cachecheck as cc
         from llm_cachecheck import recorded_chat as reader
-        if cc.__version__ not in ("0.5.1", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0", "0.14.0", "0.15.0"):
+        if cc.__version__ not in ("0.5.1", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0", "0.14.0", "0.16.0"):
             return 2, "install_llm_cachecheck_0_15_0"
     except (ImportError, AttributeError):
         return 2, "install_llm_cachecheck_0_15_0"

@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## Next
+## 0.16.0
 
 - `repeat` says what changed in a request with tools: a skipped tool, another tool, the
   arguments or only the wording.

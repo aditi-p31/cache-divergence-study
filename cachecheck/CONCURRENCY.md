@@ -16,7 +16,7 @@ Use a fresh virtual environment. The demo and offline checks need no
 scheduler, server or model weights.
 
 ```sh
-python -m pip install llm-cachecheck==0.15.0
+python -m pip install llm-cachecheck==0.16.0
 llm-cachecheck concurrency demo
 llm-cachecheck concurrency demo --example
 ```
