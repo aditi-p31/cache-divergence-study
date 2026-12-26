@@ -169,8 +169,8 @@ def run(args, *, trace_controls=None):
         import llm_cachecheck as cc
         from llm_cachecheck import recorded_chat as reader, score_gate
     except ImportError:
-        raise BadInput("install_llm_cachecheck_0_13_0")
-    check(getattr(cc, "__version__", None) in ("0.5.1", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0"), "install_llm_cachecheck_0_13_0")
+        raise BadInput("install_llm_cachecheck_0_14_0")
+    check(getattr(cc, "__version__", None) in ("0.5.1", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0", "0.14.0"), "install_llm_cachecheck_0_14_0")
     config, plan, base, proposed, xml = map(Path, args)
     cfg = settings(config, cc, graded)
     check(not xml.exists() and not xml.is_symlink() and xml.parent.is_dir(), "need_new_report")

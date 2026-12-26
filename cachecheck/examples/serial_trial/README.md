@@ -13,7 +13,7 @@ rate. Testing a subset changes the preceding cache history.
 
 ## Start with the installed commands
 
-Install `llm-cachecheck==0.13.0` in a fresh virtual environment. The following
+Install `llm-cachecheck==0.14.0` in a fresh virtual environment. The following
 commands work outside a checkout. Everything here runs offline except
 `collect`. Protect this directory as you would the original requests.
 
@@ -55,7 +55,7 @@ llm-cachecheck serial validate frozen.json --plan-sha256 "$PLAN_SHA256"
 ### Check the private job before reserving a server
 
 From the trial directory, check the version 2 plan against the actual job
-offline. The optional `--job` flag is available in this checkout. For this option, install the checkout with `python -m pip install ./cachecheck` from the repository root.
+offline with `--job`. This option requires CacheCheck 0.14.0 or later.
 
 ```sh
 llm-cachecheck serial validate frozen.json --job job.json --plan-sha256 "$PLAN_SHA256"

@@ -1,6 +1,10 @@
 # CacheCheck changes
 
-## Unreleased
+## 0.14.0
+
+To check a scheduler trace without a server, run
+`llm-cachecheck concurrency demo`. To verify a serial trial before you
+start the server, [check its plan against the job](examples/serial_trial/README.md#check-the-private-job-before-reserving-a-server).
 
 - `repeat` can verify an expected hit, miss or reported count per request,
   check completions, isolate prompts across restarts and show control replies.
@@ -28,6 +32,8 @@
   retry indicators and inconsistent attempt or HTTP status metadata.
   Earlier live checks could accept such replies. Keep original logs and
   repeat affected trials with isolated, fresh servers.
+- HTTP errors release their connections after a bounded diagnostic read.
+  A stalled response keeps the familiar local server timeout message.
 
 Use the same CacheCheck version for recording and comparing replay
 receipts. Standard version 1 replay plans remain readable. Compact plans

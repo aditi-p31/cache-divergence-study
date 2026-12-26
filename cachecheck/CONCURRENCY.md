@@ -12,11 +12,11 @@ Use a separate experiment for changes in cache policy.
 
 ## Try it without a model
 
-Install this checkout in a clean virtual environment. From the repository
-root run `python -m pip install ./cachecheck`. The development command is
-also available as `python3 concurrency.py` from the `cachecheck` directory.
+Use a fresh virtual environment. The demo and offline checks need no
+scheduler, server or model weights.
 
 ```sh
+python -m pip install llm-cachecheck==0.14.0
 llm-cachecheck concurrency demo
 llm-cachecheck concurrency demo --example
 ```

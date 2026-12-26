@@ -13,14 +13,14 @@ Use this stricter import when you have an independent request count or server le
 To select a sample interactively or import a history that was rewritten, start with
 [replay import](INSPECT.md#replay-one-sample-after-a-restart). To check grades
 instead of assembling a replay, use [compare](../INSPECT.md).
-From the repository root, use a virtual environment on a private machine.
+Use a virtual environment on a private machine.
 The native reader is optional. These are the versions exercised in the
 integration test on Python 3.12.
 
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./cachecheck "inspect-ai==0.3.298" "openai==3.73.0"
+python -m pip install llm-cachecheck==0.14.0 "inspect-ai==0.3.298" "openai==3.73.0"
 llm-cachecheck inspect import --help
 ```
 

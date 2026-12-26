@@ -160,7 +160,7 @@ The first-pass check treats 1 and 75 cached tokens as two hits. Use
 
 For a replication where both sites should reuse the same number of tokens
 on each request, choose `--require-matched-cache-counts` before collecting
-data. This development option includes all `--require-matched-inputs`
+data. This option includes all `--require-matched-inputs`
 checks. In Python, pass `require_matched_cache_counts=True` to
 `study.analyze` with `other`.
 

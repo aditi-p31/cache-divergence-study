@@ -10,7 +10,7 @@ Prompt caching makes LLM servers faster, and it is on by default in vLLM, SGLang
 | SGLang 0.5.23 | Qwen2.5-3B, 16-bit | **12 of 20** |
 | llama.cpp v0.9.0 | Qwen2.5-7B, 4-bit | **11 of 20** |
 
-In each row only the cache changed: same model, same prompt, temperature 0. With the cache off, vLLM and SGLang repeated all 20 answers. ([Test setup](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it))
+We switched caching on and off with the same model, prompt and temperature 0. A cache hit can also change how the server batches the remaining tokens. With the cache off, vLLM and SGLang repeated all 20 answers. ([Test setup](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md#run-it))
 
 ## Start here
 
@@ -57,8 +57,8 @@ That is all you need for most work. In CI, exit code 0 means no difference, 1 me
 | See if your **scores** changed, not only the words | [Inspect AI runs](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/INSPECT.md) or [your own questions](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/EVALUATION.md) |
 | Test a paid API, such as OpenAI or Anthropic | [see the number of calls first, then run](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/HOSTED.md). Tried for real with OpenAI only |
 | Ask many times, or many at once | [repeat](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/REPEAT.md) |
-| Check whether requests shared a batch | [Compare scheduler records](CONCURRENCY.md) with `llm-cachecheck concurrency` |
-| Verify a single Inspect AI sample against server records | [Check the calls before replay](reference/INSPECT_IMPORT.md) |
+| Check whether requests shared a batch | [Compare scheduler records](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CONCURRENCY.md) with `llm-cachecheck concurrency` |
+| Verify a single Inspect AI sample against server records | [Check the calls before replay](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/INSPECT_IMPORT.md) |
 | Check a ranking, a route or a label | [decisions](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/STUDY.md) |
 | Find out if the cache numbers are right | [doctor](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/DOCTOR.md) |
 | Test at the temperature of your app, a base model, or token scores | [`--temperature`, `--completions`, `--logprobs`](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/README.md) |
@@ -66,7 +66,7 @@ That is all you need for most work. In CI, exit code 0 means no difference, 1 me
 | Set up vLLM or Ollama step by step | [vLLM](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/VLLM.md) · [Ollama](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/LOCAL.md) · [other local servers](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/reference/LOCAL.md#other-local-servers), tried so far only with `llama-server` |
 | Let Claude Code, Codex or Cursor do it | [install the skill](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/AGENT_SKILL.md) and ask: "Does the cache change my answers?" |
 
-`llm-cachecheck help` lists every command. All commands and options of earlier versions still work.
+`llm-cachecheck help` lists every command. See the [release notes](https://github.com/aditi-p31/cache-divergence-study/blob/main/cachecheck/CHANGELOG.md) for stricter checks on retries and missing evidence.
 
 ## Found a difference?
 
