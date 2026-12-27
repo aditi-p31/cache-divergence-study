@@ -469,6 +469,66 @@ class RepeatTest(Case):
         self.assertIn("need a prompt file", self.refused("--tools-only"))
         self.assertIn("does not go with --answer", self.refused(file, "--tools-only", "--answer", "x"))
 
+    def test_an_expected_tool_that_is_not_called(self):
+        def row(text, tool="get_weather", name="get_weather", **more):
+            return dict({"id": text, "expect_tool": tool, "request": {
+                "messages": [{"role": "user", "content": text}],
+                "tools": [{"type": "function", "function": {"name": name}}]}}, **more)
+        plain = {"id": "free", "request": {"messages": [{"role": "user", "content": "never free"}], "tools": [{}]}}
+        # Both passes skip the tool. The answers repeat, and it still fails.
+        code, report, out, _ = self.run_repeat(self.prompts(row("steady"), row("never"), plain), "--start", self.start,
+                                               "--passes", "2", "--tools-only")
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"never +all 2 the same .*   tools called: none   expected: get_weather\n")
+        self.assertRegex(out, r"steady .*   tools called: get_weather\n")
+        self.assertIn("The expected tool was not called in 2 of 4 answers.\n", out)
+        shared = out.split("---- llm-cachecheck-repeat result ----")[1]
+        self.assertIn("  expected tool: called in 2 of 4 answers, 2 missed, 0 unverified\n", shared)
+        self.assertNotIn("get_weather", shared)
+        self.assertEqual(report["summary"]["tool_expectations"], {"on": dict(total=4, called=2, missed=2, unverified=0)})
+        self.assertEqual([r.get("tool_checks") for r in report["probes"]["on"]], [["called"] * 2, ["missed"] * 2, None])
+        os.remove(self.path("r.json"))
+        # The run without the cache has its own counts, and the server never sees the expectation.
+        code, report, out, _ = self.run_repeat(self.prompts(row("skips"), row("show fields never")), "--start", self.start,
+                                               "--cache-off=--no-cache", "--passes", "2")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(report["summary"]["tool_expectations"], {
+            "on": dict(total=4, called=1, missed=3, unverified=0), "off": dict(total=4, called=2, missed=2, unverified=0)})
+        self.assertNotIn("expect_tool", report["answers"]["on"][0][1]["answer"])
+        os.remove(self.path("r.json"))
+        code, report, out, _ = self.run_repeat(self.prompts(row("steady"), row("calm")), "--start", self.start)
+        self.assertEqual((code, report["summary"]["reason"]), (0, None), out)
+        self.assertIn("  expected tool: called in 10 of 10 answers, 0 missed, 0 unverified\n", out)
+        os.remove(self.path("r.json"))
+        # A failed request is not a missed call, and it does not hide one.
+        code, report, out, _ = self.run_repeat(self.prompts(row("refuse"), row("calm")), "--start", self.start, "--passes", "2")
+        self.assertEqual(code, 2, out)
+        self.assertEqual(report["summary"]["tool_expectations"]["on"], dict(total=4, called=2, missed=0, unverified=2))
+        os.remove(self.path("r.json"))
+        code, report, out, _ = self.run_repeat(self.prompts(row("refuse"), row("never")), "--start", self.start, "--passes", "2")
+        self.assertEqual(code, 1, out)
+        self.assertIn("not called in 2 of 4 answers. Some prompts have no result", out)
+        os.remove(self.path("r.json"))
+        # An open question about the cache keeps its exit code, and the missed tool is still named.
+        code, report, out, _ = self.run_repeat(self.prompts(row("never", expect_cache="hit")), "--start", self.start, "--passes", "2")
+        self.assertEqual(code, 2, out)
+        self.assertRegex(report["summary"]["reason"], r"not called in 2 of 2 answers\. Cache expectations failed")
+
+    def test_a_wrong_expected_tool_is_refused(self):
+        messages, tools = [{"role": "user", "content": "calm"}], [{"function": {"name": "look"}}]
+        for tool, request, words in (("buy", {"tools": tools}, "offers no tool"), ("look", {}, 'needs "tools"'),
+                                     ("look", {"tools": []}, 'needs "tools"'), ("", {"tools": tools}, "name of one tool"),
+                                     (["look"], {"tools": tools}, "name of one tool"),
+                                     ("look", {"tools": tools, "expect_tool": "look"}, "beside request")):
+            file = self.prompts({"expect_tool": tool, "request": dict(request, messages=messages)})
+            with self.assertRaisesRegex(repeat.ProbeFileError, words):
+                repeat.read_prompts(file, passes=2)
+        with self.assertRaisesRegex(repeat.ProbeFileError, 'needs "tools"'):
+            repeat.read_prompts(self.prompts({"prompt": "calm", "expect_tool": "look"}), passes=2)
+        # A tool that the server runs by itself has no function name, so the name cannot be checked here.
+        file = self.prompts({"expect_tool": "look", "request": {"messages": messages, "tools": [{"type": "web_search"}]}})
+        self.assertEqual(repeat.read_prompts(file, passes=2)[0][0]["expect_tool"], "look")
+
     def test_what_changed_between_passes(self):
         def row(text, *calls):
             return {"answer": text, "tool_calls": [list(c) for c in calls]}

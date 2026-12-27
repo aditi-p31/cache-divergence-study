@@ -96,6 +96,7 @@ def read_prompts(path, completions=False, passes=None, as_is=False):
                     or any(v not in ("hit", "miss", "reported") for v in want)):
                 raise ProbeFileError(where + 'expect_cache needs "hit", "miss" or "reported", '
                                      'once or once per pass')
+        tool = row.pop("expect_tool", None) if isinstance(row, dict) else None
         if prompts and check != ("expect_cache" in prompts[0]):
             raise ProbeFileError(where + 'give expect_cache for every prompt or none')
         if not isinstance(row, dict) or set(row) - KEYS or len(KEYS & set(row) - {"id", "group"}) != 1:
@@ -120,6 +121,16 @@ def read_prompts(path, completions=False, passes=None, as_is=False):
             raise ProbeFileError(where + "it needs a text to send")
         if "expect_cache" in request:
             raise ProbeFileError(where + 'put expect_cache beside request, not inside it')
+        if "expect_tool" in request:
+            raise ProbeFileError(where + 'put expect_tool beside request, not inside it')
+        if tool is not None:
+            offered = tool_names(request)
+            if not isinstance(tool, str) or not tool:
+                raise ProbeFileError(where + 'expect_tool needs the name of one tool')
+            if not offered:
+                raise ProbeFileError(where + 'expect_tool needs "tools" in the request')
+            if None not in offered and tool not in offered:
+                raise ProbeFileError(where + "the request offers no tool with the name in expect_tool")
         if request.get("stream") or request.get("n", 1) != 1:
             raise ProbeFileError(where + '"stream" and "n" are not possible here')
         name = str(row.get("id", len(prompts) + 1))
@@ -130,9 +141,18 @@ def read_prompts(path, completions=False, passes=None, as_is=False):
                         "request": request})
         if check:
             prompts[-1]["expect_cache"] = want
+        if tool is not None:
+            prompts[-1]["expect_tool"] = tool
     if not prompts:
         raise ProbeFileError("the file holds no prompts")
     return prompts, hashlib.sha256(raw).hexdigest()
+
+
+def tool_names(request):
+    """The names of the tools in a request. None stands for one without a readable name."""
+    tools = request.get("tools")
+    functions = [t.get("function") if isinstance(t, dict) else None for t in tools] if isinstance(tools, list) else []
+    return [f.get("name") if isinstance(f, dict) else None for f in functions]
 
 
 def body_of(prompt, args):
@@ -388,6 +408,25 @@ def check_expectations(prompts, rows, parts):
     return counts
 
 
+def check_tools(prompts, rows, parts):
+    """Was the tool from expect_tool called in every pass? Counts only. An answer that failed is not a missed call."""
+    if not any("expect_tool" in prompt for prompt in prompts):
+        return None
+    counts = {}
+    for name, passes in rows.items():
+        counts[name] = dict(total=0, called=0, missed=0, unverified=0)
+        for i, prompt in enumerate(prompts):
+            if "expect_tool" not in prompt:
+                continue
+            checks = ["unverified" if row[i].get("problem") else "called" if prompt["expect_tool"] in
+                      [tool for tool, _ in row[i].get("tool_calls", [])] else "missed" for row in passes]
+            parts[name]["rows"][i].update(expect_tool=prompt["expect_tool"], tool_checks=checks)
+            for status in checks:
+                counts[name]["total"] += 1
+                counts[name][status] += 1
+    return counts
+
+
 def compare(on, off, rows_on, rows_off):
     """Prompts that are steady without the cache and get another answer with it."""
     both = [i for i, (a, b) in enumerate(zip(on["rows"], off["rows"])) if not a["problems"] and not b["problems"]]
@@ -464,8 +503,12 @@ def tools_shown(row):
     names = [ascii(" + ".join(tools))[1:-1][:60] or "none" for tools in row["tools"]]
     if len(names) > 1 and len(set(names[1:])) == 1:
         names = names[:1] if names[0] == names[1] else [names[0], "then " + names[1]]
-    changed = "   changed: " + ", ".join(row["differences"]) if row.get("differences") else ""
-    return "   tools called: " + ", ".join(names) + changed
+    text = "   tools called: " + ", ".join(names)
+    if row.get("differences"):
+        text += "   changed: " + ", ".join(row["differences"])
+    if "missed" in row.get("tool_checks", []):
+        text += "   expected: " + ascii(row["expect_tool"])[1:-1][:60]
+    return text
 
 
 def show(title, part):
@@ -551,7 +594,7 @@ def request_settings(args, prompts):
     return settings
 
 
-def block(args, parts, across, prompts, settings, checks=None):
+def block(args, parts, across, prompts, settings, checks=None, tool_checks=None):
     """Counts only. No prompt, no answer and no id."""
     def shown(name):
         if settings[name] is None:
@@ -586,6 +629,9 @@ def block(args, parts, across, prompts, settings, checks=None):
             lines.append("  tool calls: %d called a tool in every pass, %d only in some, %d never" % (
                 sum(all(tools) for tools in called), sum(any(tools) and not all(tools) for tools in called),
                 sum(not any(tools) for tools in called)))
+            if tool_checks:
+                lines.append("  expected tool: called in {called} of {total} answers, {missed} missed, "
+                             "{unverified} unverified".format(**tool_checks[name]))
             found = [name for r in part["rows"] for name in r.get("differences", [])]
             if found:
                 lines.append("  what changed: " + ", ".join(
@@ -604,9 +650,10 @@ def build_parser():
         prog="llm-cachecheck repeat", allow_abbrev=False,
         description="Ask the same prompts several times and count the answers that change. With --start and "
                     "--cache-off, do it once with the prompt cache and once without it.",
-        epilog="Exit codes: 0 every answer repeated, 1 an answer changed, 2 no verdict.")
+        epilog="Exit codes: 0 every answer repeated, 1 an answer changed or an expected tool was not called, "
+               "2 no verdict.")
     ap.add_argument("prompts", nargs="?", help='JSON Lines file, one {"id": "...", "prompt": "..."} per line '
-                                               "with optional expect_cache on every row "
+                                               "with optional expect_cache on every row and expect_tool on any row "
                                                "(default: %d built-in questions)" % len(PROBES))
     ap.add_argument("--base-url", required=True, help="server address, for example http://127.0.0.1:8000")
     ap.add_argument("--model", help="model name to send (needed by vLLM and SGLang)")
@@ -757,11 +804,18 @@ def main(argv=None):
     parts = {name: summarize(prompts, r, args.passes) for name, r in rows.items()}
     across = compare(parts["on"], parts["off"], rows["on"], rows["off"]) if "off" in parts else None
     code, reason = decide(parts, across)
+    tool_checks = check_tools(prompts, rows, parts)
+    missed = sum(c["missed"] for c in tool_checks.values()) if tool_checks else 0
+    if missed:
+        code = 1
+        reason = " ".join(filter(None, ["The expected tool was not called in %d of %d answers." % (
+            missed, sum(c["total"] for c in tool_checks.values())), reason]))
     checks = check_expectations(prompts, rows, parts)
     if checks and checks["matched"] != checks["total"]:
         code = 2
-        reason = ("Cache expectations failed or could not be verified. Check cache_checks in the private report. "
-                  "Use direct per-request counts.")
+        reason = (reason + " " if missed else "") + (
+            "Cache expectations failed or could not be verified. Check cache_checks in the private report. "
+            "Use direct per-request counts.")
     settings = request_settings(args, prompts)
     report = {"tool": TOOL + __version__, "mode": "repeat", "started_utc": began, "base_url": args.base_url,
               **settings, "passes": args.passes, "at_once": args.at_once, "in_a_row": args.in_a_row,
@@ -771,6 +825,8 @@ def main(argv=None):
               "probes": {n: p["rows"] for n, p in parts.items()}, "answers": rows, "method": CITATION}
     if checks:
         report["summary"]["cache_expectations"] = checks
+    if tool_checks:
+        report["summary"]["tool_expectations"] = tool_checks
     args.probes = args.prompts
     for name in ("as_is", "tools_only"):
         if getattr(args, name):
@@ -799,7 +855,7 @@ def main(argv=None):
     if kept:
         print("The earlier report was kept as %s" % kept)
     print("Report written to %s. It holds the answers, so keep it private if they are.\n" % written)
-    print(block(args, parts, across, prompts, settings, checks))
+    print(block(args, parts, across, prompts, settings, checks, tool_checks))
     return code
 
 
