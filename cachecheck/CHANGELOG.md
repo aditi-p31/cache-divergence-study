@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## Next
+## 0.17.0
 
 - `repeat` fails when a tool that you expect is not called, also if every reply skips it. Put
   `"expect_tool": "NAME"` beside the request.
