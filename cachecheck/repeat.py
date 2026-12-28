@@ -96,7 +96,8 @@ def read_prompts(path, completions=False, passes=None, as_is=False):
                     or any(v not in ("hit", "miss", "reported") for v in want)):
                 raise ProbeFileError(where + 'expect_cache needs "hit", "miss" or "reported", '
                                      'once or once per pass')
-        tool = row.pop("expect_tool", None) if isinstance(row, dict) else None
+        tool, values = [row.pop(key, None) if isinstance(row, dict) else None
+                        for key in ("expect_tool", "expect_arguments")]
         if prompts and check != ("expect_cache" in prompts[0]):
             raise ProbeFileError(where + 'give expect_cache for every prompt or none')
         if not isinstance(row, dict) or set(row) - KEYS or len(KEYS & set(row) - {"id", "group"}) != 1:
@@ -123,6 +124,10 @@ def read_prompts(path, completions=False, passes=None, as_is=False):
             raise ProbeFileError(where + 'put expect_cache beside request, not inside it')
         if "expect_tool" in request:
             raise ProbeFileError(where + 'put expect_tool beside request, not inside it')
+        if "expect_arguments" in request:
+            raise ProbeFileError(where + 'put expect_arguments beside request, not inside it')
+        if values is not None and (tool is None or not isinstance(values, dict) or not values):
+            raise ProbeFileError(where + 'expect_arguments needs expect_tool and an object, for example {"city": "Oslo"}')
         if tool is not None:
             offered = tool_names(request)
             if not isinstance(tool, str) or not tool:
@@ -143,6 +148,8 @@ def read_prompts(path, completions=False, passes=None, as_is=False):
             prompts[-1]["expect_cache"] = want
         if tool is not None:
             prompts[-1]["expect_tool"] = tool
+        if values is not None:
+            prompts[-1]["expect_arguments"] = values
     if not prompts:
         raise ProbeFileError("the file holds no prompts")
     return prompts, hashlib.sha256(raw).hexdigest()
@@ -408,19 +415,51 @@ def check_expectations(prompts, rows, parts):
     return counts
 
 
+def wrong_arguments(calls, prompt):
+    """What is wrong with the arguments of the expected tool: names from expect_arguments with another value, or
+    "not readable". With several calls of the tool the best one counts. More arguments than expected are fine."""
+    def same(one, two):
+        numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (one, two))
+        return one == two if numbers else json.dumps(one, sort_keys=True) == json.dumps(two, sort_keys=True)
+    found = []
+    for tool, text in calls:
+        if tool == prompt["expect_tool"]:
+            try:
+                given = strict_json(text) if isinstance(text, str) and text.strip() else {}
+            except (ValueError, RecursionError):
+                found.append(["not readable"])
+                continue
+            given = given if isinstance(given, dict) else {}
+            found.append([k for k, v in prompt.get("expect_arguments", {}).items() if k not in given or not same(given[k], v)])
+    return min(found, key=len)
+
+
 def check_tools(prompts, rows, parts):
-    """Was the tool from expect_tool called in every pass? Counts only. An answer that failed is not a missed call."""
+    """Was the tool from expect_tool called in every pass, with the values from expect_arguments? Counts only.
+
+    An answer that failed is not a missed call."""
     if not any("expect_tool" in prompt for prompt in prompts):
         return None
     counts = {}
     for name, passes in rows.items():
-        counts[name] = dict(total=0, called=0, missed=0, unverified=0)
+        counts[name] = dict(total=0, called=0, missed=0, wrong_arguments=0, unverified=0)
         for i, prompt in enumerate(prompts):
             if "expect_tool" not in prompt:
                 continue
-            checks = ["unverified" if row[i].get("problem") else "called" if prompt["expect_tool"] in
-                      [tool for tool, _ in row[i].get("tool_calls", [])] else "missed" for row in passes]
-            parts[name]["rows"][i].update(expect_tool=prompt["expect_tool"], tool_checks=checks)
+            checks, wrong = [], []
+            for row in passes:
+                calls = row[i].get("tool_calls", [])
+                if row[i].get("problem"):
+                    checks.append("unverified")
+                elif prompt["expect_tool"] not in [tool for tool, _ in calls]:
+                    checks.append("missed")
+                else:
+                    differ = wrong_arguments(calls, prompt)
+                    checks.append("wrong_arguments" if differ else "called")
+                    wrong += [k for k in differ if k not in wrong]
+            parts[name]["rows"][i].update(expect_tool=prompt["expect_tool"], tool_checks=checks, wrong_arguments=wrong)
+            if "expect_arguments" in prompt:
+                parts[name]["rows"][i]["expect_arguments"] = prompt["expect_arguments"]
             for status in checks:
                 counts[name]["total"] += 1
                 counts[name][status] += 1
@@ -508,6 +547,8 @@ def tools_shown(row):
         text += "   changed: " + ", ".join(row["differences"])
     if "missed" in row.get("tool_checks", []):
         text += "   expected: " + ascii(row["expect_tool"])[1:-1][:60]
+    if row.get("wrong_arguments"):
+        text += "   wrong arguments: " + ascii(", ".join(row["wrong_arguments"]))[1:-1][:60]
     return text
 
 
@@ -630,8 +671,8 @@ def block(args, parts, across, prompts, settings, checks=None, tool_checks=None)
                 sum(all(tools) for tools in called), sum(any(tools) and not all(tools) for tools in called),
                 sum(not any(tools) for tools in called)))
             if tool_checks:
-                lines.append("  expected tool: called in {called} of {total} answers, {missed} missed, "
-                             "{unverified} unverified".format(**tool_checks[name]))
+                lines.append("  expected tool: called as expected in {called} of {total} answers, {missed} missed, "
+                             "{wrong_arguments} with wrong arguments, {unverified} unverified".format(**tool_checks[name]))
             found = [name for r in part["rows"] for name in r.get("differences", [])]
             if found:
                 lines.append("  what changed: " + ", ".join(
@@ -650,10 +691,11 @@ def build_parser():
         prog="llm-cachecheck repeat", allow_abbrev=False,
         description="Ask the same prompts several times and count the answers that change. With --start and "
                     "--cache-off, do it once with the prompt cache and once without it.",
-        epilog="Exit codes: 0 every answer repeated, 1 an answer changed or an expected tool was not called, "
+        epilog="Exit codes: 0 every answer repeated, 1 an answer changed or an expected tool call was missing or wrong, "
                "2 no verdict.")
     ap.add_argument("prompts", nargs="?", help='JSON Lines file, one {"id": "...", "prompt": "..."} per line '
-                                               "with optional expect_cache on every row and expect_tool on any row "
+                                               "with optional expect_cache on every row, and expect_tool and "
+                                               "expect_arguments on any row "
                                                "(default: %d built-in questions)" % len(PROBES))
     ap.add_argument("--base-url", required=True, help="server address, for example http://127.0.0.1:8000")
     ap.add_argument("--model", help="model name to send (needed by vLLM and SGLang)")
@@ -805,15 +847,17 @@ def main(argv=None):
     across = compare(parts["on"], parts["off"], rows["on"], rows["off"]) if "off" in parts else None
     code, reason = decide(parts, across)
     tool_checks = check_tools(prompts, rows, parts)
-    missed = sum(c["missed"] for c in tool_checks.values()) if tool_checks else 0
-    if missed:
+    missed, wrong, asked = [sum(c[key] for c in (tool_checks or {}).values())
+                            for key in ("missed", "wrong_arguments", "total")]
+    if missed or wrong:
         code = 1
-        reason = " ".join(filter(None, ["The expected tool was not called in %d of %d answers." % (
-            missed, sum(c["total"] for c in tool_checks.values())), reason]))
+        reason = " ".join(filter(None, [
+            missed and "The expected tool was not called in %d of %d answers." % (missed, asked),
+            wrong and "The expected tool had wrong arguments in %d of %d answers." % (wrong, asked), reason]))
     checks = check_expectations(prompts, rows, parts)
     if checks and checks["matched"] != checks["total"]:
         code = 2
-        reason = (reason + " " if missed else "") + (
+        reason = (reason + " " if missed or wrong else "") + (
             "Cache expectations failed or could not be verified. Check cache_checks in the private report. "
             "Use direct per-request counts.")
     settings = request_settings(args, prompts)

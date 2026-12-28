@@ -39,7 +39,7 @@ This example shows the form only. It is not a measurement.
 | Exit code | Meaning |
 |---|---|
 | 0 | Every answer repeated, and the cache changed none |
-| 1 | An answer changed, or a tool that you expect was not called |
+| 1 | An answer changed, or an expected tool call was missing or wrong |
 | 2 | No verdict. The screen says why |
 
 ## Change it to fit
@@ -93,7 +93,15 @@ The screen names the tool of each pass. This is the form for a call that was los
 
 The last part says what changed: `tool skipped`, `other tool`, `arguments` or `wording`. The random call id, spaces and the order of the arguments do not count. No tool is ever run.
 
-**To fail when the tool is not called at all**, put `"expect_tool": "get_weather"` beside `"request"` (new in 0.17.0). Otherwise two replies that both skip the tool count as the same and pass. With it, one missed call gives exit code 1, and the line ends with `expected: get_weather`. The field stays in CacheCheck and is never sent.
+**To fail when the tool is not called at all**, put `"expect_tool": "get_weather"` beside `"request"` (new in 0.17.0). Otherwise two replies that both skip the tool count as the same and pass. With it, one missed call gives exit code 1, and the line ends with `expected: get_weather`.
+
+**To check the arguments too**, add the values that you expect:
+
+```json
+{"id": "weather", "expect_tool": "get_weather", "expect_arguments": {"city": "Paris"}, "request": {...}}
+```
+
+A missing or different value gives exit code 1, even when every pass makes the same mistake. The line then ends with `wrong arguments: city`. More arguments than you named are fine, and so is an extra call of another tool. Arguments that are cut off always fail. Both fields stay in CacheCheck and are never sent.
 
 **To run this on every release of your server**, add `--tools-only` (new in 0.16.0). Then only a changed tool call gives exit code 1, and another wording does not.
 

@@ -4,6 +4,8 @@
 
 - `repeat` fails when a tool that you expect is not called, also if every reply skips it. Put
   `"expect_tool": "NAME"` beside the request.
+- It also fails when that call has a wrong or missing argument, if you add
+  `"expect_arguments": {"city": "Paris"}`, and when the arguments are cut off.
 
 ## 0.16.0
 
