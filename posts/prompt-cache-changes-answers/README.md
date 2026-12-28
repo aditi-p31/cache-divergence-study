@@ -189,6 +189,10 @@ While working on this I also found that erasing a slot does not clear that cache
 - **vLLM.** [Issue #40896](https://github.com/vllm-project/vllm/issues/40896) reports a first request at temperature 0 that differs from identical repeats, and [PR #65962](https://github.com/vllm-project/vllm/pull/65962) proposes documenting the difference between a cold prefill and a cache hit.
 - **Inference backends in general.** In ["The Silent Hyperparameter"](https://arxiv.org/abs/2605.19537), Pape, Evertz and Schönherr show that the inference engine alone moved benchmark scores by up to 16.6 points, and name prefix caching among the causes.
 
+**Shared with me by email, quoted with permission.**
+
+- **Three GPU types, with sampling.** In an unpublished experiment, [Inés Ortega-Fernández](https://inesortega.github.io) (personal communication, November 2026) served 500 LMSYS prompts five times through vLLM at concurrency 1 with a fixed per-request seed (Llama-3.2-3B, bf16, temperature 1, 500 output tokens). The first, uncached service matched a later one on 43 to 46 percent of prompts, depending on the GPU (A100, H100 PCIe, L40S); the four cached services were identical. The token mismatch rate against an independent full recompute did not change: about 0.7 percent either way.
+
 **Follow-ups in threads where I posted these numbers.**
 
 - **The quantized kernels.** mangnit's kernel-level work, described above.
