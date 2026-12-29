@@ -63,7 +63,15 @@ are shown only for numbers and for Inspect's letters C, P, I and N.
 CacheCheck reads the cached token counts that Inspect stores for each request to
 the tested model. Requests of a scorer are kept apart. One run must have reused
 tokens and the other must have none. The order of the two logs does not matter.
-If the counts are missing, there is no result.
+An explicit zero means no reuse was reported. A missing count leaves reuse
+unknown. If either log lacks counts throughout, the comparison gives no result.
+When only some counts are missing, the normal comparison excludes those samples
+and records the total in `not_compared.no_cache_count`.
+
+In JSON, `samples_with_reuse` and `samples_without_cache_count` follow the
+order of `files` and cover the samples retained in the report. In particular,
+zero confirmed hits with missing counts cannot establish zero reuse.
+Use `status` and `exit_code` to check that the comparison was conclusive.
 
 The counts show what was reused, not how the server was set. A cache that is on
 but was never used looks the same as a cache that is off.

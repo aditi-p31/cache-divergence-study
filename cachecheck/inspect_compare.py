@@ -325,6 +325,8 @@ def exposure(on, off, keys):
             return ("%s holds no cache counts, so nobody can tell if the cache was used. For vLLM add "
                     "-M enable_prompt_tokens_details=true to inspect eval." % run.path)
     if not reuse(on, keys):
+        if any(r.samples[k]["reused"] is None for r in (on, off) for k in keys):
+            return "Neither run reports reuse and some cache counts are missing. The logs cannot confirm cache use."
         return "The cache was not used in either run. These logs say nothing about caching."
     if reuse(off, keys):
         return ("The cache was used in both runs (%d and %d samples). It was not switched off, even if a flag "
@@ -470,6 +472,8 @@ def compare(paths, again=None, scorer=None, skip=False):
                 scorers_in_one_run_only=sorted(in_some - set.intersection(
                     *(set.union(*(set(r.samples[k]["scores"]) for k in usable)) for r in runs))),
                 samples_with_reuse=[reuse(r, usable) for p in pairs for r in p],
+                samples_without_cache_count=[sum(r.samples[k]["reused"] is None for k in usable)
+                                             for p in pairs for r in p],
                 files=[r.path.name for p in pairs for r in p], not_compared=left_out,
                 settings_that_differ=differ, other_possible_causes=causes)
 
@@ -486,12 +490,27 @@ def result(total, samples):
     return "%.4g on average" % (total["sum"] / samples)
 
 
+def cache_summary(hits, missing, total):
+    if missing == total:
+        return "cache use unknown, no counts reported"
+    if missing:
+        return "cache used in %d of %d measured samples, %d unknown" % (hits, total - missing, missing)
+    return "cache used in %d samples" % hits
+
+
 def show(r):
     skip = not r["cache_checked"]
+    missing = r.get("samples_without_cache_count", [0] * len(r["files"]))
     sides = ("first run", "second run") if skip else ("with the cache", "without the cache")
+    side_note = "in the first run" if skip else "with the cache"
+    if not skip and (any(missing) or r["can_skip"]):
+        # Without a valid cache comparison, hits alone cannot explain a grade difference.
+        sides = ("run A", "run B")
+        side_note = "in run A"
     print("%s, %s, %d samples\n" % (r["task"], r["model"], r["samples"]))
     for i, name in enumerate(r["files"]):
-        print("  %-18s %s (cache used in %d samples)" % (sides[i % 2], name, r["samples_with_reuse"][i]))
+        summary = cache_summary(r["samples_with_reuse"][i], missing[i], r["samples"])
+        print("  %-18s %s (%s)" % (sides[i % 2], name, summary))
     for s in r["scorers"]:
         print("\nScorer %s" % s["scorer"])
         for total, side in zip((s["with_cache"], s["without_cache"]), sides):
@@ -500,11 +519,12 @@ def show(r):
                                 "   samples " + some(s["samples"]) if s["samples"] else ""))
         if s["better_with_cache"] or s["worse_with_cache"]:
             print("  %-18s %d better, %d worse %s" % ("", s["better_with_cache"], s["worse_with_cache"],
-                                                     "in the first run" if skip else "with the cache"))
+                                                     side_note))
         for key, words in (("changed_by_itself", "changed between two runs with the same settings, so not counted"),
                            ("scorer_changed_alone", "same answer but another grade: the scorer itself is not stable"),
                            ("grader_used_cache", "same answer but another grade, and the grading model used a cache too"),
-                           ("changed_without_reuse", "changed, but nothing was reused for them, so not the cache"),
+                           ("changed_without_reuse", "changed with no confirmed reuse" if any(missing)
+                            else "changed, but nothing was reused for them, so not the cache"),
                            ("without_score", "have no grade in one of the runs, so not counted")):
             if s[key]:
                 print("  %-18s %d %s" % ("", s[key], words))

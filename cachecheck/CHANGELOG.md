@@ -1,5 +1,14 @@
 # CacheCheck changes
 
+## 0.17.1
+
+- [Try an Inspect comparison](INSPECT.md#try-it-without-a-model) with simulated
+  support tickets. Both runs score 4/5 but miss different requests.
+- Missing cache counters now show as unknown. When the logs cannot establish a
+  cache comparison, the report uses neutral run labels.
+- JSON reports include `samples_without_cache_count` for each file. Grades and
+  exit codes are unchanged.
+
 ## 0.17.0
 
 - `repeat` fails when a tool that you expect is not called, also if every reply skips it. Put

@@ -68,7 +68,7 @@ import urllib.parse
 import urllib.request
 from contextlib import nullcontext
 
-__version__ = "0.17.0"
+__version__ = "0.17.1"
 MANIFEST_VERSION = 2
 
 CITATION = (

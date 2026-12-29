@@ -10,6 +10,7 @@ import tempfile
 from types import ModuleType, SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import compare
 import inspect_compare
@@ -105,6 +106,86 @@ class Compare(Logs):
         """Compare and return (result, first scorer)."""
         result = self.compare(*self.pair(on, off, **kwargs), *argv)
         return result, (result.get("scorers") or [None])[0]
+
+    def test_offline_trial_matches_its_guide(self):
+        examples = Path(__file__).parent / "examples"
+        with ZipFile(examples / "inspect-routing.zip") as archive:
+            names = ("on", "off", "on-repeat", "off-repeat", "steady", "unknown")
+            self.assertCountEqual(archive.namelist(), ["README.md"] + [n + ".json" for n in names])
+            self.assertEqual(archive.read("README.md"), (examples / "inspect/ROUTING.md").read_bytes())
+            grades = {}
+            for name in names:
+                log = json.loads(archive.read(name + ".json"))
+                grades[name] = {s["id"]: s["scores"]["queue"]["value"] for s in log["samples"]}
+                self.assertEqual(len(grades[name]), 5)
+                self.assertEqual(list(grades[name].values()).count("C"), 4)
+            self.assertEqual(grades["on"], grades["on-repeat"])
+            self.assertEqual(grades["off"], grades["off-repeat"])
+            self.assertEqual(grades["steady"], grades["off"])
+            self.assertEqual({k for k in grades["on"] if grades["on"][k] != grades["off"][k]},
+                             {"address", "refund"})
+
+    def test_missing_counts_are_not_zero(self):
+        on, unknown = self.pair([sample("x", "C", "yes", 8)], [sample("x", "I", "no", None)])
+        for args in ((on, unknown), (unknown, on)):
+            code, text = self.run_main(compare, *args)
+            self.assertEqual(code, 2)
+            self.assertIn("off.eval (cache use unknown", text)
+            self.assertNotIn("cache used in 0 samples", text)
+            self.assertNotIn("without the cache", text)
+            report = self.compare(*args)
+            self.assertEqual(report["samples_with_reuse"], [1, 0])
+            self.assertEqual(report["samples_without_cache_count"], [0, 1])
+
+    def test_explicit_zero_keeps_its_label(self):
+        pair = self.pair([sample("x", "C", "yes", 8)], [sample("x", "C", "yes", 0)])
+        code, text = self.run_main(compare, *pair)
+        self.assertEqual(code, 0)
+        self.assertIn("without the cache", text)
+        self.assertIn("off.eval (cache used in 0 samples)", text)
+
+    def test_missing_counts_on_repeat_follow_reordered_files(self):
+        pair = self.pair([sample("x", "C", "yes", 8)], [sample("x", "I", "no")])
+        missing = self.save("missing.eval", log([sample("x", "I", "no", None)]))
+        hot = self.save("hot.eval", log([sample("x", "C", "yes", 8)]))
+        args = (*pair, "--again", missing, hot)
+        self.assertEqual(self.compare(*args)["samples_without_cache_count"], [0, 0, 0, 1])
+        code, text = self.run_main(compare, *args)
+        self.assertEqual(code, 2)
+        self.assertIn("missing.eval (cache use unknown", text)
+        self.assertIn("off.eval (cache used in 0 samples)", text)
+
+    def test_partial_counts_only_cover_the_rows_shown(self):
+        pair = self.pair([sample(str(i), "C", "a", 8) for i in range(5)],
+                         [sample(str(i), "C", "a", 0 if i else None) for i in range(5)])
+        result = self.compare(*pair)
+        self.assertEqual((result["samples"], result["not_compared"]["no_cache_count"]), (4, 1))
+        self.assertEqual(result["samples_without_cache_count"], [0, 0])
+        code, text = self.run_main(compare, *pair, "--skip-hit-check")
+        self.assertEqual(code, 0)
+        self.assertIn("off.eval (cache used in 0 of 4 measured samples, 1 unknown)", text)
+        self.assertIn("second run", text)
+        self.assertEqual(self.compare(*pair, "--skip-hit-check")["samples_without_cache_count"], [0, 1])
+
+    def test_partial_counts_cannot_prove_both_runs_cold(self):
+        pair = self.pair([sample("x", "C", "yes", None), sample("y", "C")],
+                         [sample("x", "I", "no"), sample("y", "C")])
+        code, text = self.run_main(compare, *pair)
+        self.assertEqual(code, 2)
+        self.assertIn("some cache counts are missing", text)
+        self.assertNotIn("nothing was reused", text)
+
+    def test_invalid_cache_contrast_has_neutral_labels(self):
+        for left, right in ((0, 0), (64, 16)):
+            with self.subTest(left=left, right=right):
+                pair = self.pair([sample("x", "C", "yes", left)], [sample("x", "I", "no", right)])
+                code, text = self.run_main(compare, *pair)
+                self.assertEqual(code, 2)
+                self.assertIn("run A", text)
+                self.assertIn("run B", text)
+                self.assertNotIn("with the cache", text)
+                self.assertNotIn("without the cache", text)
+                self.assertIn("NO RESULT", text)
 
     def test_a_lost_answer_is_found_in_either_order(self):
         on, off = self.pair([sample("q1", "C", "x", 64), sample("q10", "I", "y", 64), sample("q2", "C", "z", 64)],
