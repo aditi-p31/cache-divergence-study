@@ -1,0 +1,4 @@
+vllm 0.27.1 torch 2.13.0+cu130 cuda 13.0 transformers 5.15.0 gpu True
+0.17.1
+NVIDIA GeForce RTX 4090, 595.112.13, 24564 MiB
+1504002f650e656a0a3789d99574df12e3e94ed0
