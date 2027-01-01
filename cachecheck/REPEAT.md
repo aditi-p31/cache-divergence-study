@@ -39,7 +39,7 @@ This example shows the form only. It is not a measurement.
 | Exit code | Meaning |
 |---|---|
 | 0 | Every answer repeated, and the cache changed none |
-| 1 | An answer changed, or an expected tool call was missing or wrong |
+| 1 | An answer changed, or an expected answer or tool call was missing or wrong |
 | 2 | No verdict. The screen says why |
 
 ## Change it to fit
@@ -47,6 +47,7 @@ This example shows the form only. It is not a measurement.
 | You want to | Do this |
 |---|---|
 | Compare only a ranking, label or score | `--answer "Ranking: (.*)"` |
+| Check that the answer is also right | put `expect_answer` beside the prompt. [See below](#check-that-the-answer-is-right) |
 | Check the first reply and later hits against every uncached reply | Add `--show-controls` to a run with `--cache-off` |
 | Turn thinking off | `--no-thinking` |
 | Send your exact request | use `"request": {...}` in place of `"prompt"` |
@@ -109,6 +110,21 @@ A missing or different value gives exit code 1, even when every pass makes the s
 
 **Then restart with the cache off and run it again.** If the calls still change, the cache is not the only reason.
 
+## Check that the answer is right
+
+A server can repeat a wrong answer. Put the right one beside the prompt (new in 0.18.0):
+
+```json
+{"id": "multiply", "prompt": "What is 17 times 23? Answer briefly.", "expect_answer": "391"}
+```
+
+```sh
+llm-cachecheck repeat probe.jsonl --passes 3 --model example --base-url http://127.0.0.1:8080 \
+    --answer '(-?\d+)\D*$'
+```
+
+`--answer` picks the part to compare, here the last whole number. Without it the whole reply must match. Another answer gives exit code 1, also when every pass gives the same one. A reply that was cut off, or that holds nothing for `--answer`, gives exit code 2. `expect_answer` stays in CacheCheck and is never sent.
+
 ## Check the cache pattern as well as the answers
 
 A server can repeat an answer even if it ignores a request to bypass the cache.
@@ -139,6 +155,9 @@ if the bypass can also clear the cache. A miss on the bypass request alone canno
 whether the server retained data for later requests. This example checks reported use,
 not which cache entry was used or how a backend implemented the option.
 
+- `"full"` (new in 0.18.0) means that every token of the prompt came from the cache. vLLM and
+  llama.cpp always compute at least the last token again, so use `"hit"` there. Reusing only a
+  part is no fault, but then the run has not tested full reuse.
 - `"hit"` means at least one reported cached token. `"miss"` requires an explicit zero.
   `"reported"` accepts either. A single value applies to every pass. Lists need one value
   per pass. The optional `--cache-off` run always expects a miss on **every** request.

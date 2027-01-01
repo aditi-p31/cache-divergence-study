@@ -51,6 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         calls.append(body)
         cached = 0 if "--no-cache" in flags or text not in seen else len(text) - 1
         if cached and "--little" in flags: cached = 2
+        if cached and "--full" in flags: cached = len(text)
         last[:] = [time.time() + 0.2, hits[0], prompts[0]]
         hits[0] += cached
         prompts[0] += len(text) + (5 if "--busy" in flags else 0)
@@ -60,12 +61,14 @@ class Handler(BaseHTTPRequestHandler):
         if "word" in text and cached: reply += " Changed."
         if "shaky" in text: reply += " %d" % len(calls)
         if "empty" in text: reply = ""
+        if "product" in text: reply = "17 x 23 = 391"
+        if "product off" in text and cached: reply = "391 was wrong, the answer is 392"
         if "show fields" in text: reply = ", ".join(body)
         usage = {"prompt_tokens": len(text), "completion_tokens": len(reply) or 1}
         if "--no-counts" not in flags and not ("--no-zero" in flags and not cached):
             usage["prompt_tokens_details"] = {"cached_tokens": cached}
         out = {"id": "%d-%d" % (os.getpid(), len(calls)), "object": "chat.completion", "model": body.get("model"),
-               "usage": usage, "choices": [{"index": 0, "finish_reason": "stop",
+               "usage": usage, "choices": [{"index": 0, "finish_reason": "length" if "cut" in text else "stop",
                "message": {"role": "assistant", "content": reply}}]}
         if body.get("tools") and not ("skips" in text and cached or "never" in text):
             # The id is new each time, and so are the spaces and the order of the arguments.
@@ -260,6 +263,31 @@ class CacheExpectations(Case):
         self.assertEqual(repeat.cache_check(reply, "miss"), "matched")
         self.assertEqual(repeat.cache_check(reply, "hit"), "mismatched")
         self.assertEqual(repeat.cache_check(dict(reply, cached_tokens=12), "hit"), "matched")
+
+    def test_a_full_hit_is_every_token_of_the_prompt(self):
+        row = dict(prompt_tokens=80, cached_tokens=64)
+        self.assertEqual([repeat.cache_check(row, want) for want in ("full", "hit", "reported", "miss")],
+                         ["mismatched", "matched", "matched", "mismatched"])
+        row["cached_tokens"] = 80
+        self.assertEqual([repeat.cache_check(row, want) for want in ("full", "hit", "reported", "miss")],
+                         ["matched", "matched", "matched", "mismatched"])
+        for changed in (dict(cached_tokens=None), dict(prompt_tokens=None), dict(cached_tokens=81),
+                        dict(cached_tokens_from="server counters"), dict(problem="request failed")):
+            self.assertEqual(repeat.cache_check(dict(row, **changed), "full"), "unverified")
+        path = self.prompts({"prompt": "steady", "expect_cache": ["miss", "full", "full"]})
+        code, report, text, _ = self.run_repeat(path, "--passes", "3", "--in-a-row", "--start", self.start + " --full")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(report["summary"]["cache_expectations"]["matched"], 3)
+        os.remove(self.path("r.json"))
+        # The same answers and a hit on both repeats, but one token of the prompt was not reused.
+        code, report, text, _ = self.run_repeat(path, "--passes", "3", "--in-a-row", "--start", self.start)
+        self.assertEqual((code, report["summary"]["cache_on"]["changed"]), (2, 0), text)
+        self.assertEqual(report["probes"]["on"][0]["cache_checks"], ["matched", "mismatched", "mismatched"])
+        self.assertIn("   not the full prompt in pass 2, 3\n", text)
+        os.remove(self.path("r.json"))
+        code, report, text, _ = self.run_repeat(path, "--passes", "3", "--in-a-row", "--start", self.start + " --no-counts")
+        self.assertEqual((code, report["summary"]["cache_expectations"]["unverified"]), (2, 3), text)
+        self.assertNotIn("not the full prompt", text)
 
     def test_expectations_are_not_in_the_model_request(self):
         path = self.prompts({"request": {"messages": [{"role": "user", "content": "steady"}],
@@ -468,6 +496,46 @@ class RepeatTest(Case):
         self.assertIn('needs "tools" in every request', self.refused(self.prompts("calm"), "--tools-only"))
         self.assertIn("need a prompt file", self.refused("--tools-only"))
         self.assertIn("does not go with --answer", self.refused(file, "--tools-only", "--answer", "x"))
+
+    def test_an_expected_answer(self):
+        last = ("--answer", r"(-?\d+)\D*$", "--passes", "3", "--start", self.start + " --full")
+        def row(text, want="391", **more):
+            return dict({"id": text, "prompt": text, "expect_answer": want}, **more)
+        code, report, out, _ = self.run_repeat(self.prompts(row("product"), {"prompt": "product free"}), *last)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["summary"]["answer_expectations"], {"on": dict(total=3, right=3, wrong=0, unverified=0)})
+        self.assertIn("  expected answer: 3 of 3 right, 0 wrong, 0 unverified\n", out)
+        self.assertNotIn("expect_answer", report["probes"]["on"][1])
+        os.remove(self.path("r.json"))
+        # The same wrong answer in every pass fails, and so does one that only mentions the right number.
+        for text, want, wrong in (("product", "39", 3), ("product", "1391", 3), ("product", "-391", 3), ("product off", "391", 2)):
+            code, report, out, _ = self.run_repeat(self.prompts(row(text, want)), *last)
+            self.assertEqual((code, report["summary"]["answer_expectations"]["on"]["wrong"]), (1, wrong), out)
+            self.assertIn("%d of 3 answers are not the expected one." % wrong, out)
+            self.assertIn("   not the expected answer in pass %s\n" % ("2, 3" if wrong == 2 else "1, 2, 3"), out)
+            shared = out.split("---- llm-cachecheck-repeat result ----")[1]
+            self.assertNotIn("391", shared.replace(last[1], ""))
+            os.remove(self.path("r.json"))
+        # Without --answer the whole reply counts.
+        code, _, out, _ = self.run_repeat(self.prompts(row("product", " 17 x 23 = 391 ")), *last[2:])
+        self.assertEqual(code, 0, out)
+        os.remove(self.path("r.json"))
+        # A reply that was cut off is no proof, also when it holds the right number.
+        code, report, out, _ = self.run_repeat(self.prompts(row("product cut")), *last)
+        self.assertEqual((code, report["summary"]["answer_expectations"]["on"]["unverified"]), (2, 3), out)
+        self.assertIn("could not be checked. A reply was cut off", out)
+        os.remove(self.path("r.json"))
+        # A wrong answer is named even if the cache pattern is open.
+        code, report, out, _ = self.run_repeat(self.prompts(row("product", "5", expect_cache="full")), *last)
+        self.assertEqual(code, 2, out)
+        self.assertRegex(report["summary"]["reason"], r"not the expected one\. Cache expectations failed")
+        for bad in ("", " ", 391, None, ["391"]):
+            with self.assertRaisesRegex(repeat.ProbeFileError, "expect_answer"):
+                repeat.read_prompts(self.prompts(row("x", bad)), passes=2)
+        with self.assertRaisesRegex(repeat.ProbeFileError, "beside request"):
+            repeat.read_prompts(self.prompts({"request": {"messages": [{"role": "user", "content": "x"}], "expect_answer": "1"}}), passes=2)
+        rows, _ = repeat.read_prompts(self.prompts(row("x")), passes=2)
+        self.assertNotIn("expect_answer", repeat.body_of(rows[0], mock.Mock(model="m", temperature=0, seed=42, max_tokens=32, no_thinking=False)))
 
     def test_an_expected_tool_that_is_not_called(self):
         def row(text, tool="get_weather", name="get_weather", **more):

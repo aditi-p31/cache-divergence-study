@@ -1,5 +1,12 @@
 # CacheCheck changes
 
+## 0.18.0 (not on PyPI yet)
+
+- `repeat` can check that the answer is right, not only that it repeats. Put
+  `"expect_answer": "391"` beside the prompt. `--answer` picks the part to compare.
+- `"expect_cache": "full"` asks that the whole prompt came from the cache. A partial hit then
+  gives exit code 2, for servers that can skip the whole prompt.
+
 ## 0.17.1
 
 - [Try an Inspect comparison](INSPECT.md#try-it-without-a-model) with simulated
