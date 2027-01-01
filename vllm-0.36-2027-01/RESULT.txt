@@ -1,0 +1,13 @@
+Default
+  One at a time, cache off against a cache hit
+    three sentences: 19 of 64
+    one number:      0 of 60
+  One at a time, cache off, run twice: 0 of 128
+  Cache off, one at a time against 32 together: 22 of 128, 22 of 128, 22 of 128
+  Cache on, one at a time against 32 together: 18 of 128, 18 of 128, 18 of 128
+VLLM_BATCH_INVARIANT=1
+  One at a time, cache off against a cache hit
+    three sentences: 0 of 64
+    one number:      0 of 60
+  Cache off, one at a time against 32 together: 0 of 128, 0 of 128, 0 of 128
+  Cache on, one at a time against 32 together: 0 of 128, 0 of 128, 0 of 128
