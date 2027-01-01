@@ -21,7 +21,7 @@ import cachecheck
 from examples import replay as demo
 
 # Realistic sizes: the hit check of the non-llamacpp modes allows a
-# shortfall of 32 tokens, so smaller numbers would let it pass vacuously.
+# shortfall of 64 tokens, but a hit must always reach past the P1 prompt tokens.
 P1, C1, P2 = 60, 40, 110
 
 
@@ -388,13 +388,20 @@ class CacheCheckTests(unittest.TestCase):
 
     def test_block_sized_hit_passes_in_two_servers_mode(self):
         # Block-sized caches stop short of the last full block. The default
-        # tolerance of 32 accepts that; a tolerance of 0 does not.
+        # tolerance of 64 accepts that; a tolerance of 0 does not.
         cached = self.server(salted=True, style="usage", shortfall=10)
         plain = self.server(salted=True, style="usage")
         args = ["--mode", "two-servers", "--nocache-url", plain.url]
         self.assertEqual(self.run_tool(cached, *args, n="1")[0], 0)
         strict = args + ["--hit-tolerance", "0"]
         self.assertEqual(self.run_tool(cached, *strict, n="1")[0], 2)
+
+    def test_a_vllm_block_of_64_tokens_passes_by_default(self):
+        # vLLM 0.34.0 raised its default block from 16 to 64 tokens, so a good
+        # hit can fall 63 tokens short. A missing second block must still fail.
+        for shortfall, want in ((63, 0), (64, 0), (65, 2), (127, 2)):
+            srv = self.server(salted=True, style="usage", completion=100, shortfall=shortfall)
+            self.assertEqual(self.run_tool(srv, "--mode", "one-server", n="1")[0], want, shortfall)
 
     def test_one_server_mode(self):
         srv = self.server(diverge=True, salted=True, style="usage")
@@ -632,16 +639,16 @@ class CacheCheckTests(unittest.TestCase):
         self.assertIn("Ask for longer turn-1 answers", out)
 
     def test_hit_check_boundaries(self):
-        # Hits of p1 + c1 - 1 - shortfall tokens, tolerance 32 (one-server).
+        # Hits of p1 + c1 - 1 - shortfall tokens, tolerance 64 (one-server).
         def code(completion, shortfall):
             srv = self.server(salted=True, style="usage",
                               completion=completion, shortfall=shortfall)
             return self.run_tool(srv, "--mode", "one-server", n="1")[0]
-        self.assertEqual(code(34, 32), 0)   # hit ends 1 token into answer
-        self.assertEqual(code(34, 33), 2)   # hit stops at the prompt
-        self.assertEqual(code(33, 32), 2)   # hit stops at the prompt
-        self.assertEqual(code(80, 32), 0)   # long answer, shortfall 32 ok
-        self.assertEqual(code(80, 33), 2)   # shortfall beyond tolerance
+        self.assertEqual(code(66, 64), 0)   # hit ends 1 token into answer
+        self.assertEqual(code(66, 65), 2)   # hit stops at the prompt
+        self.assertEqual(code(65, 64), 2)   # hit stops at the prompt
+        self.assertEqual(code(110, 64), 0)  # long answer, shortfall 64 ok
+        self.assertEqual(code(110, 65), 2)  # shortfall beyond tolerance
         # llama.cpp mode, tolerance 1: a 2-token answer needs a full hit
         self.assertEqual(self.run_tool(self.server(completion=2), n="1")[0], 0)
         self.assertEqual(self.run_tool(self.server(completion=2,
@@ -884,7 +891,7 @@ class ShareOnlyTests(unittest.TestCase):
         for mode, extra in [("one-server", []),
                             ("two-servers", ["--nocache-url", "https://other"])]:
             code, report = self.invoke("--out", "-", "--mode", mode, *extra)
-            self.assertEqual((code, report["mode"], report["hit_tolerance"]), (0, mode, 32))
+            self.assertEqual((code, report["mode"], report["hit_tolerance"]), (0, mode, 64))
             self.assertIsNone(report["summary"]["multiple_slots"])
 
     def test_skip_and_multiple_slots(self):
@@ -1305,7 +1312,7 @@ class ShareOnlyTests(unittest.TestCase):
         private = json.loads(raw)
         self.assertEqual(private["summary_sha256"], hashlib.sha256(aggregate).hexdigest())
         self.assertEqual(private["settings"]["seed"], 179)
-        self.assertEqual(private["settings"]["hit_tolerance"], 32)
+        self.assertEqual(private["settings"]["hit_tolerance"], 64)
         self.assertEqual(private["engine_build_supplied"], "vLLM-0.33.0")
         self.assertIsNone(private["engine_build_reported"])
         self.assertEqual(private["model_sha256_supplied"], "a" * 64)

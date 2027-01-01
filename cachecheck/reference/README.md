@@ -156,8 +156,8 @@ the number of probes (default: all), `--max-tokens` the answer length
 (default 256), `--out` the JSON report path. An earlier report under the default
 name is kept with its date, and one that you name yourself is replaced. Any other
 file is refused before the first request, also your `--probes` file. If your server caches in blocks or
-pages larger than 32 tokens, set `--hit-tolerance` to that size, or cache hits
-can look too short. With large pages, also ask for longer turn-1 answers, so
+pages larger than 64 tokens (32 in version 0.18.0 and earlier), set
+`--hit-tolerance` to that size, or cache hits can look too short. With large pages, also ask for longer turn-1 answers, so
 the hit can reach past the prompt.
 
 When combining CI settings, give `--probes` and `--n` one value each.

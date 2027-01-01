@@ -57,6 +57,9 @@ That is what we got with vLLM 0.33.0 and Qwen2.5-3B-Instruct (BF16) on an RTX 40
 - We ran this on vLLM 0.33.0. On another version, the tool stops with "no
   verdict" if the server ignores `cache_salt` or does not report cached tokens.
   For vLLM 0.11.0 [use this command](REPEAT.md).
+- vLLM 0.34.0 and later cache in blocks of 64 tokens. With CacheCheck 0.18.0 or
+  earlier, add `--hit-tolerance 64`. Without it, good cache hits can look too
+  short. Later versions allow for this by themselves.
 
 **Got a result? [Post it here](https://github.com/aditi-p31/cache-divergence-study/issues/new?template=cachecheck-result.yml).**
 No change is just as useful to know. The result block on your screen holds no

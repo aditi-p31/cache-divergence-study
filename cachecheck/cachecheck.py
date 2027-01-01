@@ -621,7 +621,8 @@ def hit_check(turn1, turn2, tolerance):
     needed = max(p1 + 1, full - tolerance)
     if cached >= needed:
         return True, "cached %d of %d" % (cached, full)
-    if c1 - 1 <= tolerance and cached <= p1:
+    # No hit at all means that caching is off, not that the answer is short.
+    if cached and c1 - 1 <= tolerance and cached <= p1:
         return False, ("turn-1 answer too short to confirm the cache hit: "
                        "%d tokens, and the hit stopped at the turn-1 prompt"
                        % c1)
@@ -1316,8 +1317,8 @@ def run_cli(argv, parser):
     ap.add_argument("--timeout", type=float, default=300)
     ap.add_argument("--hit-tolerance", type=int, default=None,
                     help="tokens the cache hit may fall short by (default "
-                         "1 for llamacpp, 32 for the other modes, which "
-                         "covers block-sized caches)")
+                         "1 for llamacpp, 64 for the other modes, the block "
+                         "size of vLLM since 0.34.0)")
     ap.add_argument("--skip-hit-check", action="store_true",
                     help="for servers that report no cached tokens; the "
                          "cache hit is then assumed, not confirmed. Not "
@@ -1422,7 +1423,7 @@ def run_cli(argv, parser):
     if not 1 <= args.n <= len(all_probes):
         ap.error("--n must be between 1 and %d" % len(all_probes))
     if args.hit_tolerance is None:
-        args.hit_tolerance = 1 if args.mode == "llamacpp" else 32
+        args.hit_tolerance = 1 if args.mode == "llamacpp" else 64
     if args.hit_tolerance < 0:
         ap.error("--hit-tolerance must be nonnegative")
     if args.share_only:

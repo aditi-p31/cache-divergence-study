@@ -161,7 +161,7 @@ I validated one-server mode against a second server with caching off. On vLLM 0.
 
 - One-server mode assumes a standard attention model. For models with Mamba or sliding-window layers, speculative decoding, or a KV connector such as LMCache, use `--mode two-servers` with a second, cache-off server.
 - Turn thinking off for reasoning models. Their templates often drop earlier thinking from the history, which shortens the cache hit.
-- If your server caches in blocks larger than 32 tokens, set `--hit-tolerance` to the block size.
+- If your server caches in blocks larger than 32 tokens, set `--hit-tolerance` to the block size. vLLM 0.34.0 and later use 64.
 - Exit status 0 means no valid probe differed, 1 means at least one did, and 2 means the run was inconclusive.
 - The JSON report keeps every answer, so keep it private if your conversations are. The printed result block holds only counts and run settings.
 
