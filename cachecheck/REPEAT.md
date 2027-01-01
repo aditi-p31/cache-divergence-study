@@ -56,6 +56,7 @@ This example shows the form only. It is not a measurement.
 | Test under load | `--at-once 8` |
 | Use SGLang | `--cache-off="--disable-radix-cache"`, and start it with `--enable-cache-report` |
 | Use llama.cpp | `--in-a-row --cache-off="--no-cache-prompt"` |
+| Use TensorRT-LLM | `--in-a-row --cache-off="--set kv_cache_config.enable_block_reuse=false"`. [Example and result](examples/tensorrt-llm/README.md) |
 | Use oMLX on a Mac | `--in-a-row --cache-off="--no-cache"`, with an empty cache folder. [Example with 12 prompts](examples/omlx/README.md) |
 | Use a server that already runs | leave out `--start` and `--cache-off` |
 | Repeat a plain prompt without a chat template | Add `--completions` |
