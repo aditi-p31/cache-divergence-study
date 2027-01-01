@@ -1,6 +1,6 @@
 # CacheCheck changes
 
-## 0.18.0 (not on PyPI yet)
+## 0.18.0
 
 - `repeat` can check that the answer is right, not only that it repeats. Put
   `"expect_answer": "391"` beside the prompt. `--answer` picks the part to compare.
