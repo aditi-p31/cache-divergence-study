@@ -21,8 +21,8 @@ If memory is short, add `--max-model-len 4096`.
 llm-cachecheck check
 ```
 
-With vLLM 0.34.0 or later and CacheCheck 0.18.0 or earlier, add
-`--hit-tolerance 64`. Without it, good cache hits can look too short.
+With vLLM 0.34.0 or later, use CacheCheck 0.18.1 or newer. Older versions can take
+good cache hits for short ones.
 
 It holds 20 short conversations, 120 requests in all, one at a time. Each second
 answer is made twice with the cache and twice without it. You see the count and

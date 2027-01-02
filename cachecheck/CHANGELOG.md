@@ -1,5 +1,12 @@
 # CacheCheck changes
 
+## 0.18.1
+
+- `check` accepts good cache hits on vLLM 0.34.0 and later, which caches in blocks of 64
+  tokens (16 before). Earlier versions could call such a hit too short and end without a result.
+- When the server reports no cached tokens at all, `check` says so instead of calling the
+  first answer too short.
+
 ## 0.18.0
 
 - `repeat` can check that the answer is right, not only that it repeats. Put
